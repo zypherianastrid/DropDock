@@ -83,6 +83,13 @@ export type PopupMessage =
   | { type: "mark_alt_bypass"; url: string }
   | { type: "get_tab_media"; tabId?: number }
   | {
+      type: "cache_tab_media";
+      tabId?: number;
+      items: DetectedMediaItem[];
+      pageUrl?: string | null;
+      pageTitle?: string | null;
+    }
+  | {
       type: "enqueue_url";
       url: string;
       filename?: string | null;
@@ -544,15 +551,56 @@ const YOUTUBE_ITAG_PROFILES: Record<string, ItagProfile> = {
   },
 };
 
-const CHUNK_QUERY_PARAMS = new Set([
-  "range",
-  "rn",
-  "rbuf",
-  "ump",
-  "srfvp",
-  "alr",
-  "rqh",
-]);
+const ALWAYS_STRIP_CHUNK_PARAMS = new Set(["range", "rn", "rbuf"]);
+const OPTIONAL_CHUNK_PARAMS = new Set(["ump", "srfvp", "alr", "rqh"]);
+
+export function extractCleanYouTubeTitle(
+  rawTitle: string | null | undefined,
+): string {
+  const cleaned = (rawTitle ?? "")
+    .replace(/\s*-\s*YouTube$/i, "")
+    .replace(/^\(\d+\)\s*/, "")
+    .trim();
+  if (!cleaned || /^youtube$/i.test(cleaned)) {
+    return "";
+  }
+  return cleaned;
+}
+
+export function parseYouTubeVideoId(
+  rawUrl: string | null | undefined,
+): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (host === "youtu.be" || host === "www.youtu.be") {
+      const seg = parsed.pathname.split("/").filter(Boolean)[0];
+      return seg && /^[a-zA-Z0-9_-]{6,20}$/.test(seg) ? seg : null;
+    }
+    if (
+      !host.endsWith("youtube.com") &&
+      !host.endsWith("youtube-nocookie.com")
+    ) {
+      return null;
+    }
+    if (parsed.pathname === "/watch") {
+      const v = parsed.searchParams.get("v");
+      return v && /^[a-zA-Z0-9_-]{6,20}$/.test(v) ? v : null;
+    }
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    if (
+      (parts[0] === "shorts" || parts[0] === "live" || parts[0] === "embed") &&
+      parts[1] &&
+      /^[a-zA-Z0-9_-]{6,20}$/.test(parts[1])
+    ) {
+      return parts[1];
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export function sanitizeDownloadFilename(
   rawTitle: string | null | undefined,
@@ -565,13 +613,15 @@ export function sanitizeDownloadFilename(
       .replace(/[^a-z0-9]/g, "") || "mp4";
   const cleanedBase = (rawTitle ?? "")
     .replace(/\s*-\s*YouTube$/i, "")
+    .replace(/^\(\d+\)\s*/, "")
     .replace(/[\\/:*?"<>|]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^\.+|\.+$/g, "")
     .slice(0, 110)
     .trim();
-  const base = cleanedBase || "video";
+  const base =
+    cleanedBase && !/^youtube$/i.test(cleanedBase) ? cleanedBase : "video";
   if (base.toLowerCase().endsWith(`.${safeExt}`)) {
     return base;
   }
@@ -626,8 +676,29 @@ export function parseGoogleVideoStream(
     return null;
   }
 
-  for (const param of CHUNK_QUERY_PARAMS) {
+  // Chrome's WEB MSE/SABR player requests (c=WEB with ump=1 or pot=) return HTTP 403 to external GET;
+  // direct playable streams are resolved via InnerTube ANDROID/IOS endpoints instead.
+  const clientParam = (parsed.searchParams.get("c") ?? "").toUpperCase();
+  if (
+    clientParam === "WEB" &&
+    (parsed.searchParams.get("ump") === "1" || parsed.searchParams.has("pot"))
+  ) {
+    return null;
+  }
+
+  const signedParams = new Set(
+    (parsed.searchParams.get("sparams") ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+  for (const param of ALWAYS_STRIP_CHUNK_PARAMS) {
     parsed.searchParams.delete(param);
+  }
+  for (const param of OPTIONAL_CHUNK_PARAMS) {
+    if (!signedParams.has(param)) {
+      parsed.searchParams.delete(param);
+    }
   }
   const cleanUrl = parsed.toString();
 
@@ -659,9 +730,7 @@ export function parseGoogleVideoStream(
         ? options.headerContentLength
         : undefined;
 
-  const baseTitle = (options?.pageTitle ?? "")
-    .replace(/\s*-\s*YouTube$/i, "")
-    .trim();
+  const baseTitle = extractCleanYouTubeTitle(options?.pageTitle);
   const suffix = quality
     ? hasAudio && kind === "video"
       ? `${quality} · Audio`

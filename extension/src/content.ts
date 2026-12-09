@@ -203,10 +203,58 @@
   }
 
   function cleanPageTitle(): string {
-    return (document.title || "")
+    const h1Title = document
+      .querySelector(
+        "h1.ytd-watch-metadata yt-formatted-string, #title h1 yt-formatted-string",
+      )
+      ?.textContent?.trim();
+    if (h1Title && !/^youtube$/i.test(h1Title)) {
+      return h1Title;
+    }
+    const raw = (document.title || "")
       .replace(/\s*-\s*YouTube$/i, "")
-      .replace(/\(\d+\)\s*/, "")
+      .replace(/^\(\d+\)\s*/, "")
       .trim();
+    return raw && !/^youtube$/i.test(raw) ? raw : "";
+  }
+
+  function extractYouTubeVideoId(rawHref: string): string | null {
+    try {
+      const parsed = new URL(rawHref);
+      const host = parsed.hostname.toLowerCase();
+      if (
+        !host.endsWith("youtube.com") &&
+        !host.endsWith("youtube-nocookie.com")
+      ) {
+        return null;
+      }
+      if (parsed.pathname === "/watch") {
+        const v = parsed.searchParams.get("v");
+        return v && /^[a-zA-Z0-9_-]{6,20}$/.test(v) ? v : null;
+      }
+      const parts = parsed.pathname.split("/").filter(Boolean);
+      if (
+        (parts[0] === "shorts" ||
+          parts[0] === "live" ||
+          parts[0] === "embed") &&
+        parts[1] &&
+        /^[a-zA-Z0-9_-]{6,20}$/.test(parts[1])
+      ) {
+        return parts[1];
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  function extractInnerTubeApiKey(): string | null {
+    for (const scriptEl of document.querySelectorAll("script")) {
+      const txt = scriptEl.textContent ?? "";
+      const match = txt.match(/"INNERTUBE_API_KEY":"([^"]+)"/);
+      if (match?.[1]) return match[1];
+    }
+    return null;
   }
 
   function sanitizeFilename(title: string, ext: string): string {
@@ -509,12 +557,186 @@
 
   // --- Floating On-Page Media Grabber Overlay (Shadow DOM isolated) ---
   let capturedNetworkMedia: DetectedItem[] = [];
+  let resolvedYouTubeMedia: DetectedItem[] = [];
+  let lastResolvedVideoId: string | null = null;
+  let resolvingVideoId: string | null = null;
   let hostEl: HTMLDivElement | null = null;
   let shadowRoot: ShadowRoot | null = null;
   let menuOpen = false;
   let dismissedForUrl: string | null = null;
   let lastKnownHref = location.href;
   let sentNotice: string | null = null;
+
+  async function resolveYouTubeInnerTubeStreams(
+    videoId: string,
+    forceRefresh = false,
+  ): Promise<void> {
+    if (
+      !forceRefresh &&
+      lastResolvedVideoId === videoId &&
+      resolvedYouTubeMedia.length > 0
+    ) {
+      return;
+    }
+    if (resolvingVideoId === videoId) return;
+    const apiKey = extractInnerTubeApiKey();
+    if (!apiKey) return;
+
+    resolvingVideoId = videoId;
+    try {
+      const clients = [
+        {
+          clientName: "ANDROID",
+          clientVersion: "20.10.38",
+          androidSdkVersion: 30,
+        },
+        {
+          clientName: "IOS",
+          clientVersion: "20.10.4",
+          deviceMake: "Apple",
+          deviceModel: "iPhone16,2",
+          osName: "iPhone",
+          osVersion: "18.3.2.22D82",
+        },
+      ];
+
+      let collected: DetectedItem[] = [];
+      let resolvedTitle = cleanPageTitle() || "YouTube Video";
+
+      for (const clientCfg of clients) {
+        const res = await fetch(
+          `https://www.youtube.com/youtubei/v1/player?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: "POST",
+            credentials: "omit",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              context: { client: clientCfg },
+              videoId,
+              contentCheckOk: true,
+              racyCheckOk: true,
+            }),
+          },
+        );
+        if (!res.ok) continue;
+        const json = (await res.json()) as {
+          playabilityStatus?: { status?: string };
+          videoDetails?: { title?: string };
+          streamingData?: {
+            formats?: Array<{
+              url?: string;
+              itag?: number;
+              qualityLabel?: string;
+              mimeType?: string;
+              contentLength?: string;
+            }>;
+            adaptiveFormats?: Array<{
+              url?: string;
+              itag?: number;
+              qualityLabel?: string;
+              mimeType?: string;
+              contentLength?: string;
+            }>;
+          };
+        };
+        if (
+          json.videoDetails?.title &&
+          !/^youtube$/i.test(json.videoDetails.title.trim())
+        ) {
+          resolvedTitle = json.videoDetails.title.trim();
+        }
+        const formats = json.streamingData?.formats ?? [];
+        const adaptive = json.streamingData?.adaptiveFormats ?? [];
+        const all = [
+          ...formats.map((f) => ({ ...f, hasAudio: true })),
+          ...adaptive.map((f) => ({ ...f, hasAudio: false })),
+        ];
+
+        const parsedItems: DetectedItem[] = [];
+        for (const fmt of all) {
+          if (!isHttpUrl(fmt.url)) continue;
+          const itagKey = fmt.itag ? String(fmt.itag) : "";
+          const profile = itagKey ? ITAG_META[itagKey] : undefined;
+          const rawMime =
+            fmt.mimeType?.split(";")[0]?.trim() ??
+            profile?.mimeType ??
+            "video/mp4";
+          const isAudio = rawMime.startsWith("audio/");
+          const ext =
+            profile?.ext ??
+            (rawMime.includes("webm") ? "webm" : isAudio ? "m4a" : "mp4");
+          const quality = fmt.qualityLabel || profile?.quality;
+          const hasAudio =
+            isAudio || fmt.hasAudio || Boolean(profile?.hasAudio);
+          const sizeBytes = fmt.contentLength
+            ? Number(fmt.contentLength)
+            : undefined;
+          const suffix = quality
+            ? hasAudio && !isAudio
+              ? `${quality} · Audio`
+              : quality
+            : ext.toUpperCase();
+          parsedItems.push({
+            url: fmt.url,
+            label: `${resolvedTitle} (${suffix})`,
+            kind: isAudio ? "audio" : "video",
+            ext,
+            quality,
+            sizeBytes:
+              Number.isFinite(sizeBytes) && (sizeBytes ?? 0) > 0
+                ? sizeBytes
+                : undefined,
+            mimeType: rawMime,
+            filename: sanitizeFilename(
+              `${resolvedTitle} [${quality ?? ext}]`,
+              ext,
+            ),
+            hasAudio,
+          });
+        }
+        if (parsedItems.length > 0) {
+          collected = mergeStreams(collected, parsedItems);
+          // Once we have at least one progressive format + adaptive formats, stop early
+          if (formats.length > 0) break;
+        }
+      }
+
+      if (extractYouTubeVideoId(location.href) !== videoId) {
+        return;
+      }
+
+      if (collected.length > 0) {
+        // Prioritize Video+Audio first, then higher resolution MP4/WebM, then M4A/WebM Audio
+        collected.sort((a, b) => {
+          const score = (item: DetectedItem) => {
+            let s = 0;
+            if (item.kind === "video") s += 2000;
+            if (item.hasAudio && item.kind === "video") s += 1500;
+            const m = item.quality?.match(/(\d{3,4})p/);
+            if (m?.[1]) s += Number(m[1]);
+            if (item.ext === "mp4") s += 50;
+            return s;
+          };
+          return score(b) - score(a);
+        });
+        resolvedYouTubeMedia = collected.slice(0, 14);
+        lastResolvedVideoId = videoId;
+        void sendRuntimeMsg({
+          type: "cache_tab_media",
+          items: resolvedYouTubeMedia,
+          pageUrl: location.href,
+          pageTitle: resolvedTitle,
+        });
+        renderGrabberOverlay();
+      }
+    } catch {
+      // Ignore transient network errors during navigation
+    } finally {
+      if (resolvingVideoId === videoId) {
+        resolvingVideoId = null;
+      }
+    }
+  }
 
   function findPrimaryVideoElement(): HTMLVideoElement | null {
     const videos = Array.from(document.querySelectorAll("video"));
@@ -591,6 +813,15 @@
   }
 
   function getCombinedStreams(): DetectedItem[] {
+    if (location.hostname.includes("youtube.com")) {
+      const domStreams = collectDomMediaLinks(false).filter(
+        (i) => i.kind === "video" || i.kind === "audio",
+      );
+      return mergeStreams(
+        resolvedYouTubeMedia,
+        mergeStreams(capturedNetworkMedia, domStreams),
+      );
+    }
     const domStreams = collectDomMediaLinks(false).filter(
       (i) => i.kind === "video" || i.kind === "audio",
     );
@@ -604,13 +835,18 @@
     }
 
     const activeVideo = findPrimaryVideoElement();
-    const streams = getCombinedStreams();
-    const onYouTubeWatch =
-      location.hostname.includes("youtube.com") &&
-      (location.pathname.startsWith("/watch") ||
-        location.pathname.startsWith("/shorts"));
+    const ytVideoId = extractYouTubeVideoId(location.href);
+    const isYouTubeDomain = location.hostname.includes("youtube.com");
 
-    if (!activeVideo && (!onYouTubeWatch || streams.length === 0)) {
+    // Never float over YouTube homepage / search thumbnail hover previews
+    if (isYouTubeDomain && !ytVideoId) {
+      removeGrabberUi();
+      return;
+    }
+
+    const streams = getCombinedStreams();
+
+    if (!activeVideo && (!ytVideoId || streams.length === 0)) {
       removeGrabberUi();
       return;
     }
@@ -783,6 +1019,10 @@
   }
 
   async function refreshTabMediaFromBackground(): Promise<void> {
+    const ytId = extractYouTubeVideoId(location.href);
+    if (ytId) {
+      void resolveYouTubeInnerTubeStreams(ytId, false);
+    }
     const resp = await sendRuntimeMsg<{ items?: DetectedItem[] }>({
       type: "get_tab_media",
     });
@@ -796,10 +1036,17 @@
     if (location.href !== lastKnownHref) {
       lastKnownHref = location.href;
       capturedNetworkMedia = [];
+      resolvedYouTubeMedia = [];
+      lastResolvedVideoId = null;
+      resolvingVideoId = null;
       dismissedForUrl = null;
       menuOpen = false;
       sentNotice = null;
       void refreshTabMediaFromBackground();
+    }
+    const ytId = extractYouTubeVideoId(location.href);
+    if (ytId && lastResolvedVideoId !== ytId && resolvingVideoId !== ytId) {
+      void resolveYouTubeInnerTubeStreams(ytId, false);
     }
     renderGrabberOverlay();
   }
@@ -807,8 +1054,8 @@
   runtime.onMessage?.addListener((message, _sender, sendResponse) => {
     if (message?.type === "collect_media") {
       const combined = mergeStreams(
-        capturedNetworkMedia,
-        collectDomMediaLinks(true),
+        resolvedYouTubeMedia,
+        mergeStreams(capturedNetworkMedia, collectDomMediaLinks(true)),
       );
       sendResponse({ items: combined.slice(0, 14), pageUrl: location.href });
       return true;

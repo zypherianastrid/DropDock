@@ -444,6 +444,16 @@ export async function pingDropDockHost(): Promise<ExtensionState> {
 }
 
 async function getCookieHeader(url: string): Promise<string | null> {
+  // Signed googlevideo.com tokens carry self-contained signature auth; attaching browser cookies
+  // from web sessions can conflict with ANDROID/IOS InnerTube streams and trigger 403 Forbidden.
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    if (host.endsWith("googlevideo.com")) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
   const api = getApi();
   if (!api.cookies) return null;
   try {
@@ -737,10 +747,16 @@ export function registerExtensionListeners(): void {
         }
       }
       if (prev) {
+        const candidateTitle =
+          changeInfo.title && !/^youtube$/i.test(changeInfo.title.trim())
+            ? changeInfo.title
+            : tab?.title && !/^youtube$/i.test(tab.title.trim())
+              ? tab.title
+              : undefined;
         tabMediaMap.set(tabId, {
           ...prev,
           pageUrl: changeInfo.url ?? tab?.url ?? prev.pageUrl,
-          pageTitle: changeInfo.title ?? tab?.title ?? prev.pageTitle,
+          pageTitle: candidateTitle ?? prev.pageTitle,
         });
       }
     });
@@ -807,13 +823,30 @@ export function registerExtensionListeners(): void {
         }
         const bucket = tabMediaMap.get(resolvedTabId);
         if (bucket && (sender?.tab?.title || sender?.tab?.url)) {
+          const validTitle =
+            sender.tab.title && !/^youtube$/i.test(sender.tab.title.trim())
+              ? sender.tab.title
+              : undefined;
           tabMediaMap.set(resolvedTabId, {
             ...bucket,
-            pageTitle: sender.tab.title ?? bucket.pageTitle,
+            pageTitle: validTitle ?? bucket.pageTitle,
             pageUrl: sender.tab.url ?? bucket.pageUrl,
           });
         }
         sendResponse(getCapturedMediaForTab(resolvedTabId));
+        return;
+      }
+      if (message.type === "cache_tab_media") {
+        const resolvedTabId = message.tabId ?? sender?.tab?.id;
+        if (typeof resolvedTabId === "number" && resolvedTabId >= 0) {
+          const merged = mergeMediaCandidates([], message.items ?? [], 16);
+          tabMediaMap.set(resolvedTabId, {
+            pageUrl: message.pageUrl ?? sender?.tab?.url ?? undefined,
+            pageTitle: message.pageTitle ?? sender?.tab?.title ?? undefined,
+            items: merged,
+          });
+        }
+        sendResponse({ ok: true });
         return;
       }
       if (message.type === "enqueue_url") {

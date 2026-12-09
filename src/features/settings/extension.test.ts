@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_EXTENSION_STATE,
   detectMediaStreamFromUrl,
+  extractCleanYouTubeTitle,
   filterDownloadableMediaLinks,
   isDomainExcluded,
   isHttpDownloadUrl,
@@ -9,6 +10,7 @@ import {
   NATIVE_HOST_NAME,
   normalizeDomain,
   parseGoogleVideoStream,
+  parseYouTubeVideoId,
   shouldFailOpenBySize,
 } from "../../../extension/src/types";
 
@@ -674,5 +676,156 @@ describe("DropDock Browser Extension Logic & Protocol", () => {
     const bgMedia = await fetchBackgroundTabMedia(12);
     expect(bgMedia).toEqual([]);
     expect(lastErrorChecked).toBe(true);
+  });
+
+  it("preserves sparams-signed query keys, rejects WEB SABR 403 chunks, parses video IDs, and skips cookies on googlevideo.com", async () => {
+    expect(parseYouTubeVideoId("https://www.youtube.com/")).toBeNull();
+    expect(
+      parseYouTubeVideoId("https://www.youtube.com/results?search_query=test"),
+    ).toBeNull();
+    expect(
+      parseYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+    ).toBe("dQw4w9WgXcQ");
+    expect(
+      parseYouTubeVideoId("https://www.youtube.com/shorts/abc123XYZ"),
+    ).toBe("abc123XYZ");
+    expect(parseYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ")).toBe(
+      "dQw4w9WgXcQ",
+    );
+
+    expect(extractCleanYouTubeTitle("YouTube")).toBe("");
+    expect(extractCleanYouTubeTitle("(3) DropDock Track - YouTube")).toBe(
+      "DropDock Track",
+    );
+
+    // WEB SABR chunk with c=WEB&ump=1 must be rejected (403-prone)
+    const sabrWebChunk =
+      "https://rr2---sn-4g5ednsd.googlevideo.com/videoplayback?c=WEB&ump=1&srfvp=1&itag=137&range=0-65535";
+    expect(parseGoogleVideoStream(sabrWebChunk)).toBeNull();
+
+    // ANDROID stream with rqh inside sparams MUST preserve rqh while removing range/rn/rbuf
+    const signedAndroidStream =
+      "https://rr2---sn-4g5ednsd.googlevideo.com/videoplayback?expire=1800000000&id=abc123&itag=137&sparams=expire,id,itag,rqh,clen&rqh=1&clen=80911999&range=0-65535&rn=2&rbuf=0&sig=SIG99";
+    const parsedSigned = parseGoogleVideoStream(signedAndroidStream, {
+      pageTitle: "YouTube",
+    });
+    expect(parsedSigned).toBeTruthy();
+    expect(parsedSigned?.url).toContain("rqh=1");
+    expect(parsedSigned?.url).not.toContain("range=");
+    expect(parsedSigned?.filename).toBe("youtube_137.mp4");
+
+    // Verify background.ts handles cache_tab_media and skips cookies for googlevideo.com
+    const store = new Map<string, unknown>();
+    let messageListener:
+      | ((
+          msg: Record<string, unknown>,
+          sender: unknown,
+          sendResponse: (resp: unknown) => void,
+        ) => boolean)
+      | null = null;
+    const sentNative: unknown[] = [];
+
+    (globalThis as Record<string, unknown>).chrome = {
+      runtime: {
+        lastError: undefined,
+        onInstalled: { addListener: vi.fn() },
+        onStartup: { addListener: vi.fn() },
+        onMessage: {
+          addListener: (
+            cb: (
+              msg: Record<string, unknown>,
+              sender: unknown,
+              sendResponse: (resp: unknown) => void,
+            ) => boolean,
+          ) => {
+            messageListener = cb;
+          },
+        },
+        sendNativeMessage: (
+          _host: string,
+          payload: unknown,
+          cb?: (resp: unknown) => void,
+        ) => {
+          sentNative.push(payload);
+          cb?.({
+            ok: true,
+            action: "enqueue",
+            accepted: true,
+            downloadId: "dl-ok",
+          });
+        },
+      },
+      storage: {
+        local: {
+          get: async (key: string) => ({ [key]: store.get(key) }),
+          set: async (obj: Record<string, unknown>) => {
+            for (const [k, v] of Object.entries(obj)) store.set(k, v);
+          },
+        },
+      },
+      downloads: {
+        onCreated: { addListener: vi.fn() },
+        cancel: vi.fn(),
+        erase: vi.fn(),
+      },
+      cookies: { getAll: async () => [{ name: "SID", value: "secret" }] },
+      contextMenus: {
+        removeAll: vi.fn(),
+        create: vi.fn(),
+        onClicked: { addListener: vi.fn() },
+      },
+      action: {
+        setBadgeText: vi.fn().mockResolvedValue(undefined),
+        setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
+      },
+      alarms: { create: vi.fn(), onAlarm: { addListener: vi.fn() } },
+    };
+
+    const { registerExtensionListeners, clearCapturedMediaForTab } =
+      await import("../../../extension/src/background");
+    clearCapturedMediaForTab(77);
+    store.set("dropdock_extension_state_v1", { ...DEFAULT_EXTENSION_STATE });
+    registerExtensionListeners();
+
+    await new Promise<void>((resolve) => {
+      messageListener?.(
+        {
+          type: "cache_tab_media",
+          tabId: 77,
+          pageUrl: "https://www.youtube.com/watch?v=abc123",
+          pageTitle: "Real Video Title",
+          items: [parsedSigned],
+        },
+        {},
+        () => resolve(),
+      );
+    });
+
+    const cached = await new Promise<{ items: unknown[] }>((resolve) => {
+      messageListener?.({ type: "get_tab_media", tabId: 77 }, {}, (resp) =>
+        resolve(resp as { items: unknown[] }),
+      );
+    });
+    expect(cached.items).toHaveLength(1);
+
+    await new Promise<void>((resolve) => {
+      messageListener?.(
+        {
+          type: "enqueue_url",
+          url: parsedSigned?.url,
+          filename: "Real Video Title [1080p].mp4",
+          referer: "https://www.youtube.com/watch?v=abc123",
+          mimeType: "video/mp4",
+          fileSize: 80911999,
+        },
+        {},
+        () => resolve(),
+      );
+    });
+    expect(sentNative[0]).toMatchObject({
+      type: "enqueue_browser_download",
+      cookies: null,
+      filename: "Real Video Title [1080p].mp4",
+    });
   });
 });
