@@ -31,37 +31,118 @@
 
 ---
 
+## Daftar Isi
+
+- [Apa itu DropDock?](#apa-itu-dropdock)
+- [Kelebihan DropDock Dibandingkan Aplikasi Lain](#kelebihan-dropdock-dibandingkan-aplikasi-lain)
+- [Penjelasan Lengkap Seluruh Fitur](#penjelasan-lengkap-seluruh-fitur)
+  - [1. Mesin Transfer HTTP Multi-Segmen Berbasis Rust](#1-mesin-transfer-http-multi-segmen-berbasis-rust)
+  - [2. Dukungan BitTorrent & Magnet Bawaan](#2-dukungan-bittorrent--magnet-bawaan)
+  - [3. Input URL Pintar, Batch Wildcard & Pustaka Terpisah](#3-input-url-pintar-batch-wildcard--pustaka-terpisah)
+  - [4. Kontrol Kecepatan, Throttle Panggilan Suara & Proxy](#4-kontrol-kecepatan-throttle-panggilan-suara--proxy)
+  - [5. Penjadwalan Otomatis, Proteksi Baterai & Aksi Daya Windows](#5-penjadwalan-otomatis-proteksi-baterai--aksi-daya-windows)
+  - [6. Rute File Otomatis & 140+ Ekstensi File](#6-rute-file-otomatis--140-ekstensi-file)
+  - [7. Keamanan, Verifikasi Checksum & Otomasi Pasca-Unduhan](#7-keamanan-verifikasi-checksum--otomasi-pasca-unduhan)
+  - [8. Mini Window Mengambang, System Tray & Nada Notifikasi](#8-mini-window-mengambang-system-tray--nada-notifikasi)
+  - [9. Integrasi Ekstensi Browser (MV3 & Native Messaging)](#9-integrasi-ekstensi-browser-mv3--native-messaging)
+  - [10. Antarmuka Modern, Tampilan Detail & Pintasan Keyboard](#10-antarmuka-modern-tampilan-detail--pintasan-keyboard)
+- [Tangkapan Layar Terbaru](#tangkapan-layar-terbaru)
+- [Arsitektur & Stack Teknologi](#arsitektur--stack-teknologi)
+- [Instalasi & Mulai Cepat](#instalasi--mulai-cepat)
+- [Pintasan Keyboard](#pintasan-keyboard)
+
+---
+
 ## Apa itu DropDock?
 
-**DropDock** adalah aplikasi pengelola unduhan desktop sumber terbuka (open-source) berkecepatan tinggi khusus untuk **Windows 64-bit (`x86_64`)**. Tanpa beban memori Electron maupun antarmuka klasik usang, DropDock menggabungkan mesin transfer asinkron murni berbasis **Rust** (`tokio` + `reqwest` + `librqbit` + `rusqlite`) dengan antarmuka **Tauri 2 + React 19** yang bersih, responsif, dan mendukung mode Terang, Gelap, serta Sistem.
+**DropDock** adalah pengelola unduhan desktop sumber terbuka (open-source) berkecepatan tinggi khusus untuk **Windows 64-bit (`x86_64`)**. Alih-alih menggunakan antarmuka Win32 klasik yang kaku, Electron yang boros RAM, atau runtime Java/JVM yang berat, DropDock memadukan mesin transfer asinkron murni berbasis **Rust** (`tokio` + `reqwest` + `librqbit` + `rusqlite`) dengan antarmuka **Tauri 2 + React 19** yang presisi, cepat, dan bersih.
 
-Mulai dari file tunggal, video, batch URL wildcard, pembaruan tautan kedaluwarsa tanpa mengulang dari nol, hingga unduhan **BitTorrent & Magnet**, DropDock menampung, mengelompokkan, memverifikasi, dan menjaga integritas setiap file di basis data SQLite WAL lokal.
+Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari nol, batch tautan berpola wildcard, hingga file torrent multi-isi, seluruh siklus unduhan dicatat, dijadwalkan, dirutekan ke folder yang tepat, dan diverifikasi integritasnya secara lokal di basis data **SQLite WAL**.
 
 ---
 
 ## Kelebihan DropDock Dibandingkan Aplikasi Lain
 
-| Fitur & Kemampuan | **DropDock** | Internet Download Manager (IDM) | Free Download Manager (FDM) | JDownloader 2 | Motrix |
+| Kemampuan | **DropDock** | Internet Download Manager (IDM) | Free Download Manager (FDM) | JDownloader 2 | Motrix |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Rust Engine + Tauri 2 (Installer ~8 MB)** | ✅ Ya | ❌ MFC Klasik | ❌ C++ / Qt | ❌ Berat (JVM) | ❌ Berat (Electron) |
-| **HTTP Multi-Segmen (`1–32` koneksi + segment stealing)** | ✅ Ya | ✅ Ya | ✅ Ya | ✅ Ya | ⚠️ aria2 Statis |
-| **Dukungan BitTorrent / Magnet + Checklist File** | ✅ Bawaan (`librqbit`) | ❌ Tidak Ada | ✅ Ya | ❌ Tidak Ada | ✅ Lewat aria2 |
-| **Throttle Otomatis Saat Panggilan / Mikrofon Aktif** | ✅ Otomatis (WASAPI) | ❌ Tidak Ada | ❌ Tidak Ada | ❌ Tidak Ada | ❌ Tidak Ada |
-| **Aturan Routing File Otomatis (`ext`, `domain`, `regex`, `MIME`, `size`)** | ✅ Prioritas + Ekspor/Impor | ⚠️ Hanya Ekstensi | ⚠️ Dasar | ⚠️ Packagizer | ❌ Tidak Ada |
+| **Rust Engine + Tauri 2 (Installer ~7,85 MB)** | ✅ Ya | ❌ Win32 MFC Klasik | ❌ C++ / Qt | ❌ Berat (JVM) | ❌ Berat (Electron) |
+| **HTTP Multi-Segmen (`1–32` koneksi + segment stealing)** | ✅ Ya | ✅ Ya | ✅ Ya | ✅ Ya | ⚠️ `aria2` Statis |
+| **Dukungan BitTorrent / Magnet + Checklist File Selektif** | ✅ Bawaan (`librqbit`) | ❌ Tidak Ada | ✅ Ya | ❌ Tidak Ada | ✅ Lewat `aria2` |
+| **Throttle Otomatis Saat Rapat / Mikrofon Aktif (`WASAPI`)** | ✅ Otomatis | ❌ Tidak Ada | ❌ Tidak Ada | ❌ Tidak Ada | ❌ Tidak Ada |
+| **Aturan Routing File (`ext`, `domain`, `regex`, `MIME`, `size`)** | ✅ 14 Bawaan + JSON | ⚠️ Ekstensi Saja | ⚠️ Folder Dasar | ⚠️ Packagizer | ❌ Tidak Ada |
 | **Verifikasi Multi-Hash (`SHA-256/1`, `MD5`, `CRC32`) & Uji ZIP** | ✅ Bawaan | ❌ Tidak Ada | ❌ Tidak Ada | ⚠️ CRC Dasar | ❌ Tidak Ada |
 | **Auto-Ekstrak Aman (Anti Zip-Slip) & Scan Windows Defender** | ✅ Bawaan | ❌ Tidak Ada | ❌ Tidak Ada | ✅ Ekstrak Saja | ❌ Tidak Ada |
 | **NTFS `Zone.Identifier` (MOTW) & Perbarui URL Kedaluwarsa** | ✅ Bawaan | ✅ Ya | ⚠️ Sebagian | ❌ Tidak Ada | ❌ Tidak Ada |
-| **Mini Window dengan 32 Segmen Live Scrollable & Tray 2× Klik** | ✅ Ya | ⚠️ Klasik | ❌ Tidak Ada | ❌ Tidak Ada | ❌ Tidak Ada |
-| **Lisensi & Privasi** | ✅ Gratis & Lokal Penuh | ❌ Berbayar / Trial | ⚠️ Inti Tertutup | ⚠️ Adware Installer | ✅ Open Source |
+| **Mini Window Live 32 Segmen Scrollable & Tray 2× Klik** | ✅ Ya | ⚠️ Klasik | ❌ Tidak Ada | ❌ Tidak Ada | ❌ Tidak Ada |
+| **Lisensi & Privasi** | ✅ 100% Gratis & Lokal | ❌ Berbayar / Trial Nag | ⚠️ Inti Tertutup | ⚠️ Adware Installer | ✅ Open Source |
 
-### Keunggulan Utama
+---
 
-1. **Mesin Transfer Rust Berkecepatan Maksimal**: Hingga `32` segmen paralel per file (`128` koneksi global), penulisan acak presisi teralokasi (`PositionalWriter`), perlindungan `If-Range` / `ETag`, pencurian segmen lambat otomatis (*segment stealing*), dan dukungan proxy `System` / `HTTP` / `SOCKS5`.
-2. **Satu Antrean Terpadu untuk HTTP & BitTorrent**: Pratinjau file di dalam magnet atau `.torrent`, pilih hanya file yang diperlukan, batasi kecepatan *upload/seeding*, serta pantau jumlah *peer* dan *seeder* secara langsung.
-3. **Cerdas Saat Rapat atau Panggilan Suara**: Memantau penggunaan mikrofon Windows (`WASAPI`) dan menurunkan kecepatan unduh sementara agar suara panggilan video tetap jernih tanpa putus-putus.
-4. **Mini Window & System Tray Praktis**: Muncul otomatis di tengah layar saat tautan terdeteksi atau selesai, menampilkan 6 segmen aktif sekaligus (dapat di-scroll hingga `#32`), memutar nada selesai WAV terpadu, dan dapat dibuka kembali kapan saja cukup dengan **klik 2× pada ikon DropDock di system tray**.
-5. **Keamanan & Pengelolaan File Menyeluruh**: Menyematkan penanda `Zone.Identifier` NTFS, memeriksa checksum dan arsip ZIP tanpa mengekstrak, memindai dengan Windows Defender, serta merutekan file secara otomatis berdasarkan ratusan ekstensi dan kategori bawaan.
-6. **Bebas Iklan & Transparan**: Tidak ada akun wajib, pelacakan telemetri, atau pop-up lisensi; mendukung pembaruan bertanda tangan kriptografi `Ed25519`.
+## Penjelasan Lengkap Seluruh Fitur
+
+### 1. Mesin Transfer HTTP Multi-Segmen Berbasis Rust
+- **Hingga 32 Koneksi Paralel per File & 128 Koneksi Global:** Membagi unduhan HTTP/HTTPS ke dalam `1–32` segmen paralel sekaligus menjalankan `1–20` antrean simultan dengan batas koneksi global hingga `128` (`AppSettings`).
+- **Penulisan Acak Teralokasi (`PositionalWriter`):** File sementara dialokasikan langsung dengan panjang targetnya dan tiap chunk ditulis langsung ke posisi byte-nya secara paralel — sehingga tidak ada jeda penggabungan file di akhir unduhan.
+- **Pencurian Segmen Lambat Otomatis (*Dynamic Segment Stealing*):** Saat sebagian worker selesai lebih dulu, DropDock membelah sisa rentang segmen aktif terbesar agar kecepatan tetap maksimal sampai selesai.
+- **Pemeriksaan Metadata & Proteksi Halaman HTML:** Melakukan probe `HEAD` / `GET Range: bytes=0-0` dengan `native-tls` (Windows Schannel), mengurai nama file RFC 6266 / RFC 5987, mendeteksi ekstensi dari header MIME, serta menolak respons HTML jebakan agar arsip seperti `.zip`/`.7z`/`.exe` tidak tersimpan menjadi file HTML/TXT.
+- **Keamanan Lanjut (`If-Range` / `ETag`) & Perbarui URL Kedaluwarsa:** Memastikan file di server tidak berubah saat resume, serta memungkinkan penggantian URL CDN yang sudah kedaluwarsa (`Perbarui Alamat`) tanpa mengulang byte segmen yang sudah diunduh.
+- **Pemulihan Crash Otomatis:** Jika aplikasi tertutup mendadak atau PC mati lampu, SQLite WAL otomatis memindahkan transfer yang terputus ke status `Dijeda` agar dapat dilanjutkan dengan aman.
+
+### 2. Dukungan BitTorrent & Magnet Bawaan
+- **Antrean Terpadu HTTP + BitTorrent (`librqbit`):** Mendukung URI `magnet:?`, file `.torrent` lokal melalui pemilih file, serta tautan URL `.torrent` dalam satu antrean yang sama dengan unduhan HTTP.
+- **Checklist File Selektif:** Pratinjau daftar file di dalam torrent sebelum mulai atau aktif/nonaktifkan file tertentu kapan saja dari halaman **Detail Unduhan** (`Terapkan Pilihan File`).
+- **Telemetri Swarm & Kontrol Seeding:** Memantau jumlah `peers`, `seeders`, kecepatan unggah (`KB/s`), total unggahan, serta opsi **Lanjutkan seeding setelah selesai** dan **Batas Kecepatan Unggah Torrent (KB/s)**.
+
+### 3. Input URL Pintar, Batch Wildcard & Pustaka Terpisah
+- **Kontrol URL Tunggal Lengkap:** Atur ulang nama file, pilih folder/pustaka tujuan, sisipkan `Referer`, `User-Agent`, kredensial HTTP `Basic Auth`, checksum `SHA-256` target, prioritas (`Tinggi`, `Normal`, `Rendah`), atau mulai langsung / dijeda / terjadwal.
+- **Ekspansi Wildcard Batch URL:** Mendukung banyak URL sekaligus maupun pola rentang berurutan seperti `[01..20]`, langkah lompat `[1..10:2]`, dan urutan alfabet `[a..z]` lengkap dengan pratinjau daftar URL.
+- **Drag-and-Drop & Pemantau Clipboard:** Seret tautan langsung ke jendela DropDock atau aktifkan **Pantau Clipboard** untuk menangkap tautan unduhan secara otomatis tanpa duplikasi.
+- **Manajemen Multi-Pustaka:** Buat, ubah nama, pindahkan folder root, dan ganti pustaka unduhan kapan saja langsung dari sidebar.
+
+### 4. Kontrol Kecepatan, Throttle Panggilan Suara & Proxy
+- **Pembatas Kecepatan Token-Bucket Langsung (`SpeedLimitCoordinator`):** Atur batas kecepatan global melalui popover cepat di header maupun per-unduhan secara langsung (`tanpa restart` segmen).
+- **Throttle Adaptif Saat Rapat / Panggilan Suara (`WASAPI`):** Mendeteksi secara otomatis ketika mikrofon Windows aktif (rapat Zoom/Meet/Discord/Teams) lalu menurunkan kecepatan unduh ke persentase aman (`10–90%`), dan mengembalikannya saat panggilan selesai.
+- **Konfigurasi Proxy Jaringan:** Mendukung mode `Proxy Sistem`, `HTTP`, `SOCKS5` (beserta autentikasi username/password), atau koneksi langsung (`Direct`).
+
+### 5. Penjadwalan Otomatis, Proteksi Baterai & Aksi Daya Windows
+- **Jendela Antrean Luar Jam Sibuk (*Off-Peak Scheduler*):** Atur jam mulai/berhenti (`HH:MM`) termasuk jadwal lintas tengah malam (mis. `00:00–06:00`), filter hari aktif (`Sen`–`Min`), tahan perubahan sleep/DST, serta tombol `Mulai Antrean Sekarang`.
+- **Proteksi Daya Baterai (`Jeda saat menggunakan daya baterai`):** Memantau status AC/baterai laptop Windows dan menjeda antrean otomatis saat adaptor dicabut.
+- **Aksi Setelah Antrean Selesai:** Dapat menjalankan `Sleep`, `Hibernate`, `Matikan PC`, atau `Tutup DropDock` secara otomatis saat seluruh transfer selesai, disertai dialog hitungan mundur yang dapat dibatalkan.
+
+### 6. Rute File Otomatis & 140+ Ekstensi File
+- **Mesin Aturan Prioritas (`crates/engine/src/routing.rs`):** Mengevaluasi aturan aktif secara berurutan berdasarkan **5 jenis kondisi**:
+  1. `Ekstensi` (`.iso,.img,.vhd`, `.mp4,.mkv`, dll.)
+  2. `Domain` (`github.com`, `releases.ubuntu.com`, dll.)
+  3. `Regex URL` (ekspresi reguler penuh)
+  4. `Tipe MIME` (`video/*`, `application/x-bittorrent`, dll.)
+  5. `Rentang Ukuran` (batas minimum/maksimum byte)
+- **14 Aturan Bawaan Siap Pakai:** Mulai dari Disk Images & ISO, Installer Windows, Paket Mobile, Arsip, Dokumen, Video, Audio, Gambar & Desain, Font & Subtitle, Rilis GitHub, Mirror Driver, Git Tarball, Stream Media, hingga File Besar (`> 100 MB`), lengkap dengan pengurutan prioritas, Ekspor/Impor JSON, dan `Kembalikan Aturan Bawaan`.
+- **140+ Ekstensi File & 5 Kategori 1-Kata:** Mengenali lebih dari 140 ekstensi dengan ikon khusus masing-masing file, label jenis file lengkap (`Matroska Video (.mkv)`, `7-Zip Archive (.7z)`, dll.), durasi unduhan, serta kategori ringkas (`Dokumen`, `Video`, `Aplikasi`, `Arsip`, `Lainnya`).
+- **Ingat Lokasi per Ekstensi:** Dari Mini Window, cukup aktifkan switch untuk menyimpan folder khusus ekstensi file tersebut sebagai aturan SQLite permanen.
+
+### 7. Keamanan, Verifikasi Checksum & Otomasi Pasca-Unduhan
+- **Penandaan NTFS Mark-of-the-Web (`Zone.Identifier`):** Menyisipkan metadata keamanan Windows ADS pada setiap file hasil unduhan agar Windows Explorer dan SmartScreen tetap mengenali asal sumber unduhan.
+- **Verifikasi Checksum & Uji Integritas ZIP:** Verifikasi otomatis `SHA-256` dari header HTTP `Digest`/`Content-Digest`, serta alat verifikasi manual `SHA-256`, `SHA-1`, `MD5`, `CRC32`, dan pengujian keutuhan arsip ZIP tanpa mengekstrak isinya.
+- **Auto-Ekstrak Aman & Scan Windows Defender:** Ekstraksi arsip `.zip` otomatis dengan proteksi **anti Zip-Slip**, serta opsi pemindaian otomatis menggunakan **Microsoft Defender (`MpCmdRun.exe`)**.
+- **Ekspor Riwayat & Manajemen Cache Aman:** Ekspor riwayat selesai ke **CSV (RFC 4180)** atau **JSON**, opsi hapus aman ke Windows Recycle Bin, dan pembersihan cache sementara yang melindungi file `.part` yang masih aktif.
+
+### 8. Mini Window Mengambang, System Tray & Nada Notifikasi
+- **Mini Window On-Demand 3 Mode (`Terdeteksi`, `Mengunduh`, `Selesai`):** Muncul otomatis di tengah layar dan dibebaskan dari memori saat ditutup:
+  - **File Terdeteksi:** Menampilkan info hasil probe, pilihan lokasi & kategori yang bisa langsung diedit, `Ingat lokasi untuk file .ext`, `Unduh Nanti`, dan `Mulai Unduh`.
+  - **Progres Langsung (6 Segmen Terlihat + Scrollable):** Menampilkan kecepatan, sisa waktu, koneksi aktif (`32 / 32`), `SegmentBar`, daftar **Koneksi Segmen (`#01..#32`)** dengan 6 baris terlihat dan sisa segmen di-scroll, pengatur batas kecepatan, jeda/lanjut, dan `Tampilkan DropDock`.
+  - **Dialog Selesai & Nada WAV:** Menampilkan ringkasan ukuran, durasi unduh, `Buka Folder` (langsung menyorot file di Explorer), `Buka File`, dan nada notifikasi PCM WAV terpadu.
+- **Integrasi System Tray & Taskbar Windows:** Tooltip kecepatan aktif, progress bar di ikon taskbar, **klik 1× membuka jendela utama**, dan **klik 2× membuka kembali Mini Window**, plus dukungan autostart senyap `--minimized`.
+
+### 9. Integrasi Ekstensi Browser (MV3 & Native Messaging)
+- **Host Native Biner Tunggal (`dropdock.exe --native-messaging`):** Berkomunikasi melalui Windows Named Pipe terautentikasi token per-pengguna tanpa membebani RAM dengan WebView2 tambahan.
+- **Deteksi Otomatis 7 Browser di `Pengaturan -> Ekstensi`:** Memindai lokasi **Google Chrome**, **Mozilla Firefox**, **Microsoft Edge**, **Brave Browser**, **Chromium**, **Vivaldi**, dan **Opera** dengan ikon logo masing-masing, status host HKCU, tombol `Daftarkan Ulang`, `Buka Folder`, dan `Buka Browser & Salin Path`.
+- **Ekstensi MV3 Lengkap (`extension/`):** Menangkap unduhan di atas ambang KB tertentu, bypass sementara saat menahan tombol `Alt`, menu klik kanan `"Download with DropDock"`, serta popup toolbar untuk memantau progres unduhan terbaru.
+
+### 10. Antarmuka Modern, Tampilan Detail & Pintasan Keyboard
+- **Tema Terang, Gelap & Sistem:** Didesain minimalis memakai React Aria Components dan Tailwind CSS v4 dengan font `Instrument Sans` & `Spline Sans Mono`.
+- **Grafik Kecepatan Halus (`SpeedChart`):** Sejajar kiri dengan judulnya, kurva *monotone cubic Hermite spline* yang mulus saat beranimasi, serta indikator titik bulat sempurna (`1:1`).
+- **Tampilan Lengkap & Virtualisasi 5.000+ Baris:** Halaman `Semua Unduhan`, `Aktif`, `Dijeda`, `Selesai`, `Terjadwal`, tab **Detail Files** (split inspector dengan filter & paginasi untuk koleksi file besar), serta halaman per kategori dengan animasi hover baris & kolom aksi yang serempak tanpa kedip.
+- **Dwibahasa & Portabilitas:** Bahasa `English (Default)` & `Bahasa Indonesia` lengkap dengan ikon bendera, **Tentang Aplikasi** dengan ikon & metadata rilis, Ekspor/Impor/Reset Pengaturan JSON, Log diagnostik terkelola, serta **Pembaruan Aplikasi Ed25519**.
 
 ---
 
@@ -70,7 +151,7 @@ Mulai dari file tunggal, video, batch URL wildcard, pembaruan tautan kedaluwarsa
 ### Unduhan Aktif, Grafik Kecepatan Halus & Koneksi (`32 / 32`)
 ![DropDock Active Transfers Light](docs/screenshots/active-transfers-light.png)
 
-### Mini Window dengan Koneksi Segmen Scrollable (6 Baris Terlihat)
+### Mini Window dengan Koneksi Segmen Scrollable (6 Baris Terlihat `#01..#32`)
 <p align="center">
   <img src="docs/screenshots/mini-window-segments.png" width="440" alt="DropDock Mini Window 6 Visible Segments" />
 </p>
@@ -80,10 +161,10 @@ Mulai dari file tunggal, video, batch URL wildcard, pembaruan tautan kedaluwarsa
 
 ![DropDock Detail Files Dark](docs/screenshots/detail-files-dark.png)
 
-### Telemetri Peer BitTorrent & Pemilihan File Selektif
+### Telemetri Peer BitTorrent & Checklist File Selektif
 ![DropDock Torrent Checklist Dark](docs/screenshots/torrent-detail-dark.png)
 
-### Pengaturan, Tentang Aplikasi, Pilihan Bahasa & Ekstensi Browser
+### Pengaturan, Pemilih Bahasa Berikon, Tentang Aplikasi & Ekstensi Browser
 ![DropDock Settings General Light](docs/screenshots/settings-general-light.png)
 
 ![DropDock Settings About Light](docs/screenshots/settings-about-light.png)
@@ -92,35 +173,69 @@ Mulai dari file tunggal, video, batch URL wildcard, pembaruan tautan kedaluwarsa
 
 ---
 
-## Rincian Stack Teknologi
+## Arsitektur & Stack Teknologi
 
-| Lapisan | Teknologi |
+| Lapisan | Teknologi & Tugas |
 | :--- | :--- |
-| **Inti Unduhan (`crates/engine`)** | Rust, Tokio (`rt-multi-thread`), Reqwest (`native-tls`, `http2`, `socks`), `librqbit`, `rusqlite` (SQLite WAL), `zip`, `sha2`, `sha1`, `md-5`, `crc32fast`, Windows Win32 (`Power`, `WASAPI`, `Registry`, `MOTW`) |
-| **Host Desktop (`src-tauri`)** | Tauri 2, `tauri-specta` (IPC aman tipe), `tauri-plugin-updater` (Ed25519), `tauri-plugin-notification`, `tauri-plugin-autostart`, System Tray & Named Pipe `--native-messaging` |
-| **Antarmuka (`src`)** | React 19, TypeScript (strict), Tailwind CSS v4, React Aria Components, Zustand 5, Wouter, i18next (`en-US` default & `id-ID`), Vite 8, `Instrument Sans` & `Spline Sans Mono` |
-| **Ekstensi Browser (`extension`)** | Ekstensi Manifest V3 untuk Chrome, Microsoft Edge, Firefox, Brave, dan browser Chromium melalui Windows Native Messaging |
+| **Inti Unduhan (`crates/engine`)** | Rust 2024, Tokio (`rt-multi-thread`), Reqwest (`native-tls`, `http2`, `socks`), `librqbit` (BitTorrent), `rusqlite` (SQLite WAL + migrasi), `backon`, `zip`, `sha2`, `sha1`, `md-5`, `crc32fast`, `regex`, `trash`, Win32 (`Power`, `WASAPI`, `Shutdown`, `Registry`, `Zone.Identifier`) |
+| **Host Desktop (`src-tauri`)** | Tauri 2 (`wry`, `tray-icon`, `image-png`), `tauri-specta`, `tauri-plugin-updater` (Ed25519), `tauri-plugin-notification`, `tauri-plugin-autostart`, `tauri-plugin-dialog`, `tauri-plugin-single-instance`, `winreg`, `windows`, `tracing-appender` |
+| **Antarmuka (`src/`)** | React 19, TypeScript (strict + `noUncheckedIndexedAccess`), Tailwind CSS v4, React Aria Components, Zustand 5, Wouter, `@number-flow/react`, `i18next`, `fuse.js`, `motion` (`LazyMotion`), Vite 8, font `Instrument Sans` & `Spline Sans Mono` |
+| **Ekstensi Browser (`extension/`)** | Ekstensi Manifest V3 TypeScript untuk Chromium (`dropdock-chromium.zip`, `dropdock-chrome-store.zip`) & Mozilla Firefox (`dropdock@dropdock.app.xpi`) |
 
 ---
 
 ## Instalasi & Mulai Cepat
 
 ### Pengguna (Windows 10/11 x64)
-Unduh installer terbaru (`DropDock_1.0.0_x64-setup.exe`) melalui halaman **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Unduh **`DropDock_1.0.0_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+2. Jalankan installer NSIS (otomatis mendaftarkan entri Native Messaging host lokal).
+3. Buka **DropDock**, masuk ke **Pengaturan -> Ekstensi** untuk menghubungkan Chrome, Edge, atau Firefox.
 
 ### Pengembang (Build dari Source)
+
+**Prasyarat:** Rust (`stable`), Node.js `20+`, `pnpm`, dan Visual Studio C++ Build Tools (MSVC).
 
 ```bat
 pnpm install
 scripts\dev.bat
 ```
 
-Membangun installer NSIS x64:
+Membangun installer NSIS x64 lokal (`thin LTO`):
 
 ```bat
 scripts\build-installer.bat
 ```
 
-Hasil installer: `target\release\bundle\nsis\DropDock_1.0.0_x64-setup.exe`.
+Membangun installer final ukuran optimal (`fat LTO`):
 
-Lihat juga [docs/DEV-SETUP.md](docs/DEV-SETUP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), dan [docs/RELEASE.md](docs/RELEASE.md).
+```bat
+scripts\build-final.bat
+```
+
+Menjalankan seluruh verifikasi:
+
+```bat
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --workspace
+pnpm lint
+pnpm typecheck
+pnpm test
+```
+
+Lihat dokumentasi teknik di [docs/DEV-SETUP.md](docs/DEV-SETUP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), dan [docs/RELEASE.md](docs/RELEASE.md).
+
+---
+
+## Pintasan Keyboard
+
+| Pintasan | Fungsi |
+| :--- | :--- |
+| `Ctrl + K` atau `/` | Fokus ke bilah pencarian |
+| `Ctrl + N` | Buka dialog Tambah Unduhan Baru |
+| `Ctrl + ,` | Buka halaman Pengaturan |
+| `Alt + 1` .. `Alt + 5` | Pindah cepat antar tab Semua / Aktif / Dijeda / Selesai / Terjadwal |
+| `Space` | Jeda atau lanjutkan unduhan yang dipilih |
+| `Enter` | Buka halaman Detail untuk baris yang aktif |
+| `Delete` | Hapus atau pindahkan item terpilih ke Recycle Bin |
+| `Escape` | Bersihkan pencarian / tutup dialog / batal memilih |
