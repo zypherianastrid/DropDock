@@ -182,12 +182,9 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 
 ![DropDock Automatic Browser Extension Installer](docs/screenshots/settings-extensions-dark.png)
 
-![DropDock On-Page YouTube & HTML5 Media Grabber](docs/screenshots/youtube-media-grabber.png)
-
 - **Host Native Biner Tunggal (`dropdock.exe --native-messaging`):** Berkomunikasi melalui Windows Named Pipe terautentikasi token per-pengguna tanpa membebani RAM dengan WebView2 tambahan.
 - **Deteksi Otomatis 7 Browser di `Pengaturan -> Ekstensi`:** Memindai lokasi **Google Chrome**, **Mozilla Firefox**, **Microsoft Edge**, **Brave Browser**, **Chromium**, **Vivaldi**, dan **Opera** dengan ikon logo masing-masing, status host HKCU, tombol `Daftarkan Ulang`, `Buka Folder`, dan `Buka Browser & Salin Path`.
-- **Media Grabber Mengambang di Halaman Video (YouTube & HTML5 Player):** Menggunakan inspeksi stream `webRequest.onHeadersReceived` + pembacaan metadata player untuk mendeteksi stream `googlevideo.com/videoplayback`, `.mp4`, `.webm`, `.mkv`, `.m4a`, `.m3u8`, dan `.mpd` walaupun player video memakai `blob:` MSE. Menampilkan tombol melayang **`Unduh Video`** terisolasi Shadow DOM tepat di sudut player (termasuk perpindahan video SPA YouTube), membersihkan parameter potongan stream (`range`, `rn`, `rbuf`), dan meneruskan nama file, kualitas, serta ukuran ke DropDock.
-- **Ekstensi MV3 Lengkap (`extension/`):** Menangkap unduhan di atas ambang KB tertentu, bypass sementara saat menahan tombol `Alt`, menu klik kanan `"Download with DropDock"`, serta popup toolbar yang menggabungkan tautan halaman & stream jaringan terdeteksi.
+- **Ekstensi MV3 Lengkap (`extension/`):** Menangkap unduhan di atas ambang KB tertentu secara otomatis (`onDeterminingFilename`), bypass sementara saat menahan tombol `Alt`, pengelolaan pengecualian domain dari popup ekstensi, serta menu klik kanan `"Download with DropDock"` pada tautan dan URL terseleksi.
 
 ---
 

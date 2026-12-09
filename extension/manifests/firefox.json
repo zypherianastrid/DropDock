@@ -36,16 +36,13 @@
     "storage",
     "alarms",
     "activeTab",
-    "webRequest",
-    "webNavigation",
     "tabs"
   ],
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
       "js": ["content.js"],
-      "run_at": "document_idle",
-      "all_frames": true
+      "run_at": "document_idle"
     }
   ],
   "host_permissions": [

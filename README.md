@@ -183,12 +183,9 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ![DropDock Automatic Browser Extension Installer](docs/screenshots/settings-extensions-dark.png)
 
-![DropDock On-Page YouTube & HTML5 Media Grabber](docs/screenshots/youtube-media-grabber.png)
-
 - **Single-Binary Native Messaging Host (`dropdock.exe --native-messaging`):** Runs headless over per-user Windows Named Pipes (`reject_remote_clients(true)` + cryptographic pipe token) without initializing WebView2.
 - **Supports 7 Browsers in `Settings -> Extensions`:** Auto-scans registry & install paths for **Google Chrome**, **Mozilla Firefox**, **Microsoft Edge**, **Brave Browser**, **Chromium**, **Vivaldi**, and **Opera** with single-color vector browser logos, HKCU native host registration status, `Re-register`, `Open Folder`, and `Open Browser & Copy Path`.
-- **On-Page Floating Media Grabber (YouTube & HTML5 Players):** Uses non-blocking `webRequest.onHeadersReceived` stream inspection + safe inline metadata parsing to detect real `googlevideo.com/videoplayback`, `.mp4`, `.webm`, `.mkv`, `.m4a`, `.m3u8`, and `.mpd` streams even behind `blob:` MSE players. Renders a Shadow-DOM-isolated **`Download Video`** quality picker directly at the top-right corner of active video players (including YouTube SPA navigation), stripping chunk query params cleanly while preserving signatures and forwarding sanitized filenames/sizes to DropDock.
-- **Extension Capabilities (`extension/`):** Intercepts browser downloads above configurable KB thresholds cleanly (`onDeterminingFilename`), bypasses cleanly on `Alt`-click fallback, adds `"Download with DropDock"` context menus on links/media, and includes a live toolbar popup listing both page and network-captured streams.
+- **Extension Capabilities (`extension/`):** Intercepts browser downloads above configurable KB thresholds cleanly (`onDeterminingFilename`), bypasses cleanly on `Alt`-click fallback, manages excluded domains from the companion popup, and adds `"Download with DropDock"` context menus on links and selected URLs.
 
 ---
 
