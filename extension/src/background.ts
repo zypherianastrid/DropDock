@@ -1,8 +1,11 @@
 import {
   DEFAULT_EXTENSION_STATE,
+  type DetectedMediaItem,
+  detectMediaStreamFromUrl,
   type ExtensionState,
   isDomainExcluded,
   isHttpDownloadUrl,
+  mergeMediaCandidates,
   NATIVE_HOST_NAME,
   type NativeEnqueueRequest,
   type NativeEnqueueResponse,
@@ -39,6 +42,17 @@ interface ChromeSuggestArg {
   conflictAction?: string;
 }
 
+interface WebRequestHeadersDetails {
+  tabId: number;
+  url: string;
+  statusCode?: number;
+  responseHeaders?: Array<{ name?: string; value?: string }>;
+}
+
+interface MessageSenderLike {
+  tab?: { id?: number; url?: string; title?: string };
+}
+
 interface MinimalBrowserApi {
   runtime: {
     lastError?: { message?: string };
@@ -55,8 +69,8 @@ interface MinimalBrowserApi {
       addListener: (
         cb: (
           message: PopupMessage,
-          sender: unknown,
-          sendResponse: (resp: ExtensionState) => void,
+          sender: MessageSenderLike,
+          sendResponse: (resp: unknown) => void,
         ) => boolean | undefined,
       ) => void;
     };
@@ -112,6 +126,146 @@ interface MinimalBrowserApi {
     ) => void;
     onAlarm: { addListener: (cb: (alarm: { name: string }) => void) => void };
   };
+  webRequest?: {
+    onHeadersReceived?: {
+      addListener: (
+        cb: (details: WebRequestHeadersDetails) => void,
+        filter: { urls: string[]; types?: string[] },
+        extraInfoSpec?: string[],
+      ) => void;
+    };
+  };
+  tabs?: {
+    onRemoved?: { addListener: (cb: (tabId: number) => void) => void };
+    onUpdated?: {
+      addListener: (
+        cb: (
+          tabId: number,
+          changeInfo: { url?: string; title?: string },
+          tab?: { id?: number; url?: string; title?: string },
+        ) => void,
+      ) => void;
+    };
+    get?: (
+      tabId: number,
+      cb?: (tab: { id?: number; url?: string; title?: string }) => void,
+    ) => Promise<{ id?: number; url?: string; title?: string }> | undefined;
+    sendMessage?: (
+      tabId: number,
+      message: unknown,
+    ) => Promise<unknown> | undefined;
+  };
+}
+
+interface TabMediaBucket {
+  pageUrl?: string;
+  pageTitle?: string;
+  items: DetectedMediaItem[];
+}
+
+const tabMediaMap = new Map<number, TabMediaBucket>();
+
+function normalizeNavigationKey(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (
+      parsed.hostname.includes("youtube.com") &&
+      parsed.pathname === "/watch"
+    ) {
+      return `yt-watch:${parsed.searchParams.get("v") ?? ""}`;
+    }
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function readHeaderValue(
+  headers: Array<{ name?: string; value?: string }> | undefined,
+  targetName: string,
+): string | undefined {
+  if (!headers) return undefined;
+  const lower = targetName.toLowerCase();
+  for (const h of headers) {
+    if (h.name?.toLowerCase() === lower && h.value) {
+      return h.value;
+    }
+  }
+  return undefined;
+}
+
+export function getCapturedMediaForTab(tabId: number): TabMediaBucket {
+  return (
+    tabMediaMap.get(tabId) ?? {
+      items: [],
+    }
+  );
+}
+
+export function clearCapturedMediaForTab(tabId: number): void {
+  tabMediaMap.delete(tabId);
+}
+
+export function recordCapturedMediaForTab(
+  tabId: number,
+  details: {
+    url: string;
+    pageTitle?: string | null;
+    pageUrl?: string | null;
+    responseHeaders?: Array<{ name?: string; value?: string }>;
+  },
+): DetectedMediaItem[] {
+  if (tabId < 0) return [];
+  const prevBucket = tabMediaMap.get(tabId) ?? { items: [] };
+  const pageTitle = details.pageTitle ?? prevBucket.pageTitle;
+  const pageUrl = details.pageUrl ?? prevBucket.pageUrl;
+
+  const headerMimeType = readHeaderValue(
+    details.responseHeaders,
+    "content-type",
+  );
+  const contentLengthStr = readHeaderValue(
+    details.responseHeaders,
+    "content-length",
+  );
+  const headerContentLength = contentLengthStr
+    ? Number(contentLengthStr)
+    : undefined;
+
+  const detected = detectMediaStreamFromUrl(details.url, {
+    pageTitle,
+    headerContentLength,
+    headerMimeType,
+  });
+  if (!detected) return prevBucket.items;
+
+  const merged = mergeMediaCandidates(prevBucket.items, [detected], 16);
+  tabMediaMap.set(tabId, {
+    pageUrl,
+    pageTitle,
+    items: merged,
+  });
+  return merged;
+}
+
+function notifyTabMediaUpdated(
+  api: MinimalBrowserApi,
+  tabId: number,
+  items: DetectedMediaItem[],
+): void {
+  if (!api.tabs?.sendMessage) return;
+  try {
+    const maybe = api.tabs.sendMessage(tabId, {
+      type: "dropdock_media_updated",
+      items,
+    });
+    if (maybe && typeof (maybe as Promise<unknown>).catch === "function") {
+      void (maybe as Promise<unknown>).catch(() => {});
+    }
+  } catch {
+    // Tab might not have content script ready yet
+  }
 }
 
 function getApi(): MinimalBrowserApi {
@@ -553,7 +707,59 @@ export function registerExtensionListeners(): void {
     });
   }
 
-  api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (api.tabs?.onRemoved) {
+    api.tabs.onRemoved.addListener((tabId) => {
+      clearCapturedMediaForTab(tabId);
+    });
+  }
+
+  if (api.tabs?.onUpdated) {
+    api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+      const prev = tabMediaMap.get(tabId);
+      if (changeInfo.url) {
+        const prevKey = normalizeNavigationKey(prev?.pageUrl);
+        const nextKey = normalizeNavigationKey(changeInfo.url);
+        if (prevKey && nextKey && prevKey !== nextKey) {
+          tabMediaMap.set(tabId, {
+            pageUrl: changeInfo.url,
+            pageTitle: changeInfo.title ?? tab?.title,
+            items: [],
+          });
+          notifyTabMediaUpdated(api, tabId, []);
+          return;
+        }
+      }
+      if (prev) {
+        tabMediaMap.set(tabId, {
+          ...prev,
+          pageUrl: changeInfo.url ?? tab?.url ?? prev.pageUrl,
+          pageTitle: changeInfo.title ?? tab?.title ?? prev.pageTitle,
+        });
+      }
+    });
+  }
+
+  if (api.webRequest?.onHeadersReceived) {
+    api.webRequest.onHeadersReceived.addListener(
+      (details) => {
+        if (typeof details.tabId !== "number" || details.tabId < 0) return;
+        const updated = recordCapturedMediaForTab(details.tabId, {
+          url: details.url,
+          responseHeaders: details.responseHeaders,
+        });
+        if (updated.length > 0) {
+          notifyTabMediaUpdated(api, details.tabId, updated);
+        }
+      },
+      {
+        urls: ["http://*/*", "https://*/*"],
+        types: ["xmlhttprequest", "media", "other"],
+      },
+      ["responseHeaders"],
+    );
+  }
+
+  api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     void (async () => {
       if (message.type === "ping_host") {
         sendResponse(await pingDropDockHost());
@@ -582,11 +788,31 @@ export function registerExtensionListeners(): void {
         sendResponse(await readState());
         return;
       }
+      if (message.type === "get_tab_media") {
+        const resolvedTabId = message.tabId ?? sender?.tab?.id;
+        if (typeof resolvedTabId !== "number" || resolvedTabId < 0) {
+          sendResponse({ items: [] });
+          return;
+        }
+        const bucket = tabMediaMap.get(resolvedTabId);
+        if (bucket && (sender?.tab?.title || sender?.tab?.url)) {
+          tabMediaMap.set(resolvedTabId, {
+            ...bucket,
+            pageTitle: sender.tab.title ?? bucket.pageTitle,
+            pageUrl: sender.tab.url ?? bucket.pageUrl,
+          });
+        }
+        sendResponse(getCapturedMediaForTab(resolvedTabId));
+        return;
+      }
       if (message.type === "enqueue_url") {
         await forwardBrowserDownload(
           {
             url: message.url,
+            filename: message.filename ?? null,
             referer: message.referer ?? null,
+            mimeType: message.mimeType ?? null,
+            fileSize: message.fileSize ?? null,
           },
           true,
           "browser-popup-grabber",

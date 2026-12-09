@@ -42,6 +42,7 @@ import {
   type UpdateCheckStatus_Serialize,
   type UpdateLibraryInput,
 } from "./bindings";
+import { APP_VERSION } from "./tauri";
 
 const PREVIEW_STATE_KEY = "dropdock-preview-engine-v1";
 
@@ -1904,7 +1905,7 @@ export async function ipcCheckForUpdates(): Promise<UpdateCheckStatus_Serialize>
   }
   return {
     status: "upToDate",
-    currentVersion: "1.0.0",
+    currentVersion: APP_VERSION,
     latestVersion: null,
     notes: null,
     error: null,

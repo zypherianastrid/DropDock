@@ -16,7 +16,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::ipc::AppState;
-use crate::mini_window::{open_mini_window_for_download, open_mini_window_for_url};
+use crate::mini_window::{open_mini_window_for_download, open_mini_window_for_url_with_hint};
 
 pub const NATIVE_HOST_NAME: &str = "com.dropdock.host";
 /// Unpacked Chromium extension ID derived from `extension/manifests/chromium.json`'s `"key"`.
@@ -1270,7 +1270,7 @@ async fn process_pipe_request(
             referer,
             cookies,
             user_agent,
-            mime_type: _,
+            mime_type,
             file_size,
             force,
             source,
@@ -1318,7 +1318,14 @@ async fn process_pipe_request(
             if settings.ask_where_to_save
                 || settings.default_download_behavior == DefaultDownloadBehavior::AskEachTime
             {
-                match open_mini_window_for_url(app_handle, valid_url, &source) {
+                match open_mini_window_for_url_with_hint(
+                    app_handle,
+                    valid_url,
+                    filename,
+                    mime_type,
+                    file_size,
+                    &source,
+                ) {
                     Ok(()) => {
                         return NativeResponse::Enqueue {
                             ok: true,

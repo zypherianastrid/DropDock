@@ -284,7 +284,18 @@ pub fn get_pending_detected_download(
 
 #[tauri::command]
 pub fn get_mini_window_state(state: tauri::State<'_, AppState>) -> Option<MiniWindowState> {
-    state.mini_state.lock().ok().and_then(|guard| guard.clone())
+    let mut mini = state
+        .mini_state
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())?;
+    if let Some(ref dl_id) = mini.download_id {
+        if let Ok(Some(fresh_dl)) = state.db.get_download(dl_id) {
+            mini.download = Some(fresh_dl);
+        }
+        mini.segments = state.db.list_segments(dl_id).unwrap_or_default();
+    }
+    Some(mini)
 }
 
 #[tauri::command]

@@ -172,7 +172,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 
 - **Mini Window On-Demand 3 Mode (`Terdeteksi`, `Mengunduh`, `Selesai`):** Muncul otomatis di tengah layar dan dibebaskan dari memori saat ditutup:
   - **File Terdeteksi:** Menampilkan info hasil probe, pilihan lokasi & kategori yang bisa langsung diedit, `Ingat lokasi untuk file .ext`, `Unduh Nanti`, dan `Mulai Unduh`.
-  - **Progres Langsung (6 Segmen Terlihat + Scrollable):** Menampilkan kecepatan, sisa waktu, koneksi aktif (`32 / 32`), `SegmentBar`, daftar **Koneksi Segmen (`#01..#32`)** dengan 6 baris terlihat dan sisa segmen di-scroll, pengatur batas kecepatan, jeda/lanjut, dan `Tampilkan DropDock`.
+  - **Progres Langsung (6 Segmen Terlihat + Scrollable):** Menampilkan kecepatan, sisa waktu, koneksi aktif (`32 / 32`), `SegmentBar`, daftar **Koneksi Segmen (`#01..#32`)** dengan 6 baris terlihat dan sisa segmen di-scroll, serta deretan tombol bawah sejajar tinggi (`Batalkan`, ikon batas kecepatan, dan `Jeda`/`Lanjutkan`) dengan dimensi jendela yang terlindungi dari ukuran cache lama.
   - **Dialog Selesai & Nada WAV:** Menampilkan ringkasan ukuran, durasi unduh, badge `SHA-256 Verified`, `Buka Folder` (langsung menyorot file di Explorer), `Buka File`, dan nada notifikasi PCM WAV terpadu.
 - **Integrasi System Tray & Taskbar Windows:** Tooltip kecepatan aktif, progress bar di ikon taskbar, **klik 1× membuka jendela utama**, dan **klik 2× membuka kembali Mini Window**, plus dukungan autostart senyap `--minimized`.
 
@@ -182,9 +182,12 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 
 ![DropDock Automatic Browser Extension Installer](docs/screenshots/settings-extensions-dark.png)
 
+![DropDock On-Page YouTube & HTML5 Media Grabber](docs/screenshots/youtube-media-grabber.png)
+
 - **Host Native Biner Tunggal (`dropdock.exe --native-messaging`):** Berkomunikasi melalui Windows Named Pipe terautentikasi token per-pengguna tanpa membebani RAM dengan WebView2 tambahan.
 - **Deteksi Otomatis 7 Browser di `Pengaturan -> Ekstensi`:** Memindai lokasi **Google Chrome**, **Mozilla Firefox**, **Microsoft Edge**, **Brave Browser**, **Chromium**, **Vivaldi**, dan **Opera** dengan ikon logo masing-masing, status host HKCU, tombol `Daftarkan Ulang`, `Buka Folder`, dan `Buka Browser & Salin Path`.
-- **Ekstensi MV3 Lengkap (`extension/`):** Menangkap unduhan di atas ambang KB tertentu, bypass sementara saat menahan tombol `Alt`, menu klik kanan `"Download with DropDock"`, serta popup toolbar untuk memantau progres unduhan terbaru.
+- **Media Grabber Mengambang di Halaman Video (YouTube & HTML5 Player):** Menggunakan inspeksi stream `webRequest.onHeadersReceived` + pembacaan metadata player untuk mendeteksi stream `googlevideo.com/videoplayback`, `.mp4`, `.webm`, `.mkv`, `.m4a`, `.m3u8`, dan `.mpd` walaupun player video memakai `blob:` MSE. Menampilkan tombol melayang **`Unduh Video`** terisolasi Shadow DOM tepat di sudut player (termasuk perpindahan video SPA YouTube), membersihkan parameter potongan stream (`range`, `rn`, `rbuf`), dan meneruskan nama file, kualitas, serta ukuran ke DropDock.
+- **Ekstensi MV3 Lengkap (`extension/`):** Menangkap unduhan di atas ambang KB tertentu, bypass sementara saat menahan tombol `Alt`, menu klik kanan `"Download with DropDock"`, serta popup toolbar yang menggabungkan tautan halaman & stream jaringan terdeteksi.
 
 ---
 
@@ -197,7 +200,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 ![DropDock Application Updates & About Card](docs/screenshots/settings-about-light.png)
 
 - **Tema Terang, Gelap & Sistem:** Didesain minimalis memakai React Aria Components dan Tailwind CSS v4 dengan font `Instrument Sans` & `Spline Sans Mono`.
-- **Grafik Kecepatan Halus (`SpeedChart`):** Sejajar kiri dengan judulnya, kurva *monotone cubic Hermite spline* yang mulus saat beranimasi, serta indikator titik bulat sempurna (`1:1`).
+- **Grafik Kecepatan Halus (`SpeedChart`):** Sejajar kiri dengan judulnya, kurva *monotone cubic Hermite spline* dengan titik historis tetap stabil tanpa bergetar dan hanya titik ujung kanan bulat sempurna (`<circle>`) yang beranimasi halus.
 - **Tampilan Lengkap & Virtualisasi 5.000+ Baris:** Halaman `Semua Unduhan`, `Aktif`, `Dijeda`, `Selesai`, `Terjadwal`, tab **Detail Files** (split inspector dengan filter & paginasi untuk koleksi file besar), serta halaman per kategori dengan animasi hover baris & kolom aksi yang serempak tanpa kedip.
 - **Dwibahasa & Portabilitas:** Bahasa `English (Default)` & `Bahasa Indonesia` lengkap dengan ikon bendera, **Tentang Aplikasi** dengan ikon & metadata rilis, Ekspor/Impor/Reset Pengaturan JSON, Log diagnostik terkelola, serta **Pembaruan Aplikasi Ed25519**.
 
@@ -217,7 +220,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 ## Instalasi & Mulai Cepat
 
 ### Pengguna (Windows 10/11 x64)
-1. Unduh **`DropDock_1.0.0_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Unduh **`DropDock_1.1.0_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Jalankan installer NSIS (otomatis mendaftarkan entri Native Messaging host lokal).
 3. Buka **DropDock**, masuk ke **Pengaturan -> Ekstensi** untuk menghubungkan Chrome, Edge, atau Firefox.
 

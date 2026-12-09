@@ -187,6 +187,7 @@ pub fn run() -> anyhow::Result<()> {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(window_state_flags)
+                .with_denylist(&["mini"])
                 .build(),
         )
         .on_window_event(|window, event| {

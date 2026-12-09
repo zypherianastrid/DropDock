@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_EXTENSION_STATE,
+  detectMediaStreamFromUrl,
   filterDownloadableMediaLinks,
   isDomainExcluded,
   isHttpDownloadUrl,
+  mergeMediaCandidates,
   NATIVE_HOST_NAME,
   normalizeDomain,
+  parseGoogleVideoStream,
   shouldFailOpenBySize,
 } from "../../../extension/src/types";
 
@@ -361,5 +364,236 @@ describe("DropDock Browser Extension Logic & Protocol", () => {
     });
     expect(suggestedBypassed).toBe(true);
     expect(cancelSpy).not.toHaveBeenCalled();
+  });
+
+  it("parses YouTube googlevideo playback URLs, strips range params, and captures webRequest streams per tab", async () => {
+    const rawProgressive =
+      "https://rr2---sn-4g5ednsd.googlevideo.com/videoplayback?expire=1800000000&id=abc123&itag=22&mime=video%2Fmp4&clen=48291042&range=0-1048575&rn=4&rbuf=1200&ump=1&srfvp=1&sig=TOKEN123";
+    const parsed = parseGoogleVideoStream(rawProgressive, {
+      pageTitle: "DropDock Demo Video - YouTube",
+    });
+
+    expect(parsed).toBeTruthy();
+    expect(parsed?.url).toContain("itag=22");
+    expect(parsed?.url).toContain("sig=TOKEN123");
+    expect(parsed?.url).not.toContain("range=");
+    expect(parsed?.url).not.toContain("rbuf=");
+    expect(parsed?.quality).toBe("720p");
+    expect(parsed?.ext).toBe("mp4");
+    expect(parsed?.hasAudio).toBe(true);
+    expect(parsed?.sizeBytes).toBe(48291042);
+    expect(parsed?.filename).toBe("DropDock Demo Video [720p].mp4");
+
+    const audioOnly = detectMediaStreamFromUrl(
+      "https://rr2---sn-4g5ednsd.googlevideo.com/videoplayback?id=abc123&itag=140&mime=audio%2Fmp4&clen=4120000&range=0-65535",
+      { pageTitle: "DropDock Demo Video - YouTube" },
+    );
+    expect(audioOnly?.kind).toBe("audio");
+    expect(audioOnly?.ext).toBe("m4a");
+
+    const merged =
+      audioOnly && parsed
+        ? mergeMediaCandidates(
+            [audioOnly],
+            [
+              parsed,
+              {
+                ...parsed,
+                url: parsed.url.replace("sig=TOKEN123", "sig=REFRESHED"),
+              },
+            ],
+          )
+        : [];
+    expect(merged).toHaveLength(2);
+    expect(merged[0]?.kind).toBe("video");
+    expect(merged[0]?.url).toContain("sig=REFRESHED");
+
+    const store = new Map<string, unknown>();
+    const webRequestRef: {
+      fn:
+        | ((details: {
+            tabId: number;
+            url: string;
+            responseHeaders?: Array<{ name?: string; value?: string }>;
+          }) => void)
+        | null;
+    } = { fn: null };
+    const tabUpdatedRef: {
+      fn:
+        | ((
+            tabId: number,
+            changeInfo: { url?: string; title?: string },
+            tab?: { id?: number; url?: string; title?: string },
+          ) => void)
+        | null;
+    } = { fn: null };
+    let messageListener:
+      | ((
+          msg: Record<string, unknown>,
+          sender: unknown,
+          sendResponse: (resp: unknown) => void,
+        ) => boolean)
+      | null = null;
+    const tabMessages: Array<{ tabId: number; payload: unknown }> = [];
+    const sentNative: unknown[] = [];
+
+    (globalThis as Record<string, unknown>).chrome = {
+      runtime: {
+        lastError: undefined,
+        onInstalled: { addListener: vi.fn() },
+        onStartup: { addListener: vi.fn() },
+        onMessage: {
+          addListener: (
+            cb: (
+              msg: Record<string, unknown>,
+              sender: unknown,
+              sendResponse: (resp: unknown) => void,
+            ) => boolean,
+          ) => {
+            messageListener = cb;
+          },
+        },
+        sendNativeMessage: (
+          _host: string,
+          payload: unknown,
+          cb?: (resp: unknown) => void,
+        ) => {
+          sentNative.push(payload);
+          cb?.({
+            ok: true,
+            action: "enqueue",
+            accepted: true,
+            downloadId: "dl-yt",
+          });
+        },
+      },
+      storage: {
+        local: {
+          get: async (key: string) => ({ [key]: store.get(key) }),
+          set: async (obj: Record<string, unknown>) => {
+            for (const [k, v] of Object.entries(obj)) store.set(k, v);
+          },
+        },
+      },
+      downloads: {
+        onCreated: { addListener: vi.fn() },
+        cancel: vi.fn(),
+        erase: vi.fn(),
+      },
+      cookies: { getAll: async () => [] },
+      contextMenus: {
+        removeAll: vi.fn(),
+        create: vi.fn(),
+        onClicked: { addListener: vi.fn() },
+      },
+      action: {
+        setBadgeText: vi.fn().mockResolvedValue(undefined),
+        setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
+      },
+      alarms: {
+        create: vi.fn(),
+        onAlarm: { addListener: vi.fn() },
+      },
+      webRequest: {
+        onHeadersReceived: {
+          addListener: (
+            cb: (details: {
+              tabId: number;
+              url: string;
+              responseHeaders?: Array<{ name?: string; value?: string }>;
+            }) => void,
+          ) => {
+            webRequestRef.fn = cb;
+          },
+        },
+      },
+      tabs: {
+        onRemoved: { addListener: vi.fn() },
+        onUpdated: {
+          addListener: (
+            cb: (
+              tabId: number,
+              changeInfo: { url?: string; title?: string },
+              tab?: { id?: number; url?: string; title?: string },
+            ) => void,
+          ) => {
+            tabUpdatedRef.fn = cb;
+          },
+        },
+        sendMessage: (tabId: number, payload: unknown) => {
+          tabMessages.push({ tabId, payload });
+          return Promise.resolve();
+        },
+      },
+    };
+
+    const { registerExtensionListeners, clearCapturedMediaForTab } =
+      await import("../../../extension/src/background");
+    clearCapturedMediaForTab(99);
+    store.set("dropdock_extension_state_v1", { ...DEFAULT_EXTENSION_STATE });
+    registerExtensionListeners();
+
+    expect(webRequestRef.fn).toBeTruthy();
+    webRequestRef.fn?.({
+      tabId: 99,
+      url: rawProgressive,
+      responseHeaders: [{ name: "Content-Type", value: "video/mp4" }],
+    });
+
+    expect(tabMessages.length).toBeGreaterThan(0);
+    const tabMediaResp = await new Promise<{ items: Array<{ url: string }> }>(
+      (resolve) => {
+        messageListener?.(
+          { type: "get_tab_media", tabId: 99 },
+          {
+            tab: {
+              id: 99,
+              title: "My Track - YouTube",
+              url: "https://www.youtube.com/watch?v=abc123",
+            },
+          },
+          (resp) => resolve(resp as { items: Array<{ url: string }> }),
+        );
+      },
+    );
+    expect(tabMediaResp.items).toHaveLength(1);
+    expect(tabMediaResp.items[0]?.url).not.toContain("range=");
+
+    if (!parsed) {
+      throw new Error("Expected parsed stream");
+    }
+
+    await new Promise<void>((resolve) => {
+      messageListener?.(
+        {
+          type: "enqueue_url",
+          url: parsed.url,
+          filename: parsed.filename,
+          referer: "https://www.youtube.com/watch?v=abc123",
+          mimeType: "video/mp4",
+          fileSize: 48291042,
+        },
+        {},
+        () => resolve(),
+      );
+    });
+    expect(sentNative[0]).toMatchObject({
+      type: "enqueue_browser_download",
+      filename: "DropDock Demo Video [720p].mp4",
+      mimeType: "video/mp4",
+      fileSize: 48291042,
+    });
+
+    tabUpdatedRef.fn?.(
+      99,
+      { url: "https://www.youtube.com/watch?v=differentVideo" },
+      { id: 99, url: "https://www.youtube.com/watch?v=differentVideo" },
+    );
+    const cleared = await new Promise<{ items: unknown[] }>((resolve) => {
+      messageListener?.({ type: "get_tab_media", tabId: 99 }, {}, (resp) =>
+        resolve(resp as { items: unknown[] }),
+      );
+    });
+    expect(cleared.items).toHaveLength(0);
   });
 });

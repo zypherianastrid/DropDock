@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "DropDock Download Manager",
   "short_name": "DropDock",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Hand off browser downloads, cookies, headers, and context menu links directly to DropDock.",
   "minimum_chrome_version": "109",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnv2GZL/6mOtW1o5jtM5X0Scc5A2JSLUe/X+SpML+q80HzErfhBu6MTNvqipt+ibfLkUUqUoxTXJaVoeTrNSDP8JCYHquEJFe2zJtUW+qBZeE5fxYTc3Pjkm8Jz8VPSygJYQf11hR1cEhouL9dIbaaX6JvHuLhCbTQ2Ay4TjYV+eXCoxQE1v8YknfY2Or4/8WV3EBmmxwky4obyTZUkwDPFzSh7zelCtU1Yq+O68cTurHo8wDGGfXp86YjSrZZwGFrkPMdZUDot9tJS9sfwwCGcsTsi/rsaWeI4vCwbb4loxvT9K0Dw7tZNXTvJiz38BvRpwVRErMaI0xN0mm74va7wIDAQAB",
@@ -31,7 +31,9 @@
     "cookies",
     "storage",
     "alarms",
-    "activeTab"
+    "activeTab",
+    "webRequest",
+    "tabs"
   ],
   "content_scripts": [
     {

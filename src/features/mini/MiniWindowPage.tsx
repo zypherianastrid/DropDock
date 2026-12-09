@@ -12,7 +12,6 @@ import type {
 import { resolveFileTypeMeta } from "../../lib/fileExtensions";
 import { formatBytes, formatSpeed } from "../../lib/format";
 import {
-  ipcFocusMainWindow,
   ipcGetDownloadDetail,
   ipcGetMiniWindowState,
   isTauriRuntime,
@@ -287,6 +286,30 @@ export function MiniWindowPage() {
     return miniState.mode;
   }, [miniState, trackedDownload?.status]);
 
+  // Periodically sync Mini Window state in Tauri runtime so live segments stay visible immediately
+  useEffect(() => {
+    if (
+      !isTauriRuntime() ||
+      effectiveMode !== "progress" ||
+      !trackedId ||
+      trackedDownload?.status !== "downloading"
+    ) {
+      return;
+    }
+    let disposed = false;
+    const timer = window.setInterval(() => {
+      void ipcGetMiniWindowState().then((fresh) => {
+        if (!disposed && fresh) {
+          setMiniState(fresh);
+        }
+      });
+    }, 650);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [effectiveMode, trackedId, trackedDownload?.status]);
+
   const categoryOptions: SelectOption<Category>[] = useMemo(
     () => [
       { id: "documents", label: t("sidebar.documents") },
@@ -457,7 +480,6 @@ export function MiniWindowPage() {
               handleCancel(),
             );
           }}
-          onShowMain={() => void ipcFocusMainWindow()}
         />
       ) : effectiveMode === "completed" && trackedDownload ? (
         <MiniCompletedView
@@ -654,7 +676,6 @@ function MiniProgressView({
   onPause,
   onResume,
   onCancelTransfer,
-  onShowMain,
 }: {
   download: DownloadItem_Serialize;
   segments: SegmentItem_Serialize[];
@@ -664,7 +685,6 @@ function MiniProgressView({
   onPause: () => void;
   onResume: () => void;
   onCancelTransfer: () => void;
-  onShowMain: () => void;
 }) {
   const { t } = useTranslation();
   const pct = computeProgressPercent(download);
@@ -718,8 +738,8 @@ function MiniProgressView({
   }, [segments]);
 
   return (
-    <div className="p-gutter-lg flex flex-col gap-gutter-md overflow-auto dropdock-scroll">
-      <div className="flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
+    <div className="flex-1 min-h-0 p-gutter-lg flex flex-col gap-gutter-md overflow-auto dropdock-scroll">
+      <div className="shrink-0 flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
         <div className="flex items-center gap-gutter-md min-w-0">
           <CategoryIcon
             category={download.category}
@@ -740,7 +760,7 @@ function MiniProgressView({
         </Badge>
       </div>
 
-      <div className="flex flex-col gap-gutter-xs">
+      <div className="shrink-0 flex flex-col gap-gutter-xs">
         <ProgressBar
           aria-label={download.filename}
           value={pct}
@@ -758,7 +778,7 @@ function MiniProgressView({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-gutter-sm px-gutter-md py-gutter-sm rounded-lg bg-dd-surface-low border border-dd-border">
+      <div className="shrink-0 grid grid-cols-3 gap-gutter-sm px-gutter-md py-gutter-sm rounded-lg bg-dd-surface-low border border-dd-border">
         <div className="flex flex-col gap-0.5">
           <span className="font-label text-label-sm text-dd-text-muted">
             {t("mini.speedLabel")}
@@ -789,7 +809,7 @@ function MiniProgressView({
 
       <section
         aria-label={t("downloads.detail.segmentConnections")}
-        className="flex flex-col rounded-lg bg-dd-surface-low border border-dd-border overflow-hidden"
+        className="shrink-0 flex flex-col rounded-lg bg-dd-surface-low border border-dd-border overflow-hidden"
       >
         <div className="flex items-center justify-between gap-gutter-sm px-gutter-md py-1.5 border-b border-dd-border">
           <span className="font-label text-label-sm text-dd-text">
@@ -888,9 +908,14 @@ function MiniProgressView({
         </p>
       ) : null}
 
-      <footer className="flex items-center justify-between gap-gutter-sm pt-gutter-xs">
+      <footer className="shrink-0 flex items-center justify-between gap-gutter-sm pt-gutter-xs">
         <div className="flex items-center gap-gutter-xs">
-          <Button variant="secondary" size="sm" onPress={onCancelTransfer}>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="h-8 px-3 py-0 whitespace-nowrap"
+            onPress={onCancelTransfer}
+          >
             <span>{t("mini.cancelTransfer")}</span>
           </Button>
           <PopoverTrigger>
@@ -898,6 +923,7 @@ function MiniProgressView({
               <Button
                 variant={speedLimitKbps !== null ? "primary" : "secondary"}
                 size="sm"
+                className="h-8 w-9 p-0 shrink-0"
                 aria-label={t("mini.speedLimitAction")}
               >
                 <IconSpeedOutline aria-hidden="true" className="w-4 h-4" />
@@ -936,19 +962,26 @@ function MiniProgressView({
         </div>
         <div className="flex items-center gap-gutter-sm">
           {isPaused || isFailed ? (
-            <Button variant="secondary" size="sm" onPress={onResume}>
+            <Button
+              variant="primary"
+              size="sm"
+              className="h-8 px-3 py-0 whitespace-nowrap"
+              onPress={onResume}
+            >
               <IconPlayArrow aria-hidden="true" className="w-4 h-4" />
               <span>{t("downloads.menu.resume")}</span>
             </Button>
           ) : (
-            <Button variant="secondary" size="sm" onPress={onPause}>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="h-8 px-3 py-0 whitespace-nowrap"
+              onPress={onPause}
+            >
               <IconPauseOutline aria-hidden="true" className="w-4 h-4" />
               <span>{t("downloads.menu.pause")}</span>
             </Button>
           )}
-          <Button variant="primary" size="sm" onPress={onShowMain}>
-            <span>{t("mini.showMain")}</span>
-          </Button>
         </div>
       </footer>
     </div>

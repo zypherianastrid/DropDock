@@ -13,6 +13,7 @@ import {
   ipcInstallUpdate,
   isTauriRuntime,
 } from "../../lib/ipc";
+import { APP_VERSION, fetchAppMetadata } from "../../lib/tauri";
 import {
   addToast,
   Badge,
@@ -84,11 +85,17 @@ export function GeneralSettingsTab({
   const { setPreference } = useTheme();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [appVersion, setAppVersion] = useState(APP_VERSION);
   const [updateStatus, setUpdateStatus] =
     useState<UpdateCheckStatus_Serialize | null>(null);
 
   useEffect(() => {
     let active = true;
+    void fetchAppMetadata()
+      .then((meta) => {
+        if (active && meta?.version) setAppVersion(meta.version);
+      })
+      .catch(() => {});
     void ipcGetLastUpdateStatus()
       .then((cached) => {
         if (active && cached) setUpdateStatus(cached);
@@ -131,7 +138,7 @@ export function GeneralSettingsTab({
       .catch((err) => {
         setUpdateStatus({
           status: "offline",
-          currentVersion: "1.0.0",
+          currentVersion: appVersion,
           latestVersion: null,
           notes: null,
           error: err instanceof Error ? err.message : "Offline",
@@ -373,7 +380,7 @@ export function GeneralSettingsTab({
             <div className="flex flex-wrap items-center gap-gutter-sm">
               <span className="font-mono text-mono-sm text-dd-text-muted tabular-nums">
                 {t("settings.updates.currentVersion", {
-                  version: updateStatus?.currentVersion ?? "1.0.0",
+                  version: updateStatus?.currentVersion ?? appVersion,
                 })}
               </span>
               {updateStatus?.status === "upToDate" ? (
@@ -461,7 +468,7 @@ export function GeneralSettingsTab({
                   {t("settings.about.appName")}
                 </span>
                 <Badge variant="neutral">
-                  v{updateStatus?.currentVersion ?? "1.0.0"}
+                  v{updateStatus?.currentVersion ?? appVersion}
                 </Badge>
               </div>
               <p className="font-body text-body-sm text-dd-text-secondary">

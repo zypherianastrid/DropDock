@@ -13,9 +13,11 @@ export interface StorageInfo {
   totalBytes: number;
 }
 
+export const APP_VERSION = "1.1.0";
+
 export async function fetchAppMetadata(): Promise<AppMetadata> {
   if (!isTauriRuntime()) {
-    return { name: "DropDock", version: "1.0.0" };
+    return { name: "DropDock", version: APP_VERSION };
   }
   return invoke<AppMetadata>("get_app_metadata");
 }

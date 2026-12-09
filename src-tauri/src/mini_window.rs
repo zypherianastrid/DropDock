@@ -75,10 +75,23 @@ fn current_epoch_ms() -> i64 {
 fn build_initial_payload(
     state: &AppState,
     url: String,
+    filename_hint: Option<String>,
+    mime_hint: Option<String>,
+    size_hint: Option<u64>,
     source: String,
 ) -> Result<DetectedDownloadPayload, String> {
     let valid_url = validate_http_url(&url).map_err(|err| err.to_string())?;
-    let filename = infer_filename_from_url(&valid_url);
+    let inferred = infer_filename_from_url(&valid_url);
+    let filename = filename_hint
+        .as_deref()
+        .and_then(|f| {
+            std::path::Path::new(f)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        })
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(inferred);
     let settings = state.db.get_settings().map_err(|err| err.to_string())?;
     let libs = state.db.list_libraries().map_err(|err| err.to_string())?;
     let lib_root = libs
@@ -87,14 +100,21 @@ fn build_initial_payload(
         .map(|lib| PathBuf::from(lib.root_dir))
         .unwrap_or_else(|| state.default_downloads_dir.clone());
     let rules = state.db.list_rules().unwrap_or_default();
-    let decision = resolve_routing_target(&rules, &lib_root, &valid_url, &filename, None, None);
+    let decision = resolve_routing_target(
+        &rules,
+        &lib_root,
+        &valid_url,
+        &filename,
+        size_hint,
+        mime_hint.as_deref(),
+    );
 
     Ok(DetectedDownloadPayload {
         url: valid_url,
         filename,
-        total_bytes: None,
+        total_bytes: size_hint,
         resumable: false,
-        content_type: None,
+        content_type: mime_hint,
         etag: None,
         header_sha256: None,
         category: decision.category,
@@ -349,8 +369,32 @@ pub fn sync_mini_window_progress(app: &AppHandle, downloads: &[DownloadItem]) {
 /// Immediately opens (or refreshes) the on-demand secondary Mini Window (`#/mini`) centered
 /// in the primary work area and asynchronously enriches it via HTTP probe.
 pub fn open_mini_window_for_url(app: &AppHandle, url: String, source: &str) -> Result<(), String> {
+    open_mini_window_for_url_with_hint(app, url, None, None, None, source)
+}
+
+/// Opens the detected mini window with optional browser-supplied filename, MIME, and byte size hints.
+pub fn open_mini_window_for_url_with_hint(
+    app: &AppHandle,
+    url: String,
+    filename_hint: Option<String>,
+    mime_hint: Option<String>,
+    size_hint: Option<u64>,
+    source: &str,
+) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let initial = build_initial_payload(&state, url, source.to_owned())?;
+    let preferred_name = filename_hint
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let initial = build_initial_payload(
+        &state,
+        url,
+        preferred_name.clone(),
+        mime_hint,
+        size_hint,
+        source.to_owned(),
+    )?;
     let probe_url = initial.url.clone();
     let detected_at = initial.detected_at;
 
@@ -389,6 +433,17 @@ pub fn open_mini_window_for_url(app: &AppHandle, url: String, source: &str) -> R
 
         let mut updated = match probe_res {
             Ok(meta) => {
+                let effective_filename = preferred_name
+                    .as_deref()
+                    .filter(|hint| {
+                        meta.filename == "download.bin"
+                            || meta.filename.eq_ignore_ascii_case("videoplayback")
+                            || !hint.is_empty()
+                    })
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| meta.filename.clone());
+                let effective_total = meta.total_bytes.or(initial.total_bytes);
+                let effective_mime = meta.content_type.clone().or_else(|| initial.content_type.clone());
                 let settings = state.db.get_settings().ok();
                 let libs = state.db.list_libraries().unwrap_or_default();
                 let lib_root = settings
@@ -400,16 +455,16 @@ pub fn open_mini_window_for_url(app: &AppHandle, url: String, source: &str) -> R
                     &rules,
                     &lib_root,
                     &meta.final_url,
-                    &meta.filename,
-                    meta.total_bytes,
-                    meta.content_type.as_deref(),
+                    &effective_filename,
+                    effective_total,
+                    effective_mime.as_deref(),
                 );
                 DetectedDownloadPayload {
                     url: meta.final_url,
-                    filename: meta.filename,
-                    total_bytes: meta.total_bytes,
+                    filename: effective_filename,
+                    total_bytes: effective_total,
                     resumable: meta.resumable,
-                    content_type: meta.content_type,
+                    content_type: effective_mime,
                     etag: meta.etag,
                     header_sha256: meta.header_sha256,
                     category: decision.category,

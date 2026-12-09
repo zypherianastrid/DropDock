@@ -173,7 +173,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 - **3-Mode On-Demand Mini Window (`Detected`, `Progress`, `Completed`):** Spawns centered on primary monitor work area and destroys its WebView when dismissed to minimize idle RAM:
   - **File Detected:** Shows filename, category, probed file size, Resumable / Single Stream status, inline editable save path, `Remember path for .ext files`, `Download Later`, and `Start Download`.
-  - **Live Progress (6 Visible Scrollable Segments):** Displays aggregate speed, ETA, live active connections (`32 / 32`), `SegmentBar`, and a compact **6-row scrollable `Segment Connections` inspector** (`#01..#32`), plus speed cap popover, Pause/Resume, and `Show DropDock`.
+  - **Live Progress (6 Visible Scrollable Segments):** Displays aggregate speed, ETA, live active connections (`32 / 32`), `SegmentBar`, and a compact **6-row scrollable `Segment Connections` inspector** (`#01..#32`), paired with a streamlined equal-height footer (`Cancel`, live Speed Cap popover, and `Pause`/`Resume`). Window height is protected from stale saved dimensions via `window_state` denylisting.
   - **Completed Dialog & Synthesized WAV Chime:** Displays file metadata, download duration, verified badge (`SHA-256 Verified`), `Open Folder` (`explorer.exe /select,"..."`), `Open File`, and plays a synthesized in-memory PCM completion chime via `PlaySoundW`.
 - **Windows System Tray & Taskbar Integration:** Displays live aggregate speed on hover tooltip, mirrors active/paused/error progress onto the Windows taskbar button, **single-click restores Main Window**, and **double-click reopens the Mini Window** anytime. Supports silent `--minimized` autostart on Windows sign-in.
 
@@ -183,9 +183,12 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ![DropDock Automatic Browser Extension Installer](docs/screenshots/settings-extensions-dark.png)
 
+![DropDock On-Page YouTube & HTML5 Media Grabber](docs/screenshots/youtube-media-grabber.png)
+
 - **Single-Binary Native Messaging Host (`dropdock.exe --native-messaging`):** Runs headless over per-user Windows Named Pipes (`reject_remote_clients(true)` + cryptographic pipe token) without initializing WebView2.
 - **Supports 7 Browsers in `Settings -> Extensions`:** Auto-scans registry & install paths for **Google Chrome**, **Mozilla Firefox**, **Microsoft Edge**, **Brave Browser**, **Chromium**, **Vivaldi**, and **Opera** with single-color vector browser logos, HKCU native host registration status, `Re-register`, `Open Folder`, and `Open Browser & Copy Path`.
-- **Extension Capabilities (`extension/`):** Intercepts browser downloads above configurable KB thresholds cleanly (`onDeterminingFilename`), bypasses cleanly on `Alt`-click fallback, adds `"Download with DropDock"` context menus on links/media, and includes a live toolbar popup showing active/recent transfers.
+- **On-Page Floating Media Grabber (YouTube & HTML5 Players):** Uses non-blocking `webRequest.onHeadersReceived` stream inspection + safe inline metadata parsing to detect real `googlevideo.com/videoplayback`, `.mp4`, `.webm`, `.mkv`, `.m4a`, `.m3u8`, and `.mpd` streams even behind `blob:` MSE players. Renders a Shadow-DOM-isolated **`Download Video`** quality picker directly at the top-right corner of active video players (including YouTube SPA navigation), stripping chunk query params cleanly while preserving signatures and forwarding sanitized filenames/sizes to DropDock.
+- **Extension Capabilities (`extension/`):** Intercepts browser downloads above configurable KB thresholds cleanly (`onDeterminingFilename`), bypasses cleanly on `Alt`-click fallback, adds `"Download with DropDock"` context menus on links/media, and includes a live toolbar popup listing both page and network-captured streams.
 
 ---
 
@@ -198,7 +201,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ![DropDock Application Updates & About Card](docs/screenshots/settings-about-light.png)
 
 - **Utilitarian Light, Dark & System Themes:** Clean monochrome graphite & paper surface hierarchy (`src/index.css`) paired with `Instrument Sans` UI typography and tabular `Spline Sans Mono` numbers; custom **React Aria** primitive library enforced by `scripts/check-ui-primitives.mjs`.
-- **Smooth Transfer Speed Graph (`SpeedChart`):** Flush-left aligned chart rendered via `ResizeObserver` at 1:1 CSS pixels with Fritsch–Carlson monotone cubic Hermite splines, smooth `requestAnimationFrame` morphing, and a geometrically round endpoint marker.
+- **Smooth Transfer Speed Graph (`SpeedChart`):** Flush-left aligned chart rendered via `ResizeObserver` at 1:1 CSS pixels with Fritsch–Carlson monotone cubic Hermite splines where historical points remain rock-solid and only the live trailing round endpoint (`<circle>`) animates smoothly.
 - **Dedicated Views & 5,000+ Row Virtualization:** Includes `All Downloads`, `Active`, `Paused`, `Completed`, `Scheduled`, **Detail Files** (split-pane inspector with filter pills, pagination, and full technical telemetry), and category views — with smooth virtualized row rendering and unified non-flickering row + sticky Actions hover transitions.
 - **Full Localization & Config Portability:** Bilingual `English (Default)` and `Bahasa Indonesia` interface with flag icons in Settings, **Settings JSON Export / Import / Reset**, **Ed25519 Signed Auto-Updater**, **About Application** branding card, and rolling size-capped diagnostic logs.
 
@@ -218,7 +221,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.0.0_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.1.0_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 

@@ -175,16 +175,13 @@ export function buildSmoothChartGeometry(
   return { linePath, areaPath, points, lastPoint, baselineY };
 }
 
-function alignSourceSamples(prev: number[], nextLength: number): number[] {
-  if (nextLength <= 0) return [];
-  if (prev.length === nextLength) return prev;
-  if (prev.length === 0) return new Array(nextLength).fill(0);
-  if (prev.length < nextLength) {
-    const padCount = nextLength - prev.length;
-    const head = prev[0] ?? 0;
-    return [...new Array(padCount).fill(head), ...prev];
-  }
-  return prev.slice(prev.length - nextLength);
+export function buildAnimatedDisplaySeries(
+  samples: readonly number[],
+  animatedTail: number,
+): number[] {
+  if (samples.length === 0) return [];
+  if (samples.length === 1) return [Math.max(0, animatedTail)];
+  return [...samples.slice(0, -1), Math.max(0, animatedTail)];
 }
 
 /**
@@ -205,8 +202,9 @@ export function SpeedChart({
   const gradientId = useId().replace(/:/g, "-");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [plotWidth, setPlotWidth] = useState(DEFAULT_PLOT_WIDTH);
-  const [animatedSamples, setAnimatedSamples] = useState<number[]>(samples);
-  const renderedRef = useRef<number[]>(samples);
+  const targetTail = samples[samples.length - 1] ?? 0;
+  const [animatedTail, setAnimatedTail] = useState<number>(targetTail);
+  const tailRef = useRef<number>(targetTail);
   const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -246,24 +244,26 @@ export function SpeedChart({
       prefersReducedMotion() ||
       typeof requestAnimationFrame === "undefined"
     ) {
-      renderedRef.current = samples;
-      setAnimatedSamples(samples);
+      tailRef.current = targetTail;
+      setAnimatedTail(targetTail);
       return;
     }
 
-    const from = alignSourceSamples(renderedRef.current, samples.length);
-    const to = samples;
-    const startTime = performance.now();
+    const from = tailRef.current;
+    const to = targetTail;
+    if (Math.abs(to - from) < 1) {
+      tailRef.current = to;
+      setAnimatedTail(to);
+      return;
+    }
 
+    const startTime = performance.now();
     const step = (now: number) => {
       const progress = Math.min(1, (now - startTime) / ANIMATION_DURATION_MS);
       const eased = easeOutCubic(progress);
-      const nextFrame = to.map((targetVal, idx) => {
-        const startVal = from[idx] ?? 0;
-        return startVal + (targetVal - startVal) * eased;
-      });
-      renderedRef.current = nextFrame;
-      setAnimatedSamples(nextFrame);
+      const nextVal = from + (to - from) * eased;
+      tailRef.current = nextVal;
+      setAnimatedTail(nextVal);
       if (progress < 1) {
         rafRef.current = requestAnimationFrame(step);
       } else {
@@ -278,7 +278,7 @@ export function SpeedChart({
         rafRef.current = null;
       }
     };
-  }, [samples]);
+  }, [samples.length, targetTail]);
 
   const { current, avg, peak } = useMemo(() => {
     if (samples.length === 0) {
@@ -294,7 +294,10 @@ export function SpeedChart({
     };
   }, [samples]);
 
-  const displayValues = animatedSamples.length > 0 ? animatedSamples : samples;
+  const displayValues = useMemo(
+    () => buildAnimatedDisplaySeries(samples, animatedTail),
+    [samples, animatedTail],
+  );
   const geometry = useMemo(
     () =>
       buildSmoothChartGeometry(

@@ -2,6 +2,7 @@ import {
   DEFAULT_EXTENSION_STATE,
   type DetectedMediaItem,
   type ExtensionState,
+  mergeMediaCandidates,
   normalizeDomain,
   type PopupMessage,
 } from "./types.js";
@@ -216,7 +217,16 @@ function renderMediaList(items: DetectedMediaItem[]): void {
 
     const ext = document.createElement("span");
     ext.className = "media-ext";
-    ext.textContent = `${item.ext} · ${item.kind}`;
+    const metaParts = [
+      item.ext.toUpperCase(),
+      item.quality ?? item.kind,
+      item.sizeBytes && item.sizeBytes > 0
+        ? item.sizeBytes >= 1024 * 1024
+          ? `${(item.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(item.sizeBytes / 1024))} KB`
+        : null,
+    ].filter(Boolean);
+    ext.textContent = metaParts.join(" · ");
 
     info.append(name, ext);
 
@@ -230,7 +240,10 @@ function renderMediaList(items: DetectedMediaItem[]): void {
       void sendPopupMessage({
         type: "enqueue_url",
         url: item.url,
+        filename: item.filename ?? null,
         referer: activePageUrl,
+        mimeType: item.mimeType ?? null,
+        fileSize: item.sizeBytes ?? null,
       }).then(renderPopup);
     });
 
@@ -249,9 +262,42 @@ async function initPopup(): Promise<void> {
   renderPopup(initial);
 
   if (tab?.id !== undefined) {
-    const media = await collectActiveTabMedia(tab.id);
+    const [media, bgResp] = await Promise.all([
+      collectActiveTabMedia(tab.id),
+      new Promise<{ items?: DetectedMediaItem[] }>((resolve) => {
+        const rt = getPopupApi().runtime;
+        if (!rt?.sendMessage) {
+          resolve({ items: [] });
+          return;
+        }
+        try {
+          const maybe = rt.sendMessage(
+            { type: "get_tab_media", tabId: tab.id },
+            (resp) =>
+              resolve(
+                (resp as unknown as { items?: DetectedMediaItem[] }) ?? {
+                  items: [],
+                },
+              ),
+          );
+          if (maybe && typeof maybe.then === "function") {
+            maybe
+              .then((resp) =>
+                resolve(
+                  (resp as unknown as { items?: DetectedMediaItem[] }) ?? {
+                    items: [],
+                  },
+                ),
+              )
+              .catch(() => resolve({ items: [] }));
+          }
+        } catch {
+          resolve({ items: [] });
+        }
+      }),
+    ]);
     if (media.pageUrl) activePageUrl = media.pageUrl;
-    renderMediaList(media.items);
+    renderMediaList(mergeMediaCandidates(bgResp?.items ?? [], media.items, 12));
   }
 
   const toggle = document.getElementById(

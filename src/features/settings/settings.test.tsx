@@ -10,6 +10,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { memoryLocation } from "wouter/memory-location";
 import { App } from "../../app/App";
 import { initI18n, setAppLocale } from "../../app/i18n";
+import { APP_VERSION } from "../../lib/tauri";
 import { useAppStore } from "../../stores/appStore";
 
 function pressRadioOrButton(el: HTMLElement) {
@@ -55,7 +56,8 @@ describe("Settings & Rules (6-Tab Configuration)", () => {
     expect(screen.getByText("Application Updates")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Check for Updates" }));
     await waitFor(() => {
-      expect(screen.getByText("Up to date (v1.0.0)")).toBeTruthy();
+      expect(screen.getByText(`Up to date (v${APP_VERSION})`)).toBeTruthy();
+      expect(screen.getAllByText(`v${APP_VERSION}`).length).toBeGreaterThan(0);
     });
 
     // Switch to Speed & Connection tab

@@ -35,7 +35,10 @@ import {
   TimeField,
   ToastRegion,
 } from "../index";
-import { buildSmoothChartGeometry } from "../SpeedChart";
+import {
+  buildAnimatedDisplaySeries,
+  buildSmoothChartGeometry,
+} from "../SpeedChart";
 
 describe("DropDock UI Library", () => {
   afterEach(() => {
@@ -321,6 +324,12 @@ describe("DropDock UI Library", () => {
     expect(geom.linePath).toContain("C ");
     expect(geom.points[0]?.x).toBe(0);
     expect(geom.lastPoint?.x).toBeGreaterThan(780);
+
+    // Only the live trailing endpoint animates; historical samples stay completely fixed
+    const sampleWindow = [1_200_000, 3_800_000, 2_400_000, 4_100_000];
+    const midAnim = buildAnimatedDisplaySeries(sampleWindow, 3_100_000);
+    expect(midAnim.slice(0, 3)).toEqual(sampleWindow.slice(0, 3));
+    expect(midAnim[3]).toBe(3_100_000);
 
     const { container } = render(
       <SpeedChart

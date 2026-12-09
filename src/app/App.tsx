@@ -17,6 +17,7 @@ import { MiniWindowPage } from "../features/mini/MiniWindowPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { isTauriRuntime } from "../lib/ipc";
 import {
+  APP_VERSION,
   type AppMetadata,
   fetchAppMetadata,
   showMainWindow,
@@ -179,7 +180,7 @@ export function App({ locationHook = useHashLocation }: AppProps) {
   useInitializeAppData();
   const [metadata, setMetadata] = useState<AppMetadata>({
     name: "DropDock",
-    version: "1.0.0",
+    version: APP_VERSION,
   });
 
   useEffect(() => {
