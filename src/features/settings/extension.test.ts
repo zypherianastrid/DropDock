@@ -1,0 +1,365 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  DEFAULT_EXTENSION_STATE,
+  filterDownloadableMediaLinks,
+  isDomainExcluded,
+  isHttpDownloadUrl,
+  NATIVE_HOST_NAME,
+  normalizeDomain,
+  shouldFailOpenBySize,
+} from "../../../extension/src/types";
+
+describe("DropDock Browser Extension Logic & Protocol", () => {
+  afterEach(() => {
+    delete (globalThis as Record<string, unknown>).chrome;
+    vi.restoreAllMocks();
+  });
+
+  it("validates interceptable HTTP/HTTPS URLs and enforces minimum size fail-open", () => {
+    expect(isHttpDownloadUrl("https://releases.ubuntu.com/ubuntu.iso")).toBe(
+      true,
+    );
+    expect(isHttpDownloadUrl("http://localhost:8080/file.zip")).toBe(true);
+    expect(isHttpDownloadUrl("blob:https://example.com/123")).toBe(false);
+    expect(isHttpDownloadUrl("data:text/plain,hello")).toBe(false);
+
+    // 512 KB < 1024 KB threshold -> fail-open (do not intercept)
+    expect(shouldFailOpenBySize(512 * 1024, 1024, false)).toBe(true);
+    // 2048 KB >= 1024 KB threshold -> intercept
+    expect(shouldFailOpenBySize(2048 * 1024, 1024, false)).toBe(false);
+    // Context menu forced download ignores min size threshold
+    expect(shouldFailOpenBySize(128, 1024, true)).toBe(false);
+  });
+
+  it("cancels browser download ONLY when DropDock accepts and fails open when offline", async () => {
+    const store = new Map<string, unknown>();
+    let determiningListener:
+      | ((item: Record<string, unknown>, suggest: () => void) => boolean)
+      | null = null;
+    const cancelSpy = vi.fn().mockResolvedValue(undefined);
+    const eraseSpy = vi.fn().mockResolvedValue([]);
+    let nativeMode: "accept" | "offline" = "accept";
+    const sentNativeMessages: unknown[] = [];
+
+    (globalThis as Record<string, unknown>).chrome = {
+      runtime: {
+        lastError: undefined,
+        onInstalled: { addListener: vi.fn() },
+        onStartup: { addListener: vi.fn() },
+        onMessage: { addListener: vi.fn() },
+        sendNativeMessage: (
+          host: string,
+          payload: unknown,
+          cb?: (resp: unknown) => void,
+        ) => {
+          expect(host).toBe(NATIVE_HOST_NAME);
+          sentNativeMessages.push(payload);
+          if (nativeMode === "offline") {
+            (
+              (globalThis as Record<string, unknown>).chrome as {
+                runtime: { lastError?: { message: string } };
+              }
+            ).runtime.lastError = {
+              message: "Specified native messaging host not found.",
+            };
+            cb?.(undefined);
+            return;
+          }
+          (
+            (globalThis as Record<string, unknown>).chrome as {
+              runtime: { lastError?: undefined };
+            }
+          ).runtime.lastError = undefined;
+          cb?.({
+            ok: true,
+            action: "enqueue",
+            accepted: true,
+            downloadId: "dl-1",
+          });
+        },
+      },
+      storage: {
+        local: {
+          get: async (key: string) => ({ [key]: store.get(key) }),
+          set: async (obj: Record<string, unknown>) => {
+            for (const [k, v] of Object.entries(obj)) store.set(k, v);
+          },
+        },
+      },
+      downloads: {
+        onCreated: { addListener: vi.fn() },
+        onDeterminingFilename: {
+          addListener: (
+            cb: (item: Record<string, unknown>, suggest: () => void) => boolean,
+          ) => {
+            determiningListener = cb;
+          },
+        },
+        cancel: cancelSpy,
+        erase: eraseSpy,
+      },
+      cookies: {
+        getAll: async () => [{ name: "sid", value: "xyz" }],
+      },
+      contextMenus: {
+        removeAll: vi.fn(),
+        create: vi.fn(),
+        onClicked: { addListener: vi.fn() },
+      },
+      action: {
+        setBadgeText: vi.fn().mockResolvedValue(undefined),
+        setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
+      },
+      alarms: {
+        create: vi.fn(),
+        onAlarm: { addListener: vi.fn() },
+      },
+    };
+
+    const { registerExtensionListeners } = await import(
+      "../../../extension/src/background"
+    );
+    store.set("dropdock_extension_state_v1", { ...DEFAULT_EXTENSION_STATE });
+    registerExtensionListeners();
+
+    expect(determiningListener).toBeTruthy();
+
+    // 1) Host online -> accepts download -> cancels & erases Chrome item + forwards Cookie header
+    await new Promise<void>((resolve) => {
+      determiningListener?.(
+        {
+          id: 42,
+          url: "https://example.com/installer.exe",
+          referrer: "https://example.com/downloads",
+          filename: "installer.exe",
+          totalBytes: 8 * 1024 * 1024,
+        },
+        () => resolve(),
+      );
+      setTimeout(resolve, 40);
+    });
+    expect(cancelSpy).toHaveBeenCalledWith(42);
+    expect(eraseSpy).toHaveBeenCalledWith({ id: 42 });
+    expect(sentNativeMessages[0]).toMatchObject({
+      type: "enqueue_browser_download",
+      url: "https://example.com/installer.exe",
+      referer: "https://example.com/downloads",
+      cookies: "sid=xyz",
+    });
+
+    // 2) Host offline -> fails open (calls suggest(), does NOT cancel download 43)
+    nativeMode = "offline";
+    cancelSpy.mockClear();
+    let suggested = false;
+    await new Promise<void>((resolve) => {
+      determiningListener?.(
+        {
+          id: 43,
+          url: "https://example.com/file.zip",
+          totalBytes: 4 * 1024 * 1024,
+        },
+        () => {
+          suggested = true;
+          resolve();
+        },
+      );
+      setTimeout(resolve, 40);
+    });
+    expect(suggested).toBe(true);
+    expect(cancelSpy).not.toHaveBeenCalled();
+  });
+
+  it("matches excluded domains cleanly and extracts downloadable media links", () => {
+    expect(normalizeDomain("https://www.Example.COM/path")).toBe("example.com");
+    expect(
+      isDomainExcluded("https://cdn.example.com/files/archive.zip", null, [
+        "example.com",
+      ]),
+    ).toBe(true);
+    expect(
+      isDomainExcluded(
+        "https://files.other.org/a.zip",
+        "https://docs.example.com/download",
+        ["example.com"],
+      ),
+    ).toBe(true);
+    expect(
+      isDomainExcluded("https://notexample.com/files/a.zip", null, [
+        "example.com",
+      ]),
+    ).toBe(false);
+
+    const media = filterDownloadableMediaLinks([
+      {
+        url: "https://cdn.example.org/trailer.mp4",
+        label: "Trailer HD",
+        kind: "video",
+      },
+      {
+        url: "https://cdn.example.org/trailer.mp4",
+        label: "Duplicate",
+        kind: "link",
+      },
+      {
+        url: "https://cdn.example.org/about.html",
+        label: "About",
+        kind: "link",
+      },
+      {
+        url: "https://cdn.example.org/sdk-v1.zip",
+        label: "SDK Bundle",
+        kind: "link",
+      },
+    ]);
+    expect(media).toHaveLength(2);
+    expect(media[0]?.url).toBe("https://cdn.example.org/trailer.mp4");
+    expect(media[1]?.url).toBe("https://cdn.example.org/sdk-v1.zip");
+  });
+
+  it("skips interception for excluded domains and Alt+Click bypass links, and handles toggle_exclude_domain", async () => {
+    const store = new Map<string, unknown>();
+    let determiningListener:
+      | ((item: Record<string, unknown>, suggest: () => void) => boolean)
+      | null = null;
+    let messageListener:
+      | ((
+          msg: Record<string, unknown>,
+          sender: unknown,
+          sendResponse: (resp: unknown) => void,
+        ) => boolean)
+      | null = null;
+    const cancelSpy = vi.fn().mockResolvedValue(undefined);
+    const eraseSpy = vi.fn().mockResolvedValue([]);
+
+    (globalThis as Record<string, unknown>).chrome = {
+      runtime: {
+        lastError: undefined,
+        onInstalled: { addListener: vi.fn() },
+        onStartup: { addListener: vi.fn() },
+        onMessage: {
+          addListener: (
+            cb: (
+              msg: Record<string, unknown>,
+              sender: unknown,
+              sendResponse: (resp: unknown) => void,
+            ) => boolean,
+          ) => {
+            messageListener = cb;
+          },
+        },
+        sendNativeMessage: (
+          _host: string,
+          _payload: unknown,
+          cb?: (resp: unknown) => void,
+        ) => {
+          cb?.({
+            ok: true,
+            action: "enqueue",
+            accepted: true,
+            downloadId: "dl-2",
+          });
+        },
+      },
+      storage: {
+        local: {
+          get: async (key: string) => ({ [key]: store.get(key) }),
+          set: async (obj: Record<string, unknown>) => {
+            for (const [k, v] of Object.entries(obj)) store.set(k, v);
+          },
+        },
+      },
+      downloads: {
+        onCreated: { addListener: vi.fn() },
+        onDeterminingFilename: {
+          addListener: (
+            cb: (item: Record<string, unknown>, suggest: () => void) => boolean,
+          ) => {
+            determiningListener = cb;
+          },
+        },
+        cancel: cancelSpy,
+        erase: eraseSpy,
+      },
+      cookies: { getAll: async () => [] },
+      contextMenus: {
+        removeAll: vi.fn(),
+        create: vi.fn(),
+        onClicked: { addListener: vi.fn() },
+      },
+      action: {
+        setBadgeText: vi.fn().mockResolvedValue(undefined),
+        setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
+      },
+      alarms: {
+        create: vi.fn(),
+        onAlarm: { addListener: vi.fn() },
+      },
+    };
+
+    const { registerExtensionListeners } = await import(
+      "../../../extension/src/background"
+    );
+    store.set("dropdock_extension_state_v1", { ...DEFAULT_EXTENSION_STATE });
+    registerExtensionListeners();
+
+    // 1) Toggle exclusion for example.com
+    const afterExclude = await new Promise<{ excludedDomains: string[] }>(
+      (resolve) => {
+        messageListener?.(
+          { type: "toggle_exclude_domain", domain: "www.example.com" },
+          {},
+          (resp) => resolve(resp as { excludedDomains: string[] }),
+        );
+      },
+    );
+    expect(afterExclude.excludedDomains).toEqual(["example.com"]);
+
+    // Download from excluded domain must fail open (suggest called, not cancelled)
+    let suggestedExcluded = false;
+    await new Promise<void>((resolve) => {
+      determiningListener?.(
+        {
+          id: 80,
+          url: "https://cdn.example.com/build.zip",
+          totalBytes: 8 * 1024 * 1024,
+        },
+        () => {
+          suggestedExcluded = true;
+          resolve();
+        },
+      );
+      setTimeout(resolve, 40);
+    });
+    expect(suggestedExcluded).toBe(true);
+    expect(cancelSpy).not.toHaveBeenCalled();
+
+    // 2) Alt+Click temporary bypass for non-excluded domain
+    await new Promise<void>((resolve) => {
+      messageListener?.(
+        {
+          type: "mark_alt_bypass",
+          url: "https://mirror.trusted.org/app-setup.exe",
+        },
+        {},
+        () => resolve(),
+      );
+    });
+    let suggestedBypassed = false;
+    await new Promise<void>((resolve) => {
+      determiningListener?.(
+        {
+          id: 81,
+          url: "https://mirror.trusted.org/app-setup.exe",
+          totalBytes: 8 * 1024 * 1024,
+        },
+        () => {
+          suggestedBypassed = true;
+          resolve();
+        },
+      );
+      setTimeout(resolve, 40);
+    });
+    expect(suggestedBypassed).toBe(true);
+    expect(cancelSpy).not.toHaveBeenCalled();
+  });
+});

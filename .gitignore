@@ -1,0 +1,46 @@
+# Dependencies & Build Artifacts
+node_modules/
+target/
+dist/
+extension/build/
+extension/dist/
+src-tauri/target/
+src-tauri/gen/
+
+# Bundle & Installer Outputs
+*.exe
+*.msi
+*.nsis
+*.log
+logs/
+
+# Caches & Local Env
+.vite/
+.turbo/
+.tsbuildinfo
+*.local
+.env
+.env.*
+!.env.example
+
+# Test & Verification Outputs
+coverage/
+test-results/
+playwright-report/
+.pytest_cache/
+__pycache__/
+*.pyc
+unslop/
+
+# OS & Editor
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+
+# Local Scratch & Reference Archives
+download manager.zip
+dropdock-download-manager-ui.zip
+dropdock-download-manager-ui/
+DropDock-AI-Code-Prompt.md

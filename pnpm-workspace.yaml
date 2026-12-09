@@ -1,0 +1,6 @@
+packages:
+  - "."
+allowBuilds:
+  '@swc/core': true
+minimumReleaseAgeExclude:
+  - knip@6.54.0

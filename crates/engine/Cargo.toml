@@ -1,0 +1,48 @@
+[package]
+name = "engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure Rust download engine for DropDock (no Tauri dependency)"
+
+[dependencies]
+backon = { version = "1.7", default-features = false, features = ["std", "tokio-sleep"] }
+base64 = { version = "0.23", default-features = false, features = ["std"] }
+bytes = { version = "1.12", default-features = false, features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+crc32fast = { version = "1.5", default-features = false, features = ["std"] }
+fs4 = { version = "1", default-features = false, features = ["sync"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hex = { version = "0.4", default-features = false, features = ["std"] }
+httpdate = { version = "1.0", default-features = false }
+librqbit = { version = "9.1", default-features = false, features = ["default-tls"] }
+md-5 = { version = "0.11", default-features = false }
+mime_guess = { version = "2.0", default-features = false, features = ["rev-mappings"] }
+percent-encoding = { version = "2.3", default-features = false }
+regex = { version = "1.13", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy", "http2", "socks", "stream", "charset"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+rusqlite_migration = { version = "2.9", default-features = false }
+sanitize-filename = { version = "0.6", default-features = false }
+serde = { version = "1", default-features = false, features = ["derive", "std"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+sha1 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+specta = { version = "=2.0.0-rc.29", default-features = false, features = ["derive", "std"] }
+thiserror = { version = "2", default-features = false }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "fs", "io-util", "time", "sync", "net"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded"] }
+url = { version = "2.5", default-features = false }
+uuid = { version = "1", default-features = false, features = ["v4", "std"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = { version = "0.56", default-features = false }
+windows = { version = "0.62", default-features = false, features = ["Win32_Foundation", "Win32_Security", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Power", "Win32_System_Shutdown", "Win32_System_Threading"] }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
+tempfile = { version = "3", default-features = false }
+tower-http = { version = "0.7", default-features = false, features = ["fs"] }

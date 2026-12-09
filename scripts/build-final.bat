@@ -1,0 +1,25 @@
+@echo off
+setlocal enabledelayedexpansion
+cd /d "%~dp0\.."
+
+echo [DropDock] Running final release NSIS x64 build (fat LTO, single codegen-unit, lzma)...
+set CARGO_PROFILE_RELEASE_LTO=fat
+set CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+
+call pnpm tauri build
+if errorlevel 1 (
+  echo ERROR: Final release build failed.
+  exit /b 1
+)
+
+echo.
+echo [DropDock] Final build artifacts:
+for %%f in ("target\release\bundle\nsis\*.exe") do (
+  echo Installer: %%~ff - %%~zf bytes
+)
+if exist "target\release\dropdock.exe" (
+  for %%f in ("target\release\dropdock.exe") do (
+    echo Executable: %%~ff - %%~zf bytes
+  )
+)
+exit /b 0

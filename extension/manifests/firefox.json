@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "DropDock Download Manager",
+  "short_name": "DropDock",
+  "version": "1.0.0",
+  "description": "Hand off browser downloads, cookies, headers, and context menu links directly to DropDock.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "dropdock@dropdock.app",
+      "strict_min_version": "112.0"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "DropDock",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "background": {
+    "scripts": ["background.js"],
+    "type": "module"
+  },
+  "permissions": [
+    "downloads",
+    "nativeMessaging",
+    "contextMenus",
+    "cookies",
+    "storage",
+    "alarms",
+    "activeTab"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ]
+}

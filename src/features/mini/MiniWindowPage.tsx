@@ -1,0 +1,1037 @@
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type {
+  Category,
+  DetectedDownloadPayload_Serialize,
+  DownloadItem_Serialize,
+  EnqueueDownloadInput_Deserialize,
+  MiniWindowState_Serialize,
+  SegmentItem_Serialize,
+} from "../../lib/bindings";
+import { resolveFileTypeMeta } from "../../lib/fileExtensions";
+import { formatBytes, formatSpeed } from "../../lib/format";
+import {
+  ipcFocusMainWindow,
+  ipcGetDownloadDetail,
+  ipcGetMiniWindowState,
+  isTauriRuntime,
+} from "../../lib/ipc";
+import { minimizeWindow } from "../../lib/tauri";
+import { useAppStore } from "../../stores/appStore";
+import {
+  addToast,
+  Badge,
+  Button,
+  DropDockMark,
+  EmptyState,
+  IconCheckCircleOutline,
+  IconClose,
+  IconDownload,
+  IconFolder,
+  IconFolderOpenOutline,
+  IconPauseOutline,
+  IconPlayArrow,
+  IconRemove,
+  IconScheduleOutline,
+  IconSpeedOutline,
+  Popover,
+  PopoverTrigger,
+  ProgressBar,
+  SegmentBar,
+  type SegmentSlice,
+  Select,
+  type SelectOption,
+  Switch,
+  TextField,
+  Tooltip,
+} from "../../ui";
+import {
+  categorySubfolderClient,
+  extractExtensionFromFilename,
+  inferCategoryFromFilenameClient,
+  inferFilenameFromUrlClient,
+} from "../add-url/urlUtils";
+import { CategoryIcon } from "../downloads/CategoryIcon";
+import {
+  computeEtaSeconds,
+  computeProgressPercent,
+  extractHost,
+  formatEtaDuration,
+  formatTransferDuration,
+} from "../downloads/downloadFormatters";
+
+export function MiniWindowPage() {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.language;
+
+  const activeLibraryId = useAppStore((s) => s.activeLibraryId);
+  const libraries = useAppStore((s) => s.libraries);
+  const settings = useAppStore((s) => s.settings);
+  const downloads = useAppStore((s) => s.downloads);
+  const getPendingDetectedDownload = useAppStore(
+    (s) => s.getPendingDetectedDownload,
+  );
+  const acceptDetectedDownload = useAppStore((s) => s.acceptDetectedDownload);
+  const dismissMiniWindow = useAppStore((s) => s.dismissMiniWindow);
+  const pickFolder = useAppStore((s) => s.pickFolder);
+  const pauseDownload = useAppStore((s) => s.pauseDownload);
+  const resumeDownload = useAppStore((s) => s.resumeDownload);
+  const removeDownloads = useAppStore((s) => s.removeDownloads);
+  const setDownloadSpeedLimit = useAppStore((s) => s.setDownloadSpeedLimit);
+  const downloadSpeedLimits = useAppStore((s) => s.downloadSpeedLimits);
+  const openDownloadFile = useAppStore((s) => s.openDownloadFile);
+  const openDownloadFolder = useAppStore((s) => s.openDownloadFolder);
+
+  const [miniState, setMiniState] = useState<MiniWindowState_Serialize | null>(
+    null,
+  );
+  const [fallbackSegments, setFallbackSegments] = useState<
+    SegmentItem_Serialize[]
+  >([]);
+  const [payload, setPayload] =
+    useState<DetectedDownloadPayload_Serialize | null>(null);
+  const [category, setCategory] = useState<Category>("others");
+  const [saveDir, setSaveDir] = useState("");
+  const [customDirEdited, setCustomDirEdited] = useState(false);
+  const [editingPathInline, setEditingPathInline] = useState(false);
+  const [rememberExtension, setRememberExtension] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const activeLibrary = useMemo(
+    () => libraries.find((l) => l.id === activeLibraryId) ?? libraries[0],
+    [activeLibraryId, libraries],
+  );
+
+  // Apply payload update cleanly while respecting manual user folder edits
+  useEffect(() => {
+    let active = true;
+
+    const applyDetected = (next: DetectedDownloadPayload_Serialize | null) => {
+      if (!active || !next) return;
+      setPayload(next);
+      setCategory(next.category);
+      if (!customDirEdited) {
+        setSaveDir(next.saveDir);
+      }
+      if (next.matchedRuleId && !next.matchedRuleId.startsWith("builtin-")) {
+        setRememberExtension(true);
+      }
+    };
+
+    const applyMiniState = (next: MiniWindowState_Serialize | null) => {
+      if (!active || !next) return;
+      setMiniState(next);
+      if (next.mode === "detected" && next.detected) {
+        applyDetected(next.detected);
+      } else {
+        setPayload(null);
+      }
+    };
+
+    void ipcGetMiniWindowState().then((state) => {
+      if (state) {
+        applyMiniState(state);
+        return;
+      }
+      void getPendingDetectedDownload().then((pending) => {
+        if (pending) {
+          applyMiniState({
+            mode: "detected",
+            detected: pending,
+            downloadId: null,
+            download: null,
+            segments: [],
+          });
+          return;
+        }
+        if (typeof window !== "undefined") {
+          const hashPart = window.location.hash.split("?")[1] ?? "";
+          const params = new URLSearchParams(
+            hashPart || window.location.search,
+          );
+          const queryMode = params.get("mode");
+          const queryDownloadId = params.get("downloadId");
+          if (
+            (queryMode === "progress" || queryMode === "completed") &&
+            queryDownloadId
+          ) {
+            const found =
+              useAppStore
+                .getState()
+                .downloads.find((d) => d.id === queryDownloadId) ?? null;
+            if (found) {
+              applyMiniState({
+                mode:
+                  queryMode === "completed" || found.status === "completed"
+                    ? "completed"
+                    : "progress",
+                detected: null,
+                downloadId: found.id,
+                download: found,
+                segments: [],
+              });
+              return;
+            }
+          }
+          const queryUrl = params.get("url");
+          if (queryUrl) {
+            const fname = inferFilenameFromUrlClient(queryUrl);
+            const inferredCat = inferCategoryFromFilenameClient(fname);
+            const root =
+              activeLibrary?.rootDir || "C:\\Users\\DropDock\\Downloads";
+            const sep = root.includes("/") ? "/" : "\\";
+            const detected: DetectedDownloadPayload_Serialize = {
+              url: queryUrl,
+              filename: fname,
+              totalBytes: null,
+              resumable: true,
+              contentType: null,
+              etag: null,
+              headerSha256: null,
+              category: inferredCat,
+              saveDir: `${root}${sep}${categorySubfolderClient(inferredCat)}`,
+              matchedRuleId: null,
+              matchedRuleName: null,
+              probing: false,
+              source: "manual",
+              detectedAt: Date.now(),
+            };
+            applyMiniState({
+              mode: "detected",
+              detected,
+              downloadId: null,
+              download: null,
+              segments: [],
+            });
+          }
+        }
+      });
+    });
+
+    let unlistenMini: (() => void) | undefined;
+    let unlistenDetected: (() => void) | undefined;
+    if (isTauriRuntime()) {
+      void listen<MiniWindowState_Serialize>(
+        "dropdock://mini-state",
+        (event) => {
+          applyMiniState(event.payload);
+        },
+      ).then((fn) => {
+        if (active) unlistenMini = fn;
+        else fn();
+      });
+      void listen<DetectedDownloadPayload_Serialize>(
+        "dropdock://detected-download",
+        (event) => {
+          applyMiniState({
+            mode: "detected",
+            detected: event.payload,
+            downloadId: null,
+            download: null,
+            segments: [],
+          });
+        },
+      ).then((fn) => {
+        if (active) unlistenDetected = fn;
+        else fn();
+      });
+    }
+
+    return () => {
+      active = false;
+      unlistenMini?.();
+      unlistenDetected?.();
+    };
+  }, [activeLibrary?.rootDir, customDirEdited, getPendingDetectedDownload]);
+
+  const trackedDownload: DownloadItem_Serialize | null = useMemo(() => {
+    if (!miniState || miniState.mode === "detected") return null;
+    if (miniState.downloadId) {
+      const live = downloads.find((d) => d.id === miniState.downloadId);
+      if (live) return live;
+    }
+    return miniState.download;
+  }, [downloads, miniState]);
+
+  const trackedId = trackedDownload?.id ?? miniState?.downloadId ?? null;
+  const pushedSegments = miniState?.segments ?? [];
+
+  useEffect(() => {
+    if (!trackedId || pushedSegments.length > 0) {
+      setFallbackSegments([]);
+      return;
+    }
+    let cancelled = false;
+    void ipcGetDownloadDetail(trackedId).then((detail) => {
+      if (!cancelled && detail?.segments) {
+        setFallbackSegments(detail.segments);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [trackedId, pushedSegments.length]);
+
+  const trackedSegments =
+    pushedSegments.length > 0 ? pushedSegments : fallbackSegments;
+
+  const effectiveMode = useMemo(() => {
+    if (!miniState) return null;
+    if (
+      miniState.mode === "progress" &&
+      trackedDownload?.status === "completed"
+    ) {
+      return "completed";
+    }
+    return miniState.mode;
+  }, [miniState, trackedDownload?.status]);
+
+  const categoryOptions: SelectOption<Category>[] = useMemo(
+    () => [
+      { id: "documents", label: t("sidebar.documents") },
+      { id: "media", label: t("sidebar.media") },
+      { id: "applications", label: t("sidebar.applications") },
+      { id: "compressed", label: t("sidebar.compressed") },
+      { id: "others", label: t("sidebar.others") },
+    ],
+    [t],
+  );
+
+  const handleCategoryChange = (nextCategory: Category) => {
+    setCategory(nextCategory);
+    if (!customDirEdited) {
+      const root = activeLibrary?.rootDir || "C:\\Users\\DropDock\\Downloads";
+      const sep = root.includes("/") ? "/" : "\\";
+      setSaveDir(`${root}${sep}${categorySubfolderClient(nextCategory)}`);
+    }
+  };
+
+  const handleBrowseFolder = async () => {
+    if (!isTauriRuntime()) {
+      setEditingPathInline((prev) => !prev);
+      return;
+    }
+    try {
+      const chosen = await pickFolder(saveDir || null);
+      if (chosen) {
+        setSaveDir(chosen);
+        setCustomDirEdited(true);
+      }
+    } catch (err) {
+      addToast({
+        title: err instanceof Error ? err.message : String(err),
+        tone: "error",
+      });
+    }
+  };
+
+  const handleAccept = async (later: boolean) => {
+    if (!payload) return;
+    setSubmitting(true);
+    try {
+      const targetDir =
+        saveDir.trim() ||
+        payload.saveDir ||
+        activeLibrary?.rootDir ||
+        "C:\\Users\\DropDock\\Downloads";
+      const input: EnqueueDownloadInput_Deserialize = {
+        libraryId: activeLibraryId,
+        url: payload.url,
+        filenameOverride: payload.filename,
+        saveDir: targetDir,
+        category,
+        applyRouting: false,
+        referrer: null,
+        userAgent: null,
+        basicAuthUsername: null,
+        basicAuthPassword: null,
+        expectedSha256: payload.headerSha256,
+        maxConnections: settings.connectionsPerDownload,
+        priority: 0,
+        startPaused: false,
+        scheduleForNextWindow: later,
+        scheduledFor: null,
+      };
+      const created = await acceptDetectedDownload(input, rememberExtension);
+      if (later) {
+        if (!isTauriRuntime()) {
+          setPayload(null);
+          setMiniState(null);
+        }
+      } else if (!isTauriRuntime()) {
+        setPayload(null);
+        setMiniState({
+          mode: "progress",
+          detected: null,
+          downloadId: created.id,
+          download: created,
+          segments: [],
+        });
+      }
+    } catch (err) {
+      addToast({
+        title: err instanceof Error ? err.message : String(err),
+        tone: "error",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    await dismissMiniWindow();
+    if (!isTauriRuntime()) {
+      setPayload(null);
+      setMiniState(null);
+    }
+  };
+
+  const ext = payload ? extractExtensionFromFilename(payload.filename) : null;
+  const categoryName = t(`sidebar.${category}`);
+  const host = payload ? extractHost(payload.url) : "";
+  const sizeText = payload?.totalBytes
+    ? formatBytes(payload.totalBytes, locale)
+    : t("downloads.row.unknownSize");
+  const detectedMeta = payload
+    ? resolveFileTypeMeta(payload.filename, payload.contentType, category)
+    : null;
+
+  const headerTitle =
+    effectiveMode === "completed"
+      ? t("pages.mini.completedTitle")
+      : effectiveMode === "progress"
+        ? t("pages.mini.downloadingTitle")
+        : t("pages.mini.title");
+
+  return (
+    <div className="h-screen w-screen bg-dd-surface text-dd-text flex flex-col overflow-hidden">
+      <header
+        data-tauri-drag-region
+        className="h-9 pl-gutter-lg pr-0 bg-dd-surface-low border-b border-dd-border flex items-center justify-between shrink-0"
+      >
+        <div data-tauri-drag-region className="flex items-center gap-gutter-sm">
+          <DropDockMark className="w-4 h-4 shrink-0" />
+          <span className="font-title text-title-sm text-dd-text">
+            {headerTitle}
+          </span>
+        </div>
+
+        <div className="flex items-stretch h-full">
+          <Tooltip content={t("app.minimize")} placement="bottom">
+            <Button
+              variant="caption"
+              aria-label={t("app.minimize")}
+              onPress={() => void minimizeWindow()}
+              className="w-9"
+            >
+              <IconRemove className="w-4 h-4" />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t("app.close")} placement="bottom">
+            <Button
+              variant="captionClose"
+              aria-label={t("app.close")}
+              onPress={() => void handleCancel()}
+              className="w-9"
+            >
+              <IconClose className="w-4 h-4" />
+            </Button>
+          </Tooltip>
+        </div>
+      </header>
+
+      {effectiveMode === "progress" && trackedDownload ? (
+        <MiniProgressView
+          download={trackedDownload}
+          segments={trackedSegments}
+          locale={locale}
+          speedLimitKbps={downloadSpeedLimits[trackedDownload.id] ?? null}
+          onSetSpeedLimit={(kbps) =>
+            void setDownloadSpeedLimit(trackedDownload.id, kbps)
+          }
+          onPause={() => void pauseDownload(trackedDownload.id)}
+          onResume={() => void resumeDownload(trackedDownload.id)}
+          onCancelTransfer={() => {
+            void removeDownloads([trackedDownload.id], false, false).then(() =>
+              handleCancel(),
+            );
+          }}
+          onShowMain={() => void ipcFocusMainWindow()}
+        />
+      ) : effectiveMode === "completed" && trackedDownload ? (
+        <MiniCompletedView
+          download={trackedDownload}
+          locale={locale}
+          onOpenFile={() =>
+            void openDownloadFile(trackedDownload.id).catch((err) =>
+              addToast({
+                title: err instanceof Error ? err.message : String(err),
+                tone: "error",
+              }),
+            )
+          }
+          onOpenFolder={() =>
+            void openDownloadFolder({ id: trackedDownload.id }).catch((err) =>
+              addToast({
+                title: err instanceof Error ? err.message : String(err),
+                tone: "error",
+              }),
+            )
+          }
+          onClose={() => void handleCancel()}
+        />
+      ) : !payload ? (
+        <div className="p-gutter-lg flex items-center justify-center">
+          <EmptyState
+            icon={<DropDockMark className="w-8 h-8" />}
+            title={t("pages.mini.title")}
+            description={t("pages.mini.ready")}
+          />
+        </div>
+      ) : (
+        <div className="p-gutter-lg flex flex-col gap-gutter-md overflow-auto dropdock-scroll">
+          {/* Detected File Card */}
+          <div className="flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
+            <div className="flex items-center gap-gutter-md min-w-0">
+              <CategoryIcon
+                category={category}
+                filename={payload.filename}
+                mimeType={payload.contentType}
+              />
+              <div className="flex flex-col min-w-0">
+                <span className="font-title text-title-sm text-dd-text truncate">
+                  {payload.filename}
+                </span>
+                <span className="font-mono text-mono-xs text-dd-text-muted tabular-nums truncate">
+                  {sizeText} · {detectedMeta?.typeLabel ?? categoryName} ·{" "}
+                  {host}
+                </span>
+              </div>
+            </div>
+            <Badge
+              variant={
+                payload.probing
+                  ? "warning"
+                  : payload.resumable
+                    ? "success"
+                    : "neutral"
+              }
+            >
+              {payload.probing
+                ? t("mini.probing")
+                : payload.resumable
+                  ? t("mini.resumable")
+                  : t("mini.singleStream")}
+            </Badge>
+          </div>
+
+          {/* Source URL */}
+          <TextField
+            label={t("mini.urlLabel")}
+            type="url"
+            mono
+            isReadOnly
+            value={payload.url}
+          />
+
+          {/* Category & Save As */}
+          <div className="grid grid-cols-3 gap-gutter-md">
+            <Select
+              label={t("mini.categoryLabel")}
+              selectedKey={category}
+              onSelectionChange={handleCategoryChange}
+              options={categoryOptions}
+            />
+
+            <div className="col-span-2 flex flex-col gap-gutter-xs">
+              <span className="font-label text-label-md text-dd-text">
+                {t("mini.saveAsLabel")}
+              </span>
+              <div className="flex items-center gap-gutter-xs">
+                {editingPathInline ? (
+                  <TextField
+                    aria-label={t("mini.saveAsLabel")}
+                    mono
+                    value={saveDir}
+                    onChange={(val) => {
+                      setSaveDir(val);
+                      setCustomDirEdited(true);
+                    }}
+                  />
+                ) : (
+                  <div className="flex-1 flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded bg-dd-surface border border-dd-border min-w-0">
+                    <IconFolder
+                      aria-hidden="true"
+                      className="w-4 h-4 text-folder-blue shrink-0"
+                    />
+                    <span className="font-mono text-mono-sm text-dd-text truncate">
+                      {saveDir}
+                    </span>
+                  </div>
+                )}
+                <Button
+                  variant="secondary"
+                  onPress={() => void handleBrowseFolder()}
+                >
+                  <span>{t("mini.browse")}</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {/* Remember Rule Toggle */}
+          <div className="flex items-center justify-between gap-gutter-md pt-gutter-sm border-t border-dd-border">
+            <div className="flex flex-col min-w-0">
+              <span className="font-label text-label-md text-dd-text">
+                {ext
+                  ? t("mini.rememberLabel", { ext })
+                  : t("mini.rememberLabelFallback")}
+              </span>
+              <span className="font-body text-body-sm text-dd-text-muted truncate">
+                {t("mini.rememberDesc", {
+                  ext: ext ?? "bin",
+                  folder: categoryName,
+                })}
+              </span>
+            </div>
+            <Switch
+              aria-label={
+                ext
+                  ? t("mini.rememberLabel", { ext })
+                  : t("mini.rememberLabelFallback")
+              }
+              isDisabled={!ext}
+              isSelected={rememberExtension}
+              onChange={setRememberExtension}
+            />
+          </div>
+
+          {/* Action Footer */}
+          <footer className="flex items-center justify-between gap-gutter-sm pt-gutter-xs">
+            <Button
+              variant="secondary"
+              size="sm"
+              isDisabled={submitting}
+              onPress={() => void handleCancel()}
+            >
+              <span>{t("mini.cancel")}</span>
+            </Button>
+
+            <div className="flex items-center gap-gutter-sm">
+              <Button
+                variant="secondary"
+                size="sm"
+                isDisabled={submitting}
+                onPress={() => void handleAccept(true)}
+              >
+                <IconScheduleOutline aria-hidden="true" className="w-4 h-4" />
+                <span>{t("mini.downloadLater")}</span>
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                isDisabled={submitting}
+                onPress={() => void handleAccept(false)}
+              >
+                <IconDownload aria-hidden="true" className="w-4 h-4" />
+                <span>{t("mini.startDownload")}</span>
+              </Button>
+            </div>
+          </footer>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MiniProgressView({
+  download,
+  segments,
+  locale,
+  speedLimitKbps,
+  onSetSpeedLimit,
+  onPause,
+  onResume,
+  onCancelTransfer,
+  onShowMain,
+}: {
+  download: DownloadItem_Serialize;
+  segments: SegmentItem_Serialize[];
+  locale: string;
+  speedLimitKbps: number | null;
+  onSetSpeedLimit: (kbps: number | null) => void;
+  onPause: () => void;
+  onResume: () => void;
+  onCancelTransfer: () => void;
+  onShowMain: () => void;
+}) {
+  const { t } = useTranslation();
+  const pct = computeProgressPercent(download);
+  const isPaused = download.status === "paused";
+  const isFailed = download.status === "failed";
+  const etaSeconds = computeEtaSeconds(
+    download.downloadedBytes,
+    download.totalBytes,
+    download.speedBytesPerSec,
+  );
+  const doneStr = formatBytes(download.downloadedBytes, locale);
+  const totalStr = download.totalBytes
+    ? formatBytes(download.totalBytes, locale)
+    : t("downloads.row.unknownSize");
+  const fileMeta = resolveFileTypeMeta(
+    download.filename,
+    download.mimeType,
+    download.category,
+  );
+  const activeSegCount = useMemo(
+    () => segments.filter((s) => s.status === "active").length,
+    [segments],
+  );
+  const segmentSlices: SegmentSlice[] = useMemo(() => {
+    const mapSegStatus = (
+      status: SegmentItem_Serialize["status"],
+    ): SegmentSlice["status"] => {
+      if (status === "completed") return "completed";
+      if (status === "active") return "active";
+      if (status === "paused") return "paused";
+      if (status === "failed") return "error";
+      return undefined;
+    };
+    return segments.map((seg) => {
+      const span =
+        seg.endByte >= seg.startByte && seg.endByte > 0
+          ? seg.endByte - seg.startByte + 1
+          : 0;
+      const progress =
+        span > 0
+          ? Math.min(100, (seg.downloadedBytes / span) * 100)
+          : seg.status === "completed"
+            ? 100
+            : 0;
+      return {
+        id: seg.segmentIndex,
+        progress,
+        status: mapSegStatus(seg.status),
+      };
+    });
+  }, [segments]);
+
+  return (
+    <div className="p-gutter-lg flex flex-col gap-gutter-md overflow-auto dropdock-scroll">
+      <div className="flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
+        <div className="flex items-center gap-gutter-md min-w-0">
+          <CategoryIcon
+            category={download.category}
+            filename={download.filename}
+            mimeType={download.mimeType}
+          />
+          <div className="flex flex-col min-w-0">
+            <span className="font-title text-title-sm text-dd-text truncate">
+              {download.filename}
+            </span>
+            <span className="font-mono text-mono-xs text-dd-text-muted truncate">
+              {fileMeta.typeLabel} · {extractHost(download.url)}
+            </span>
+          </div>
+        </div>
+        <Badge variant={isFailed ? "error" : isPaused ? "warning" : "neutral"}>
+          {t(`downloads.status.${download.status}`)}
+        </Badge>
+      </div>
+
+      <div className="flex flex-col gap-gutter-xs">
+        <ProgressBar
+          aria-label={download.filename}
+          value={pct}
+          isIndeterminate={
+            download.totalBytes == null && !isPaused && !isFailed
+          }
+        />
+        <div className="flex items-center justify-between font-mono text-mono-xs text-dd-text-secondary tabular-nums">
+          <span>
+            {t("downloads.row.ofSize", { done: doneStr, total: totalStr })}
+          </span>
+          <span>
+            {download.totalBytes != null ? `${pct.toFixed(1)}%` : "—"}
+          </span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-gutter-sm px-gutter-md py-gutter-sm rounded-lg bg-dd-surface-low border border-dd-border">
+        <div className="flex flex-col gap-0.5">
+          <span className="font-label text-label-sm text-dd-text-muted">
+            {t("mini.speedLabel")}
+          </span>
+          <span className="font-mono text-mono-sm text-dd-text tabular-nums">
+            {formatSpeed(download.speedBytesPerSec, locale)}
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="font-label text-label-sm text-dd-text-muted">
+            {t("mini.etaLabel")}
+          </span>
+          <span className="font-mono text-mono-sm text-dd-text tabular-nums">
+            {formatEtaDuration(etaSeconds)}
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="font-label text-label-sm text-dd-text-muted">
+            {t("mini.threadsLabel")}
+          </span>
+          <span className="font-mono text-mono-sm text-dd-text tabular-nums">
+            {segments.length > 0
+              ? `${activeSegCount} / ${download.maxConnections}`
+              : download.maxConnections}
+          </span>
+        </div>
+      </div>
+
+      <section
+        aria-label={t("downloads.detail.segmentConnections")}
+        className="flex flex-col rounded-lg bg-dd-surface-low border border-dd-border overflow-hidden"
+      >
+        <div className="flex items-center justify-between gap-gutter-sm px-gutter-md py-1.5 border-b border-dd-border">
+          <span className="font-label text-label-sm text-dd-text">
+            {t("downloads.detail.segmentConnections")}
+          </span>
+          <span className="font-mono text-mono-xs text-dd-text-muted tabular-nums">
+            {t("downloads.detail.segmentCount", { count: segments.length })}
+          </span>
+        </div>
+
+        {segments.length > 0 ? (
+          <>
+            <div className="px-gutter-md py-1.5 border-b border-dd-border/70">
+              <SegmentBar
+                segments={segmentSlices}
+                aria-label={t("downloads.detail.segmentConnections")}
+              />
+            </div>
+            {/* Exact height for 6 segment rows (6 * 26px = 156px); additional segments scroll inside */}
+            <div
+              data-testid="mini-segments-scroll"
+              className="max-h-[156px] overflow-y-auto dropdock-scroll divide-y divide-dd-border/60"
+            >
+              {segments.map((seg) => {
+                const segSpan =
+                  seg.endByte >= seg.startByte && seg.endByte > 0
+                    ? seg.endByte - seg.startByte + 1
+                    : 0;
+                const segPct =
+                  segSpan > 0
+                    ? Math.min(100, (seg.downloadedBytes / segSpan) * 100)
+                    : seg.status === "completed"
+                      ? 100
+                      : 0;
+                const statusKey =
+                  seg.status === "active"
+                    ? "segmentReceiving"
+                    : seg.status === "completed"
+                      ? "segmentCompleted"
+                      : seg.status === "paused"
+                        ? "segmentPaused"
+                        : seg.status === "failed"
+                          ? "segmentFailed"
+                          : "segmentPending";
+                const statusTone =
+                  seg.status === "active"
+                    ? "text-dd-text font-medium"
+                    : seg.status === "completed"
+                      ? "text-dd-success"
+                      : seg.status === "paused"
+                        ? "text-dd-warning"
+                        : seg.status === "failed"
+                          ? "text-dd-error"
+                          : "text-dd-text-muted";
+
+                return (
+                  <div
+                    key={seg.segmentIndex}
+                    data-testid={`mini-segment-row-${seg.segmentIndex}`}
+                    className="h-[26px] px-gutter-md grid grid-cols-[34px_1fr_76px_62px] items-center gap-gutter-xs"
+                  >
+                    <span className="font-mono text-mono-xs text-dd-text-secondary tabular-nums">
+                      #{String(seg.segmentIndex + 1).padStart(2, "0")}
+                    </span>
+                    <div className="min-w-0 flex items-center gap-1.5">
+                      <ProgressBar
+                        aria-label={`#${String(seg.segmentIndex + 1).padStart(2, "0")}`}
+                        value={segPct}
+                      />
+                    </div>
+                    <span className="font-mono text-mono-xs text-dd-text-muted text-right tabular-nums truncate">
+                      {seg.status === "active" && seg.speedBytesPerSec > 0
+                        ? formatSpeed(seg.speedBytesPerSec, locale)
+                        : formatBytes(seg.downloadedBytes, locale)}
+                    </span>
+                    <span
+                      className={`font-label text-[11px] text-right truncate ${statusTone}`}
+                    >
+                      {t(`downloads.detail.${statusKey}`)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <p className="px-gutter-md py-gutter-sm font-body text-body-xs text-dd-text-muted">
+            {t("downloads.detail.noSegmentsYet")}
+          </p>
+        )}
+      </section>
+
+      {isFailed && download.errorMessage ? (
+        <p className="font-body text-body-sm text-dd-error">
+          {download.errorMessage}
+        </p>
+      ) : null}
+
+      <footer className="flex items-center justify-between gap-gutter-sm pt-gutter-xs">
+        <div className="flex items-center gap-gutter-xs">
+          <Button variant="secondary" size="sm" onPress={onCancelTransfer}>
+            <span>{t("mini.cancelTransfer")}</span>
+          </Button>
+          <PopoverTrigger>
+            <Tooltip content={t("mini.speedLimitAction")} placement="top">
+              <Button
+                variant={speedLimitKbps !== null ? "primary" : "secondary"}
+                size="sm"
+                aria-label={t("mini.speedLimitAction")}
+              >
+                <IconSpeedOutline aria-hidden="true" className="w-4 h-4" />
+              </Button>
+            </Tooltip>
+            <Popover
+              placement="top start"
+              className="w-56 flex flex-col gap-gutter-sm"
+            >
+              <span className="font-label text-label-md text-dd-text">
+                {t("mini.speedLimitTitle")}
+              </span>
+              <div className="grid grid-cols-2 gap-gutter-xs">
+                {(
+                  [
+                    { label: t("toolbar.uncapped"), value: null },
+                    { label: "512 KB/s", value: 512 },
+                    { label: "1 MB/s", value: 1024 },
+                    { label: "5 MB/s", value: 5120 },
+                  ] as const
+                ).map((preset) => (
+                  <Button
+                    key={preset.label}
+                    size="sm"
+                    variant={
+                      speedLimitKbps === preset.value ? "primary" : "secondary"
+                    }
+                    onPress={() => onSetSpeedLimit(preset.value)}
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+              </div>
+            </Popover>
+          </PopoverTrigger>
+        </div>
+        <div className="flex items-center gap-gutter-sm">
+          {isPaused || isFailed ? (
+            <Button variant="secondary" size="sm" onPress={onResume}>
+              <IconPlayArrow aria-hidden="true" className="w-4 h-4" />
+              <span>{t("downloads.menu.resume")}</span>
+            </Button>
+          ) : (
+            <Button variant="secondary" size="sm" onPress={onPause}>
+              <IconPauseOutline aria-hidden="true" className="w-4 h-4" />
+              <span>{t("downloads.menu.pause")}</span>
+            </Button>
+          )}
+          <Button variant="primary" size="sm" onPress={onShowMain}>
+            <span>{t("mini.showMain")}</span>
+          </Button>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+function MiniCompletedView({
+  download,
+  locale,
+  onOpenFile,
+  onOpenFolder,
+  onClose,
+}: {
+  download: DownloadItem_Serialize;
+  locale: string;
+  onOpenFile: () => void;
+  onOpenFolder: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const sizeStr = formatBytes(
+    download.totalBytes ?? download.downloadedBytes,
+    locale,
+  );
+  const fileMeta = resolveFileTypeMeta(
+    download.filename,
+    download.mimeType,
+    download.category,
+  );
+  const durationStr = formatTransferDuration(download, locale);
+
+  return (
+    <div className="p-gutter-lg flex flex-col gap-gutter-md overflow-auto dropdock-scroll">
+      <div className="flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
+        <div className="flex items-center gap-gutter-md min-w-0">
+          <CategoryIcon
+            category={download.category}
+            filename={download.filename}
+            mimeType={download.mimeType}
+          />
+          <div className="flex flex-col min-w-0">
+            <span className="font-title text-title-sm text-dd-text truncate">
+              {download.filename}
+            </span>
+            <span className="font-mono text-mono-xs text-dd-text-muted tabular-nums truncate">
+              {sizeStr} · {fileMeta.typeLabel}
+            </span>
+            {durationStr ? (
+              <span className="font-mono text-mono-xs text-dd-text-secondary tabular-nums">
+                {t("downloads.row.downloadTime", { duration: durationStr })}
+              </span>
+            ) : null}
+          </div>
+        </div>
+        <Badge variant="success">
+          <IconCheckCircleOutline aria-hidden="true" className="w-3.5 h-3.5" />
+          <span>{t(`downloads.integrity.${download.integrityStatus}`)}</span>
+        </Badge>
+      </div>
+
+      <TextField
+        label={t("mini.savedPathLabel")}
+        mono
+        isReadOnly
+        value={download.savePath}
+      />
+
+      <footer className="flex items-center justify-between gap-gutter-sm pt-gutter-xs">
+        <Button variant="secondary" size="sm" onPress={onClose}>
+          <span>{t("settings.closeAction")}</span>
+        </Button>
+
+        <div className="flex items-center gap-gutter-sm">
+          <Button variant="secondary" size="sm" onPress={onOpenFolder}>
+            <IconFolderOpenOutline aria-hidden="true" className="w-4 h-4" />
+            <span>{t("downloads.menu.openFolder")}</span>
+          </Button>
+          <Button variant="primary" size="sm" onPress={onOpenFile}>
+            <IconDownload aria-hidden="true" className="w-4 h-4" />
+            <span>{t("mini.openFile")}</span>
+          </Button>
+        </div>
+      </footer>
+    </div>
+  );
+}

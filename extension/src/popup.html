@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DropDock Companion</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <main class="popup-shell">
+      <header class="popup-header">
+        <div class="brand">
+          <img src="./icons/icon-32.png" alt="DropDock" width="20" height="20" />
+          <span class="brand-name">DropDock</span>
+        </div>
+        <span id="host-badge" class="status-pill" data-online="false">
+          <span class="status-dot"></span>
+          <span id="host-status-text">Checking...</span>
+        </span>
+      </header>
+
+      <section class="panel">
+        <div class="row">
+          <div>
+            <p class="row-title">Intercept Downloads</p>
+            <p class="row-desc">Hold Alt + Click a link to bypass once</p>
+          </div>
+          <label class="switch" aria-label="Intercept browser downloads">
+            <input
+              id="toggle-enabled"
+              type="checkbox"
+              aria-label="Intercept browser downloads"
+              checked
+            />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div id="site-row" class="site-row" hidden>
+          <div class="site-meta">
+            <span class="metric-label">Current Site</span>
+            <span id="current-domain" class="mono-domain"></span>
+          </div>
+          <button id="btn-toggle-exclude" type="button" class="btn-secondary btn-compact">
+            Exclude Site
+          </button>
+        </div>
+
+        <div id="excluded-list-wrap" class="excluded-wrap" hidden>
+          <span class="metric-label">Excluded Sites</span>
+          <div id="excluded-chips" class="chip-list"></div>
+        </div>
+
+        <div class="metrics">
+          <div class="metric">
+            <span class="metric-label">Minimum Size</span>
+            <span id="min-size-value" class="metric-value">1,024 KB</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Intercepted</span>
+            <span id="intercepted-count" class="metric-value">0</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="row">
+          <div>
+            <p class="row-title">Page Media &amp; Files</p>
+            <p class="row-desc">Detected direct links on this tab</p>
+          </div>
+          <span id="media-count" class="count-pill">0</span>
+        </div>
+        <div id="media-list" class="media-list">
+          <p class="empty-media">No direct media links detected</p>
+        </div>
+      </section>
+
+      <footer class="popup-footer">
+        <button id="btn-ping" type="button" class="btn-secondary">Check Connection</button>
+        <span id="host-version" class="mono-meta">Fail-open safe</span>
+      </footer>
+    </main>
+    <script type="module" src="./popup.js"></script>
+  </body>
+</html>

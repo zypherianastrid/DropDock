@@ -1,0 +1,18 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/main.tsx",
+    "src/ui/index.ts",
+    "extension/src/background.ts",
+    "extension/src/popup.ts"
+  ],
+  "project": ["src/**/*.{ts,tsx}", "extension/src/**/*.ts"],
+  "ignore": ["src/lib/bindings.ts"],
+  "ignoreDependencies": [
+    "@fontsource-variable/instrument-sans",
+    "@fontsource/spline-sans-mono",
+    "@iconify-json/material-symbols",
+    "@svgr/plugin-jsx",
+    "tailwindcss-react-aria-components"
+  ]
+}

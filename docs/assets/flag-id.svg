@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 14" width="20" height="14" role="img" aria-label="Bahasa Indonesia">
+  <clipPath id="r-id"><rect width="20" height="14" rx="2"/></clipPath>
+  <g clip-path="url(#r-id)">
+    <rect width="20" height="7" fill="#DC2626"/>
+    <rect y="7" width="20" height="7" fill="#FFFFFF"/>
+  </g>
+  <rect x="0.25" y="0.25" width="19.5" height="13.5" rx="1.75" fill="none" stroke="#CBD5E1" stroke-width="0.5"/>
+</svg>

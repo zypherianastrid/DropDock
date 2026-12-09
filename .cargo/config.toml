@@ -1,0 +1,9 @@
+[build]
+# Optional: share one target-dir across Rust/Tauri projects to save disk space
+# target-dir = "D:/rust-target"
+
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
+
+[net]
+git-fetch-with-cli = true
