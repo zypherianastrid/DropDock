@@ -13,6 +13,7 @@
   }
 
   interface ContentRuntime {
+    lastError?: { message?: string };
     sendMessage?: (
       msg: unknown,
       cb?: (resp: unknown) => void,
@@ -243,6 +244,10 @@
       };
       try {
         const maybePromise = runtime.sendMessage?.(msg, (resp) => {
+          if (runtime.lastError) {
+            done(null);
+            return;
+          }
           done((resp as T) ?? null);
         });
         if (maybePromise && typeof maybePromise.then === "function") {
@@ -265,14 +270,10 @@
       const target = event.target as Element | null;
       const anchor = target?.closest?.("a[href]") as HTMLAnchorElement | null;
       if (!anchor || !isHttpUrl(anchor.href)) return;
-      try {
-        void runtime.sendMessage?.({
-          type: "mark_alt_bypass",
-          url: anchor.href,
-        });
-      } catch {
-        // Ignore transient runtime disconnection
-      }
+      void sendRuntimeMsg({
+        type: "mark_alt_bypass",
+        url: anchor.href,
+      });
     },
     true,
   );

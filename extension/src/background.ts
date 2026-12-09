@@ -153,6 +153,7 @@ interface MinimalBrowserApi {
     sendMessage?: (
       tabId: number,
       message: unknown,
+      cb?: (resp?: unknown) => void,
     ) => Promise<unknown> | undefined;
   };
 }
@@ -256,10 +257,16 @@ function notifyTabMediaUpdated(
 ): void {
   if (!api.tabs?.sendMessage) return;
   try {
-    const maybe = api.tabs.sendMessage(tabId, {
-      type: "dropdock_media_updated",
-      items,
-    });
+    const maybe = api.tabs.sendMessage(
+      tabId,
+      {
+        type: "dropdock_media_updated",
+        items,
+      },
+      () => {
+        void api.runtime?.lastError;
+      },
+    );
     if (maybe && typeof (maybe as Promise<unknown>).catch === "function") {
       void (maybe as Promise<unknown>).catch(() => {});
     }
@@ -740,23 +747,27 @@ export function registerExtensionListeners(): void {
   }
 
   if (api.webRequest?.onHeadersReceived) {
-    api.webRequest.onHeadersReceived.addListener(
-      (details) => {
-        if (typeof details.tabId !== "number" || details.tabId < 0) return;
-        const updated = recordCapturedMediaForTab(details.tabId, {
-          url: details.url,
-          responseHeaders: details.responseHeaders,
-        });
-        if (updated.length > 0) {
-          notifyTabMediaUpdated(api, details.tabId, updated);
-        }
-      },
-      {
-        urls: ["http://*/*", "https://*/*"],
-        types: ["xmlhttprequest", "media", "other"],
-      },
-      ["responseHeaders"],
-    );
+    try {
+      api.webRequest.onHeadersReceived.addListener(
+        (details) => {
+          if (typeof details.tabId !== "number" || details.tabId < 0) return;
+          const updated = recordCapturedMediaForTab(details.tabId, {
+            url: details.url,
+            responseHeaders: details.responseHeaders,
+          });
+          if (updated.length > 0) {
+            notifyTabMediaUpdated(api, details.tabId, updated);
+          }
+        },
+        {
+          urls: ["http://*/*", "https://*/*"],
+          types: ["xmlhttprequest", "media", "other"],
+        },
+        ["responseHeaders"],
+      );
+    } catch {
+      // Never block service worker listener registration if webRequest restricts filter
+    }
   }
 
   api.runtime.onMessage.addListener((message, sender, sendResponse) => {

@@ -596,4 +596,83 @@ describe("DropDock Browser Extension Logic & Protocol", () => {
     });
     expect(cleared.items).toHaveLength(0);
   });
+
+  it("consumes runtime.lastError and skips non-HTTP tabs in popup helpers to prevent unchecked lastError logs", async () => {
+    let lastErrorChecked = false;
+    let activeError: { message: string } | undefined;
+    const tabsSendSpy = vi.fn(
+      (
+        _tabId: number,
+        _msg: unknown,
+        cb?: (resp: unknown) => void,
+      ): undefined => {
+        activeError = {
+          message:
+            "Could not establish connection. Receiving end does not exist.",
+        };
+        cb?.(undefined);
+        activeError = undefined;
+        return undefined;
+      },
+    );
+    const runtimeSendSpy = vi.fn(
+      (_msg: unknown, cb?: (resp: unknown) => void): undefined => {
+        activeError = {
+          message:
+            "Could not establish connection. Receiving end does not exist.",
+        };
+        cb?.(undefined);
+        activeError = undefined;
+        return undefined;
+      },
+    );
+
+    const fakeChrome: Record<string, unknown> = {
+      runtime: {
+        get lastError() {
+          if (activeError) {
+            lastErrorChecked = true;
+          }
+          return activeError;
+        },
+        sendMessage: runtimeSendSpy,
+      },
+      tabs: {
+        sendMessage: tabsSendSpy,
+      },
+    };
+    (globalThis as Record<string, unknown>).chrome = fakeChrome;
+
+    const { collectActiveTabMedia, fetchBackgroundTabMedia, sendPopupMessage } =
+      await import("../../../extension/src/popup");
+
+    // 1) Restricted browser URL (chrome://extensions) should not even invoke tabs.sendMessage
+    const chromePageMedia = await collectActiveTabMedia(
+      12,
+      "chrome://extensions",
+    );
+    expect(chromePageMedia.items).toEqual([]);
+    expect(tabsSendSpy).not.toHaveBeenCalled();
+
+    // 2) HTTP tab without content script yet: must invoke callback AND consume runtime.lastError
+    lastErrorChecked = false;
+    const uninjectedMedia = await collectActiveTabMedia(
+      12,
+      "https://www.youtube.com/watch?v=123",
+    );
+    expect(uninjectedMedia.items).toEqual([]);
+    expect(tabsSendSpy).toHaveBeenCalledTimes(1);
+    expect(lastErrorChecked).toBe(true);
+
+    // 3) sendPopupMessage & fetchBackgroundTabMedia consume runtime.lastError cleanly
+    lastErrorChecked = false;
+    const state = await sendPopupMessage({ type: "ping_host" }, 0);
+    expect(state).toEqual(DEFAULT_EXTENSION_STATE);
+    expect(lastErrorChecked).toBe(true);
+
+    lastErrorChecked = false;
+    const bgMedia = await fetchBackgroundTabMedia(12);
+    expect(bgMedia).toEqual([]);
+    expect(lastErrorChecked).toBe(true);
+  });
 });

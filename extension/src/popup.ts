@@ -2,6 +2,7 @@ import {
   DEFAULT_EXTENSION_STATE,
   type DetectedMediaItem,
   type ExtensionState,
+  isHttpDownloadUrl,
   mergeMediaCandidates,
   normalizeDomain,
   type PopupMessage,
@@ -9,6 +10,7 @@ import {
 
 interface PopupBrowserRuntime {
   runtime?: {
+    lastError?: { message?: string };
     sendMessage?: (
       msg: PopupMessage,
       cb?: (res: ExtensionState) => void,
@@ -35,27 +37,61 @@ function getPopupApi(): PopupBrowserRuntime {
   return g.chrome ?? g.browser ?? {};
 }
 
-function sendPopupMessage(message: PopupMessage): Promise<ExtensionState> {
+function consumePopupLastError(): string | null {
+  try {
+    return getPopupApi().runtime?.lastError?.message ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function sendPopupMessage(
+  message: PopupMessage,
+  retries = 1,
+): Promise<ExtensionState> {
   const runtime = getPopupApi().runtime;
   if (!runtime?.sendMessage) {
     return Promise.resolve({ ...DEFAULT_EXTENSION_STATE });
   }
   return new Promise<ExtensionState>((resolve) => {
+    let settled = false;
+    const finish = (value: ExtensionState) => {
+      if (!settled) {
+        settled = true;
+        resolve(value);
+      }
+    };
+    const handleFailure = () => {
+      if (retries > 0) {
+        setTimeout(() => {
+          void sendPopupMessage(message, retries - 1).then(finish);
+        }, 70);
+        return;
+      }
+      finish({ ...DEFAULT_EXTENSION_STATE });
+    };
+
     try {
       const maybePromise = runtime.sendMessage?.(
         message,
         (resp: ExtensionState) => {
-          resolve(resp ?? { ...DEFAULT_EXTENSION_STATE });
+          const err = consumePopupLastError();
+          if (err) {
+            handleFailure();
+            return;
+          }
+          finish(resp ?? { ...DEFAULT_EXTENSION_STATE });
         },
       );
       if (maybePromise && typeof maybePromise.then === "function") {
         maybePromise
-          .then(resolve)
-          .catch(() => resolve({ ...DEFAULT_EXTENSION_STATE }));
+          .then((resp) => finish(resp ?? { ...DEFAULT_EXTENSION_STATE }))
+          .catch(() => handleFailure());
       }
     } catch {
-      resolve({ ...DEFAULT_EXTENSION_STATE });
+      handleFailure();
     }
+    setTimeout(() => finish({ ...DEFAULT_EXTENSION_STATE }), 2000);
   });
 }
 
@@ -63,46 +99,123 @@ async function queryActiveTab(): Promise<{ id?: number; url?: string } | null> {
   const tabsApi = getPopupApi().tabs;
   if (!tabsApi?.query) return null;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (tab: { id?: number; url?: string } | null) => {
+      if (!settled) {
+        settled = true;
+        resolve(tab);
+      }
+    };
     try {
       const maybePromise = tabsApi.query?.(
         { active: true, currentWindow: true },
-        (tabs) => resolve(tabs?.[0] ?? null),
+        (tabs) => {
+          if (consumePopupLastError()) {
+            finish(null);
+            return;
+          }
+          finish(tabs?.[0] ?? null);
+        },
       );
       if (maybePromise && typeof maybePromise.then === "function") {
         maybePromise
-          .then((tabs) => resolve(tabs?.[0] ?? null))
-          .catch(() => resolve(null));
+          .then((tabs) => finish(tabs?.[0] ?? null))
+          .catch(() => finish(null));
       }
     } catch {
-      resolve(null);
+      finish(null);
     }
+    setTimeout(() => finish(null), 1000);
   });
 }
 
-async function collectActiveTabMedia(
+export async function collectActiveTabMedia(
   tabId: number | undefined,
+  tabUrl?: string | null,
 ): Promise<{ items: DetectedMediaItem[]; pageUrl?: string }> {
   const tabsApi = getPopupApi().tabs;
-  if (!tabsApi?.sendMessage || typeof tabId !== "number") {
+  if (
+    !tabsApi?.sendMessage ||
+    typeof tabId !== "number" ||
+    tabId < 0 ||
+    (tabUrl !== undefined && !isHttpDownloadUrl(tabUrl))
+  ) {
     return { items: [] };
   }
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: {
+      items: DetectedMediaItem[];
+      pageUrl?: string;
+    }) => {
+      if (!settled) {
+        settled = true;
+        resolve(value);
+      }
+    };
     try {
       const maybePromise = tabsApi.sendMessage?.(
         tabId,
         { type: "collect_media" },
-        (resp) => resolve({ items: resp?.items ?? [], pageUrl: resp?.pageUrl }),
+        (resp) => {
+          if (consumePopupLastError()) {
+            finish({ items: [] });
+            return;
+          }
+          finish({ items: resp?.items ?? [], pageUrl: resp?.pageUrl });
+        },
       );
       if (maybePromise && typeof maybePromise.then === "function") {
         maybePromise
           .then((resp) =>
-            resolve({ items: resp?.items ?? [], pageUrl: resp?.pageUrl }),
+            finish({ items: resp?.items ?? [], pageUrl: resp?.pageUrl }),
           )
-          .catch(() => resolve({ items: [] }));
+          .catch(() => finish({ items: [] }));
       }
     } catch {
-      resolve({ items: [] });
+      finish({ items: [] });
     }
+    setTimeout(() => finish({ items: [] }), 1200);
+  });
+}
+
+export async function fetchBackgroundTabMedia(
+  tabId: number | undefined,
+): Promise<DetectedMediaItem[]> {
+  const rt = getPopupApi().runtime;
+  const sendMsg = rt?.sendMessage;
+  if (!sendMsg || typeof tabId !== "number" || tabId < 0) {
+    return [];
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (items: DetectedMediaItem[]) => {
+      if (!settled) {
+        settled = true;
+        resolve(items);
+      }
+    };
+    try {
+      const maybe = sendMsg({ type: "get_tab_media", tabId }, (resp) => {
+        if (consumePopupLastError()) {
+          finish([]);
+          return;
+        }
+        const parsed = resp as unknown as { items?: DetectedMediaItem[] };
+        finish(Array.isArray(parsed?.items) ? parsed.items : []);
+      });
+      if (maybe && typeof maybe.then === "function") {
+        maybe
+          .then((resp) => {
+            const parsed = resp as unknown as { items?: DetectedMediaItem[] };
+            finish(Array.isArray(parsed?.items) ? parsed.items : []);
+          })
+          .catch(() => finish([]));
+      }
+    } catch {
+      finish([]);
+    }
+    setTimeout(() => finish([]), 1200);
   });
 }
 
@@ -262,42 +375,12 @@ async function initPopup(): Promise<void> {
   renderPopup(initial);
 
   if (tab?.id !== undefined) {
-    const [media, bgResp] = await Promise.all([
-      collectActiveTabMedia(tab.id),
-      new Promise<{ items?: DetectedMediaItem[] }>((resolve) => {
-        const rt = getPopupApi().runtime;
-        if (!rt?.sendMessage) {
-          resolve({ items: [] });
-          return;
-        }
-        try {
-          const maybe = rt.sendMessage(
-            { type: "get_tab_media", tabId: tab.id },
-            (resp) =>
-              resolve(
-                (resp as unknown as { items?: DetectedMediaItem[] }) ?? {
-                  items: [],
-                },
-              ),
-          );
-          if (maybe && typeof maybe.then === "function") {
-            maybe
-              .then((resp) =>
-                resolve(
-                  (resp as unknown as { items?: DetectedMediaItem[] }) ?? {
-                    items: [],
-                  },
-                ),
-              )
-              .catch(() => resolve({ items: [] }));
-          }
-        } catch {
-          resolve({ items: [] });
-        }
-      }),
+    const [media, bgItems] = await Promise.all([
+      collectActiveTabMedia(tab.id, tab.url ?? null),
+      fetchBackgroundTabMedia(tab.id),
     ]);
     if (media.pageUrl) activePageUrl = media.pageUrl;
-    renderMediaList(mergeMediaCandidates(bgResp?.items ?? [], media.items, 12));
+    renderMediaList(mergeMediaCandidates(bgItems, media.items, 12));
   }
 
   const toggle = document.getElementById(
