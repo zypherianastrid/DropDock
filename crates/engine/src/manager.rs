@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::db::{DbHandle, ProgressBatchUpdate, SegmentProgressUpdate};
 use crate::error::EngineError;
 use crate::filename::{deduplicate_path, sanitize_windows_filename, to_windows_long_path};
+use crate::hls::{download_hls_to_part_file, is_hls_playlist_target, rewrite_hls_output_filename};
 use crate::integrity::{
     ArchiveVerifyReport, ChecksumAlgorithm, ChecksumReport, verify_file_checksum,
     verify_zip_archive,
@@ -314,7 +315,10 @@ impl DownloadManager {
             {
                 if Instant::now() >= cd.deadline {
                     let taken = guard.take();
-                    (taken.filter(|c| c.execute_system_call).map(|c| c.action), false)
+                    (
+                        taken.filter(|c| c.execute_system_call).map(|c| c.action),
+                        false,
+                    )
                 } else {
                     (None, true)
                 }
@@ -378,12 +382,13 @@ impl DownloadManager {
         if !completed_torrent_ids.is_empty() {
             for done_id in &completed_torrent_ids {
                 if let Ok(Some(mut done_item)) = self.inner.db.get_download(done_id) {
-                    let post = execute_post_download_actions(
-                        Path::new(&done_item.save_path),
-                        &settings,
-                    )
-                    .await;
-                    if matches!(post.defender_outcome, Some(DefenderScanOutcome::ThreatDetected)) {
+                    let post =
+                        execute_post_download_actions(Path::new(&done_item.save_path), &settings)
+                            .await;
+                    if matches!(
+                        post.defender_outcome,
+                        Some(DefenderScanOutcome::ThreatDetected)
+                    ) {
                         done_item.integrity_status = IntegrityStatus::HashMismatch;
                         done_item.error_message = Some(
                             "Windows Defender flagged a potential threat in this download"
@@ -838,11 +843,10 @@ impl DownloadManager {
                     .activate_torrent_handle(&self.inner.db, &settings, &item, None, None)
                     .await;
             } else {
-                let _ = self.inner.db.update_download_status(
-                    &item.id,
-                    DownloadStatus::Queued,
-                    None,
-                );
+                let _ =
+                    self.inner
+                        .db
+                        .update_download_status(&item.id, DownloadStatus::Queued, None);
             }
         }
         self.reconcile_queue().await;
@@ -1208,11 +1212,12 @@ impl DownloadManager {
             for id in ids {
                 let _ = manager.pause_download(&id).await;
             }
-            if let Ok(downloading) = manager.inner.db.list_downloads(
-                None,
-                Some(DownloadStatus::Downloading),
-                None,
-            ) {
+            if let Ok(downloading) =
+                manager
+                    .inner
+                    .db
+                    .list_downloads(None, Some(DownloadStatus::Downloading), None)
+            {
                 for item in downloading {
                     if item.source_kind == TransferSourceKind::Torrent {
                         let _ = manager
@@ -1401,6 +1406,21 @@ impl DownloadManager {
             item.last_modified = probe.last_modified.clone();
         }
 
+        if is_hls_playlist_target(&probe.final_url, probe.content_type.as_deref())
+            || is_hls_playlist_target(&item.url, probe.content_type.as_deref())
+        {
+            self.execute_hls_transfer(
+                &client,
+                &mut item,
+                &probe.final_url,
+                &req_headers,
+                connection_budget,
+                &cancel,
+            )
+            .await;
+            return;
+        }
+
         // Pre-flight disk space check
         if let Some(required_bytes) = probe.total_bytes {
             let remaining_needed = required_bytes.saturating_sub(item.downloaded_bytes);
@@ -1515,6 +1535,88 @@ impl DownloadManager {
 
         self.finalize_and_verify(&mut item, &segments, &active_probe.final_url)
             .await;
+    }
+
+    async fn execute_hls_transfer(
+        &self,
+        client: &Client,
+        item: &mut DownloadItem,
+        playlist_url: &str,
+        req_headers: &RequestHeaders,
+        connection_budget: u8,
+        cancel: &CancellationToken,
+    ) {
+        let Some(ref part_str) = item.temp_path else {
+            self.fail_transfer(item, "missing temp path".to_owned());
+            return;
+        };
+        let part_path = PathBuf::from(part_str);
+        item.status = DownloadStatus::Downloading;
+        item.resumable = false;
+        item.total_bytes = None;
+        item.downloaded_bytes = 0;
+        item.updated_at = Utc::now().timestamp_millis();
+        let _ = self.inner.db.upsert_download(item.clone());
+        self.notify_snapshot();
+
+        let db_prog = self.inner.db.clone();
+        let dl_id_prog = item.id.clone();
+        let mgr_prog = self.clone();
+        let concurrency = item.max_connections.min(connection_budget).max(1);
+
+        let result = download_hls_to_part_file(
+            &item.id,
+            client,
+            playlist_url,
+            req_headers,
+            &part_path,
+            concurrency,
+            &self.inner.speed_limiter,
+            cancel,
+            |downloaded, speed| {
+                let _ = db_prog.flush_progress_batch_async(vec![ProgressBatchUpdate {
+                    download_id: dl_id_prog.clone(),
+                    downloaded_bytes: downloaded,
+                    speed_bytes_per_sec: speed,
+                    segment_updates: Vec::new(),
+                }]);
+                mgr_prog.notify_snapshot();
+            },
+        )
+        .await;
+
+        match result {
+            Ok((resolved_url, total_written, is_fmp4)) => {
+                let save_dir = Path::new(&item.save_path)
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .to_path_buf();
+                let rewritten_name = rewrite_hls_output_filename(&item.filename, is_fmp4);
+                let final_path = deduplicate_path(&save_dir, &rewritten_name);
+                item.filename = final_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&rewritten_name)
+                    .to_owned();
+                item.save_path = final_path.to_string_lossy().into_owned();
+                item.total_bytes = Some(total_written);
+                item.downloaded_bytes = total_written;
+                item.speed_bytes_per_sec = 0;
+                item.mime_type = Some(if is_fmp4 {
+                    "video/mp4".to_owned()
+                } else {
+                    "video/mp2t".to_owned()
+                });
+                self.finalize_and_verify(item, &[], &resolved_url).await;
+            }
+            Err(err) => {
+                if cancel.is_cancelled() {
+                    self.pause_transfer_state(item, None);
+                } else {
+                    self.fail_transfer(item, err.to_string());
+                }
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1853,17 +1955,19 @@ impl DownloadManager {
         } else {
             Default::default()
         };
-        let final_integrity =
-            if matches!(post_summary.defender_outcome, Some(DefenderScanOutcome::ThreatDetected)) {
-                item.error_message =
-                    Some("Windows Defender flagged a potential threat in this download".to_owned());
-                IntegrityStatus::HashMismatch
-            } else {
-                if let Some(extract_err) = post_summary.extract_error {
-                    item.error_message = Some(extract_err);
-                }
-                integrity
-            };
+        let final_integrity = if matches!(
+            post_summary.defender_outcome,
+            Some(DefenderScanOutcome::ThreatDetected)
+        ) {
+            item.error_message =
+                Some("Windows Defender flagged a potential threat in this download".to_owned());
+            IntegrityStatus::HashMismatch
+        } else {
+            if let Some(extract_err) = post_summary.extract_error {
+                item.error_message = Some(extract_err);
+            }
+            integrity
+        };
 
         let completed_at = Utc::now().timestamp_millis();
         item.status = DownloadStatus::Completed;
@@ -2263,7 +2367,10 @@ mod tests {
     async fn download_manager_runs_torrent_lifecycle_pause_resume_complete_and_remove() {
         use base64::Engine as _;
         use librqbit::spawn_utils::BlockingSpawner;
-        use librqbit::{AddTorrent, AddTorrentOptions, ListenerMode, ListenerOptions, Session, SessionOptions, create_torrent};
+        use librqbit::{
+            AddTorrent, AddTorrentOptions, ListenerMode, ListenerOptions, Session, SessionOptions,
+            create_torrent,
+        };
 
         let tmp = TempDir::new().expect("tempdir");
         let seed_dir = tmp.path().join("seed_root").join("pkg");

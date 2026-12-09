@@ -41,9 +41,7 @@ pub fn parse_defender_exit_code(code: Option<i32>, detail: &str) -> DefenderScan
         None => {
             let suffix = detail.trim();
             if suffix.is_empty() {
-                DefenderScanOutcome::Unavailable(
-                    "MpCmdRun terminated without exit code".to_owned(),
-                )
+                DefenderScanOutcome::Unavailable("MpCmdRun terminated without exit code".to_owned())
             } else {
                 DefenderScanOutcome::Unavailable(format!("MpCmdRun terminated: {suffix}"))
             }
@@ -94,7 +92,8 @@ pub async fn scan_file_with_defender(path: &Path) -> DefenderScanOutcome {
     let target_arg = path.as_os_str().to_os_string();
     let scan_fut = tokio::task::spawn_blocking(move || {
         let mut cmd = std::process::Command::new(cli_path);
-        cmd.args(["-Scan", "-ScanType", "3", "-File"]).arg(target_arg);
+        cmd.args(["-Scan", "-ScanType", "3", "-File"])
+            .arg(target_arg);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -221,10 +220,12 @@ pub async fn extract_zip_safely(archive_path: &Path) -> Result<Option<PathBuf>, 
                 let mut src = archive
                     .by_index(idx)
                     .map_err(|err| EngineError::Io(err.to_string()))?;
-                let mut out = std::fs::File::create(&target)
-                    .map_err(|err| EngineError::Io(format!("failed creating extracted file: {err}")))?;
-                std::io::copy(&mut src, &mut out)
-                    .map_err(|err| EngineError::Io(format!("failed extracting zip entry: {err}")))?;
+                let mut out = std::fs::File::create(&target).map_err(|err| {
+                    EngineError::Io(format!("failed creating extracted file: {err}"))
+                })?;
+                std::io::copy(&mut src, &mut out).map_err(|err| {
+                    EngineError::Io(format!("failed extracting zip entry: {err}"))
+                })?;
             }
         }
 
@@ -259,9 +260,8 @@ pub async fn execute_post_download_actions(
         summary.defender_outcome,
         Some(DefenderScanOutcome::ThreatDetected)
     ) {
-        summary.extract_error = Some(
-            "Skipped archive extraction because Windows Defender flagged a threat".to_owned(),
-        );
+        summary.extract_error =
+            Some("Skipped archive extraction because Windows Defender flagged a threat".to_owned());
         return summary;
     }
 
@@ -345,7 +345,10 @@ mod tests {
 
     #[test]
     fn parses_windows_defender_exit_codes_cleanly() {
-        assert_eq!(parse_defender_exit_code(Some(0), ""), DefenderScanOutcome::Clean);
+        assert_eq!(
+            parse_defender_exit_code(Some(0), ""),
+            DefenderScanOutcome::Clean
+        );
         assert_eq!(
             parse_defender_exit_code(Some(2), "Threat found"),
             DefenderScanOutcome::ThreatDetected

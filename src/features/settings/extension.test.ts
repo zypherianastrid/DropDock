@@ -2,14 +2,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_EXTENSION_STATE,
   detectMediaStreamFromUrl,
+  detectVideoFormatFromUrl,
   extractCleanYouTubeTitle,
   filterDownloadableMediaLinks,
+  isAudioOnlyMediaUrl,
   isDomainExcluded,
   isHttpDownloadUrl,
   mergeMediaCandidates,
   NATIVE_HOST_NAME,
   normalizeDomain,
+  parseDashMpdSummary,
   parseGoogleVideoStream,
+  parseHlsMasterLevels,
   parseYouTubeVideoId,
   shouldFailOpenBySize,
 } from "../../../extension/src/types";
@@ -827,5 +831,125 @@ describe("DropDock Browser Extension Logic & Protocol", () => {
       cookies: null,
       filename: "Real Video Title [1080p].mp4",
     });
+  });
+
+  it("supports Media Bridge HLS/DASH parsing, multi-frame popup collection, and webRequest.onCompleted relay", async () => {
+    expect(
+      detectVideoFormatFromUrl("https://cdn.example.com/hls/master.m3u8?tok=1"),
+    ).toBe("hls");
+    expect(
+      detectVideoFormatFromUrl("https://cdn.example.com/dash/stream.mpd"),
+    ).toBe("dash");
+    expect(detectVideoFormatFromUrl("https://cdn.example.com/clip.mp4")).toBe(
+      "direct",
+    );
+    expect(
+      detectVideoFormatFromUrl("https://cdn.example.com/video/12345"),
+    ).toBe("direct");
+    expect(detectVideoFormatFromUrl("https://cdn.example.com/page.html")).toBe(
+      "unknown",
+    );
+
+    expect(
+      isAudioOnlyMediaUrl(
+        "https://video.twimg.com/amplify_video/aud/128/clip.mp4",
+      ),
+    ).toBe(true);
+    expect(
+      isAudioOnlyMediaUrl(
+        "https://video.twimg.com/amplify_video/vid/720/clip.mp4",
+      ),
+    ).toBe(false);
+
+    const hlsMaster = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",URI="audio/index.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=1280x720,AUDIO="aac"
+720p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=4200000,RESOLUTION=1920x1080,AUDIO="aac"
+1080p/index.m3u8
+`;
+    const levels = parseHlsMasterLevels(
+      hlsMaster,
+      "https://cdn.example.com/v/master.m3u8",
+    );
+    expect(levels).toHaveLength(2);
+    expect(levels[0]).toMatchObject({
+      height: 1080,
+      uri: "https://cdn.example.com/v/1080p/index.m3u8",
+      audioUri: "https://cdn.example.com/v/audio/index.m3u8",
+    });
+
+    const dashXml = `<MPD type="static"><Period><AdaptationSet><Representation width="1920" height="1080" bandwidth="5000000" mimeType="video/mp4" /></AdaptationSet></Period></MPD>`;
+    const dash = parseDashMpdSummary(
+      dashXml,
+      "https://cdn.example.com/stream.mpd",
+    );
+    expect(dash.isLive).toBe(false);
+    expect(dash.hasDrm).toBe(false);
+    expect(dash.levels[0]?.height).toBe(1080);
+
+    // Multi-frame query in popup.ts merges frame 0 and embedded iframe 42
+    const tabsSendSpy = vi.fn(
+      (
+        _tabId: number,
+        _msg: unknown,
+        optionsOrCb?: unknown,
+        maybeCb?: (res: unknown) => void,
+      ): undefined => {
+        const opts =
+          typeof optionsOrCb === "object" && optionsOrCb !== null
+            ? (optionsOrCb as { frameId?: number })
+            : {};
+        const cb =
+          typeof optionsOrCb === "function"
+            ? (optionsOrCb as (res: unknown) => void)
+            : maybeCb;
+        if (opts.frameId === 42) {
+          cb?.({
+            videos: [
+              {
+                url: "https://embed.example.com/hls/master.m3u8",
+                label: "Iframe Stream",
+                kind: "video",
+                ext: "ts",
+                format: "hls",
+              },
+            ],
+          });
+        } else {
+          cb?.({ videos: [] });
+        }
+        return undefined;
+      },
+    );
+
+    (globalThis as Record<string, unknown>).chrome = {
+      runtime: { lastError: undefined },
+      webNavigation: {
+        getAllFrames: (
+          _details: { tabId: number },
+          cb?: (frames: Array<{ frameId: number }>) => void,
+        ) => {
+          cb?.([{ frameId: 0 }, { frameId: 42 }]);
+          return undefined;
+        },
+      },
+      tabs: {
+        sendMessage: tabsSendSpy,
+      },
+    };
+
+    const { collectActiveTabMedia } = await import(
+      "../../../extension/src/popup"
+    );
+    const collected = await collectActiveTabMedia(
+      5,
+      "https://site.example.org/watch/ep1",
+    );
+    expect(collected.items).toHaveLength(1);
+    expect(collected.items[0]?.url).toBe(
+      "https://embed.example.com/hls/master.m3u8",
+    );
+    expect(tabsSendSpy).toHaveBeenCalledTimes(2);
   });
 });

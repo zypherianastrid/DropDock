@@ -902,11 +902,7 @@ fn load_extension_seen(data_root: &Path) -> Vec<SeenExtensionEntry> {
     serde_json::from_str::<Vec<SeenExtensionEntry>>(&raw).unwrap_or_default()
 }
 
-fn record_extension_seen(
-    data_root: &Path,
-    browser: Option<&str>,
-    version: Option<&str>,
-) {
+fn record_extension_seen(data_root: &Path, browser: Option<&str>, version: Option<&str>) {
     let Some(raw_browser) = browser.map(str::trim).filter(|s| !s.is_empty()) else {
         return;
     };
@@ -1251,11 +1247,7 @@ async fn process_pipe_request(
             browser,
             extension_version,
         } => {
-            record_extension_seen(
-                data_root,
-                browser.as_deref(),
-                extension_version.as_deref(),
-            );
+            record_extension_seen(data_root, browser.as_deref(), extension_version.as_deref());
             NativeResponse::Pong {
                 ok: true,
                 action: "pong".to_owned(),
@@ -1319,12 +1311,7 @@ async fn process_pipe_request(
                 || settings.default_download_behavior == DefaultDownloadBehavior::AskEachTime
             {
                 match open_mini_window_for_url_with_hint(
-                    app_handle,
-                    valid_url,
-                    filename,
-                    mime_type,
-                    file_size,
-                    &source,
+                    app_handle, valid_url, filename, mime_type, file_size, &source,
                 ) {
                     Ok(()) => {
                         return NativeResponse::Enqueue {

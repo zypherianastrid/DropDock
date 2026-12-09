@@ -191,8 +191,7 @@ pub fn init_system_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } => {
                 cancel_pending_single_click(&TRAY_CLICK_SEQ);
-                if let Err(err) =
-                    crate::mini_window::restore_or_open_mini_window(tray.app_handle())
+                if let Err(err) = crate::mini_window::restore_or_open_mini_window(tray.app_handle())
                 {
                     warn!(error = %err, "Failed to restore mini window on tray double-click");
                 }

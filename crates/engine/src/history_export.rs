@@ -26,29 +26,25 @@ pub fn export_history_items(
     format: HistoryExportFormat,
 ) -> Result<String, EngineError> {
     match format {
-        HistoryExportFormat::Json => {
-            serde_json::to_string_pretty(items).map_err(|err| EngineError::Serialization(err.to_string()))
-        }
+        HistoryExportFormat::Json => serde_json::to_string_pretty(items)
+            .map_err(|err| EngineError::Serialization(err.to_string())),
         HistoryExportFormat::Csv => {
             let mut out = String::from(
                 "id,downloadId,libraryId,filename,url,savePath,category,totalBytes,status,integrityStatus,completedAt\r\n",
             );
             for item in items {
-                let status_str =
-                    serde_json::to_value(item.status)
-                        .ok()
-                        .and_then(|v| v.as_str().map(str::to_owned))
-                        .unwrap_or_else(|| "unknown".to_owned());
-                let category_str =
-                    serde_json::to_value(item.category)
-                        .ok()
-                        .and_then(|v| v.as_str().map(str::to_owned))
-                        .unwrap_or_else(|| "others".to_owned());
-                let integrity_str =
-                    serde_json::to_value(item.integrity_status)
-                        .ok()
-                        .and_then(|v| v.as_str().map(str::to_owned))
-                        .unwrap_or_else(|| "none".to_owned());
+                let status_str = serde_json::to_value(item.status)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_else(|| "unknown".to_owned());
+                let category_str = serde_json::to_value(item.category)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_else(|| "others".to_owned());
+                let integrity_str = serde_json::to_value(item.integrity_status)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_else(|| "none".to_owned());
                 let row = [
                     csv_escape_field(&item.id),
                     csv_escape_field(item.download_id.as_deref().unwrap_or("")),
@@ -57,9 +53,7 @@ pub fn export_history_items(
                     csv_escape_field(&item.url),
                     csv_escape_field(&item.save_path),
                     csv_escape_field(&category_str),
-                    item.total_bytes
-                        .map(|n| n.to_string())
-                        .unwrap_or_default(),
+                    item.total_bytes.map(|n| n.to_string()).unwrap_or_default(),
                     csv_escape_field(&status_str),
                     csv_escape_field(&integrity_str),
                     item.completed_at.to_string(),

@@ -443,7 +443,10 @@ pub fn open_mini_window_for_url_with_hint(
                     .map(str::to_owned)
                     .unwrap_or_else(|| meta.filename.clone());
                 let effective_total = meta.total_bytes.or(initial.total_bytes);
-                let effective_mime = meta.content_type.clone().or_else(|| initial.content_type.clone());
+                let effective_mime = meta
+                    .content_type
+                    .clone()
+                    .or_else(|| initial.content_type.clone());
                 let settings = state.db.get_settings().ok();
                 let libs = state.db.list_libraries().unwrap_or_default();
                 let lib_root = settings

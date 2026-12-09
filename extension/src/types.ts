@@ -63,16 +63,41 @@ export const DEFAULT_EXTENSION_STATE: ExtensionState = {
   lastCheckedAt: 0,
 };
 
+export type MediaBridgeFormat = "direct" | "hls" | "m3u8" | "dash" | "unknown";
+
+export interface MediaBridgeLevel {
+  type: "stream" | "audio";
+  label: string;
+  uri: string;
+  bitrate?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  audioUri?: string;
+}
+
 export interface DetectedMediaItem {
   url: string;
   label: string;
   kind: "video" | "audio" | "archive" | "installer" | "link";
   ext: string;
+  format?: MediaBridgeFormat;
+  pageUrl?: string;
+  title?: string;
+  thumbnail?: string;
+  width?: number;
+  height?: number;
+  resolution?: string;
+  duration?: number;
   quality?: string;
   sizeBytes?: number;
   mimeType?: string;
   filename?: string;
   hasAudio?: boolean;
+  hasDrm?: boolean;
+  unsupported?: boolean;
+  isLive?: boolean;
+  levels?: MediaBridgeLevel[];
 }
 
 export type PopupMessage =
@@ -88,6 +113,22 @@ export type PopupMessage =
       items: DetectedMediaItem[];
       pageUrl?: string | null;
       pageTitle?: string | null;
+    }
+  | { type: "GET_DETECTED_VIDEOS" }
+  | { type: "NETWORK_URL_DETECTED"; payload?: { url?: string } }
+  | { type: "VIDEO_DETECTED"; payload: DetectedMediaItem }
+  | { type: "VIDEO_REMOVED"; payload?: { url?: string } }
+  | { type: "SET_ICON_BLUE" }
+  | { type: "SET_ICON_GRAY" }
+  | {
+      type: "FETCH_RESOURCE";
+      payload: {
+        input: string;
+        init?: {
+          method?: string;
+          headers?: Record<string, string>;
+        };
+      };
     }
   | {
       type: "enqueue_url";
@@ -890,4 +931,264 @@ export function mergeMediaCandidates(
   return Array.from(byKey.values())
     .sort((a, b) => qualityScore(b) - qualityScore(a))
     .slice(0, limit);
+}
+
+/**
+ * Media Bridge URL normalization (removes hash fragment cleanly).
+ */
+export function normalizeMediaBridgeUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    parsed.hash = "";
+    return parsed.href;
+  } catch {
+    const idx = url.indexOf("#");
+    return idx >= 0 ? url.slice(0, idx) : url;
+  }
+}
+
+/**
+ * Media Bridge format detection from URL path/pattern.
+ */
+export function detectVideoFormatFromUrl(url: string): MediaBridgeFormat {
+  if (url.startsWith("blob:") || url.startsWith("data:")) {
+    return "direct";
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "unknown";
+  }
+  const pathnameLower = parsed.pathname.toLowerCase();
+  if (pathnameLower.endsWith(".mpd")) {
+    return "dash";
+  }
+  if (pathnameLower.endsWith(".m3u8")) {
+    return "hls";
+  }
+  const directExts = [
+    ".mp4",
+    ".webm",
+    ".ogg",
+    ".mov",
+    ".avi",
+    ".mkv",
+    ".flv",
+    ".wmv",
+  ];
+  if (directExts.some((ext) => pathnameLower.endsWith(ext))) {
+    return "direct";
+  }
+  if (/\/(video|stream|media|v|embed)\//i.test(parsed.pathname)) {
+    return "direct";
+  }
+  return "unknown";
+}
+
+export function isAudioOnlyMediaUrl(url: string): boolean {
+  const lower = url.toLowerCase();
+  const audioPatterns = [
+    "/aud/",
+    "/audio/",
+    "/mp4a/",
+    "/aac/",
+    "/audio_track",
+    "/sound/",
+  ];
+  if (audioPatterns.some((p) => lower.includes(p))) {
+    return true;
+  }
+  if (lower.includes("amplify_video")) {
+    if (lower.includes("/aud/")) return true;
+    if (lower.includes("/vid/") || lower.includes("/video/")) return false;
+  }
+  return false;
+}
+
+export function isHlsMasterPlaylist(playlistText: string): boolean {
+  return (
+    /#EXT-X-STREAM-INF:/i.test(playlistText) ||
+    /#EXT-X-MEDIA:[^\r\n]*TYPE=AUDIO/i.test(playlistText)
+  );
+}
+
+export function isHlsMediaPlaylist(playlistText: string): boolean {
+  return /#EXTINF:/i.test(playlistText);
+}
+
+export function hasHlsOrDashDrm(manifestText: string): boolean {
+  const upper = manifestText.toUpperCase();
+  return (
+    upper.includes("METHOD=SAMPLE-AES") ||
+    upper.includes("FAIRPLAY") ||
+    upper.includes("COM.APPLE.FPS") ||
+    upper.includes("WIDEVINE") ||
+    upper.includes("PLAYREADY") ||
+    upper.includes("<CONTENTPROTECTION") ||
+    upper.includes("EDEF8BA9-79D6-4ACE-A3C8-27DCD51D21ED") ||
+    upper.includes("9A04F079-9840-4286-AB92-E65BE0885F95")
+  );
+}
+
+export function canDecryptHlsPlaylist(playlistText: string): boolean {
+  const upper = playlistText.toUpperCase();
+  if (upper.includes("METHOD=SAMPLE-AES") || upper.includes("FAIRPLAY")) {
+    return false;
+  }
+  return true;
+}
+
+function parseHlsAttrList(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const regex = /([A-Z0-9-]+)=("([^"]*)"|[^,\r\n]*)/gi;
+  let match: RegExpExecArray | null = regex.exec(raw);
+  while (match) {
+    const key = match[1]?.toUpperCase();
+    const val = match[3] !== undefined ? match[3] : (match[2] ?? "");
+    if (key) attrs[key] = val.trim();
+    match = regex.exec(raw);
+  }
+  return attrs;
+}
+
+export function resolveAbsoluteManifestUrl(
+  baseUrl: string,
+  relUrl: string,
+): string {
+  try {
+    return new URL(relUrl.trim(), baseUrl).toString();
+  } catch {
+    return relUrl.trim();
+  }
+}
+
+export function parseHlsMasterLevels(
+  playlistText: string,
+  baseUrl: string,
+): MediaBridgeLevel[] {
+  const lines = playlistText.split(/\r?\n/);
+  const audioGroups = new Map<string, string>();
+  const streamLevels: MediaBridgeLevel[] = [];
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (line.startsWith("#EXT-X-MEDIA:")) {
+      const attrs = parseHlsAttrList(line.slice("#EXT-X-MEDIA:".length));
+      if (
+        attrs.TYPE?.toUpperCase() === "AUDIO" &&
+        attrs["GROUP-ID"] &&
+        attrs.URI
+      ) {
+        if (!audioGroups.has(attrs["GROUP-ID"])) {
+          audioGroups.set(
+            attrs["GROUP-ID"],
+            resolveAbsoluteManifestUrl(baseUrl, attrs.URI),
+          );
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]?.trim() ?? "";
+    if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
+    const attrs = parseHlsAttrList(line.slice("#EXT-X-STREAM-INF:".length));
+
+    let nextUri = "";
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const cand = lines[j]?.trim() ?? "";
+      if (!cand) continue;
+      if (!cand.startsWith("#")) {
+        nextUri = cand;
+        i = j;
+        break;
+      }
+    }
+    if (!nextUri) continue;
+
+    const absUri = resolveAbsoluteManifestUrl(baseUrl, nextUri);
+    const resMatch = attrs.RESOLUTION?.match(/^(\d+)x(\d+)$/i);
+    const width = resMatch?.[1] ? Number(resMatch[1]) : undefined;
+    const height = resMatch?.[2] ? Number(resMatch[2]) : undefined;
+    const bitrate = attrs.BANDWIDTH ? Number(attrs.BANDWIDTH) : undefined;
+    const fps = attrs["FRAME-RATE"] ? Number(attrs["FRAME-RATE"]) : undefined;
+    const audioUri = attrs.AUDIO ? audioGroups.get(attrs.AUDIO) : undefined;
+
+    const qualityName = height
+      ? `${height}p${fps && fps >= 50 ? Math.round(fps) : ""}`
+      : bitrate
+        ? `${Math.round(bitrate / 1000)} kbps`
+        : "Auto";
+
+    streamLevels.push({
+      type: "stream",
+      label: bitrate
+        ? `${qualityName} (${Math.round(bitrate / 1000)} kbps)`
+        : qualityName,
+      uri: absUri,
+      bitrate: Number.isFinite(bitrate) ? bitrate : undefined,
+      width: Number.isFinite(width) ? width : undefined,
+      height: Number.isFinite(height) ? height : undefined,
+      fps: Number.isFinite(fps) ? fps : undefined,
+      audioUri,
+    });
+  }
+
+  streamLevels.sort(
+    (a, b) =>
+      (b.height ?? 0) - (a.height ?? 0) || (b.bitrate ?? 0) - (a.bitrate ?? 0),
+  );
+  return streamLevels;
+}
+
+export function parseDashMpdSummary(
+  mpdText: string,
+  mpdUrl: string,
+): {
+  isLive: boolean;
+  hasDrm: boolean;
+  levels: MediaBridgeLevel[];
+} {
+  const isLive = /type\s*=\s*["']dynamic["']/i.test(mpdText);
+  const hasDrm = hasHlsOrDashDrm(mpdText);
+  const levels: MediaBridgeLevel[] = [];
+
+  const repRegex = /<Representation\b([^>]*)>/gi;
+  let match: RegExpExecArray | null = repRegex.exec(mpdText);
+  while (match) {
+    const attrStr = match[1] ?? "";
+    const heightM = attrStr.match(/\bheight\s*=\s*["'](\d+)["']/i);
+    const widthM = attrStr.match(/\bwidth\s*=\s*["'](\d+)["']/i);
+    const bwM = attrStr.match(/\bbandwidth\s*=\s*["'](\d+)["']/i);
+    const mimeM = attrStr.match(/\bmimeType\s*=\s*["']([^"']+)["']/i);
+    const mime = mimeM?.[1]?.toLowerCase() ?? "";
+    if (!mime.startsWith("audio/") && (heightM?.[1] || bwM?.[1])) {
+      const height = heightM?.[1] ? Number(heightM[1]) : undefined;
+      const width = widthM?.[1] ? Number(widthM[1]) : undefined;
+      const bitrate = bwM?.[1] ? Number(bwM[1]) : undefined;
+      const qLabel = height
+        ? `${height}p`
+        : bitrate
+          ? `${Math.round(bitrate / 1000)} kbps`
+          : "Stream";
+      levels.push({
+        type: "stream",
+        label: bitrate
+          ? `${qLabel} (${Math.round(bitrate / 1000)} kbps)`
+          : qLabel,
+        uri: mpdUrl,
+        width,
+        height,
+        bitrate,
+      });
+    }
+    match = repRegex.exec(mpdText);
+  }
+
+  levels.sort(
+    (a, b) =>
+      (b.height ?? 0) - (a.height ?? 0) || (b.bitrate ?? 0) - (a.bitrate ?? 0),
+  );
+  return { isLive, hasDrm, levels };
 }

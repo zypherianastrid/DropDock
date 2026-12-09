@@ -2,6 +2,7 @@ import {
   DEFAULT_EXTENSION_STATE,
   type DetectedMediaItem,
   detectMediaStreamFromUrl,
+  detectVideoFormatFromUrl,
   type ExtensionState,
   isDomainExcluded,
   isHttpDownloadUrl,
@@ -13,6 +14,7 @@ import {
   type NativeRequest,
   type NativeResponse,
   normalizeDomain,
+  normalizeMediaBridgeUrl,
   type PopupMessage,
   STORAGE_KEY_STATE,
   shouldFailOpenBySize,
@@ -116,8 +118,11 @@ interface MinimalBrowserApi {
     };
   };
   action: {
-    setBadgeText: (details: { text: string }) => Promise<void>;
-    setBadgeBackgroundColor: (details: { color: string }) => Promise<void>;
+    setBadgeText: (details: { text: string; tabId?: number }) => Promise<void>;
+    setBadgeBackgroundColor: (details: {
+      color: string;
+      tabId?: number;
+    }) => Promise<void>;
   };
   alarms: {
     create: (
@@ -128,6 +133,13 @@ interface MinimalBrowserApi {
   };
   webRequest?: {
     onHeadersReceived?: {
+      addListener: (
+        cb: (details: WebRequestHeadersDetails) => void,
+        filter: { urls: string[]; types?: string[] },
+        extraInfoSpec?: string[],
+      ) => void;
+    };
+    onCompleted?: {
       addListener: (
         cb: (details: WebRequestHeadersDetails) => void,
         filter: { urls: string[]; types?: string[] },
@@ -786,8 +798,181 @@ export function registerExtensionListeners(): void {
     }
   }
 
+  // Exact Media Bridge pattern: intercept completed manifest & media requests and relay to tab frames
+  if (api.webRequest?.onCompleted) {
+    try {
+      api.webRequest.onCompleted.addListener(
+        (details) => {
+          if (typeof details.tabId !== "number" || details.tabId <= 0) return;
+          const fmt = detectVideoFormatFromUrl(details.url);
+          if (fmt === "unknown") return;
+          if (api.tabs?.sendMessage) {
+            try {
+              const maybe = api.tabs.sendMessage(
+                details.tabId,
+                {
+                  type: "NETWORK_URL_DETECTED",
+                  payload: { url: details.url },
+                },
+                () => {
+                  void api.runtime?.lastError;
+                },
+              );
+              if (
+                maybe &&
+                typeof (maybe as Promise<unknown>).catch === "function"
+              ) {
+                void (maybe as Promise<unknown>).catch(() => {});
+              }
+            } catch {
+              // Tab may not have content script ready
+            }
+          }
+        },
+        {
+          urls: [
+            "http://*/*.m3u8",
+            "https://*/*.m3u8",
+            "http://*/*.m3u8?*",
+            "https://*/*.m3u8?*",
+            "http://*/*.mpd",
+            "https://*/*.mpd",
+            "http://*/*.mpd?*",
+            "https://*/*.mpd?*",
+            "http://*/*.mp4*",
+            "https://*/*.mp4*",
+            "http://*/*.webm*",
+            "https://*/*.webm*",
+            "http://*/*.mkv*",
+            "https://*/*.mkv*",
+          ],
+          types: ["xmlhttprequest", "media", "other"],
+        },
+        ["responseHeaders"],
+      );
+    } catch {
+      // Never block listener registration
+    }
+  }
+
   api.runtime.onMessage.addListener((message, sender, sendResponse) => {
     void (async () => {
+      if (message.type === "FETCH_RESOURCE") {
+        try {
+          const targetUrl = message.payload?.input;
+          if (!isHttpDownloadUrl(targetUrl)) {
+            sendResponse({ ok: false, status: 0, error: "Invalid URL" });
+            return;
+          }
+          const resp = await fetch(targetUrl, {
+            method: message.payload?.init?.method || "GET",
+            headers: message.payload?.init?.headers,
+          });
+          const text = resp.ok ? await resp.text() : "";
+          sendResponse({
+            ok: resp.ok,
+            status: resp.status,
+            statusText: resp.statusText,
+            contentType: resp.headers.get("content-type") ?? "",
+            text,
+          });
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            status: 0,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return;
+      }
+      if (message.type === "VIDEO_DETECTED") {
+        const resolvedTabId = sender?.tab?.id;
+        if (
+          typeof resolvedTabId === "number" &&
+          resolvedTabId >= 0 &&
+          message.payload
+        ) {
+          const prev = tabMediaMap.get(resolvedTabId) ?? { items: [] };
+          const merged = mergeMediaCandidates(
+            prev.items,
+            [message.payload],
+            16,
+          );
+          tabMediaMap.set(resolvedTabId, {
+            ...prev,
+            pageUrl: sender?.tab?.url ?? prev.pageUrl,
+            pageTitle: sender?.tab?.title ?? prev.pageTitle,
+            items: merged,
+          });
+          try {
+            await api.action.setBadgeBackgroundColor({
+              color: "#2563EB",
+              tabId: resolvedTabId,
+            });
+            await api.action.setBadgeText({
+              text: String(merged.length),
+              tabId: resolvedTabId,
+            });
+          } catch {
+            // Ignore badge failures
+          }
+        }
+        sendResponse({ ok: true });
+        return;
+      }
+      if (message.type === "VIDEO_REMOVED") {
+        const resolvedTabId = sender?.tab?.id;
+        const removedUrl = message.payload?.url
+          ? normalizeMediaBridgeUrl(message.payload.url)
+          : "";
+        if (
+          typeof resolvedTabId === "number" &&
+          resolvedTabId >= 0 &&
+          removedUrl
+        ) {
+          const prev = tabMediaMap.get(resolvedTabId);
+          if (prev) {
+            const nextItems = prev.items.filter(
+              (item) => normalizeMediaBridgeUrl(item.url) !== removedUrl,
+            );
+            tabMediaMap.set(resolvedTabId, { ...prev, items: nextItems });
+          }
+        }
+        sendResponse({ ok: true });
+        return;
+      }
+      if (message.type === "SET_ICON_BLUE") {
+        const resolvedTabId = sender?.tab?.id;
+        if (typeof resolvedTabId === "number" && resolvedTabId >= 0) {
+          const count = tabMediaMap.get(resolvedTabId)?.items.length ?? 0;
+          try {
+            await api.action.setBadgeBackgroundColor({
+              color: "#2563EB",
+              tabId: resolvedTabId,
+            });
+            await api.action.setBadgeText({
+              text: count > 0 ? String(count) : "•",
+              tabId: resolvedTabId,
+            });
+          } catch {
+            // Ignore badge failures
+          }
+        }
+        sendResponse({ ok: true });
+        return;
+      }
+      if (message.type === "SET_ICON_GRAY") {
+        const resolvedTabId = sender?.tab?.id;
+        if (typeof resolvedTabId === "number" && resolvedTabId >= 0) {
+          try {
+            await api.action.setBadgeText({ text: "", tabId: resolvedTabId });
+          } catch {
+            // Ignore badge failures
+          }
+        }
+        sendResponse({ ok: true });
+        return;
+      }
       if (message.type === "ping_host") {
         sendResponse(await pingDropDockHost());
         return;

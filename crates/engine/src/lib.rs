@@ -7,6 +7,7 @@ pub mod db;
 pub mod error;
 pub mod filename;
 pub mod history_export;
+pub mod hls;
 pub mod integrity;
 pub mod limiter;
 pub mod manager;

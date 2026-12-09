@@ -5,13 +5,12 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use engine::{
     AppSettings, ArchiveVerifyReport, CacheStats, Category, ChecksumAlgorithm, ChecksumReport,
     CreateLibraryInput, DbHandle, DownloadHistoryItem, DownloadItem, DownloadManager,
-    DownloadStatus, EngineSnapshot, EnqueueDownloadInput, EnqueueTorrentInput,
-    HistoryExportFormat, Library, PowerCountdownState, ProbeMetadata, ProbeTorrentInput,
-    RequestHeaders, RoutingDecision, RoutingRule, SegmentItem, TorrentFileEntry,
-    TorrentLiveStats, TorrentProbeMetadata, UpdateLibraryInput, category_subfolder_name,
-    clear_temp_cache, export_history_items, export_rules_json, extract_downloadable_urls,
-    get_cache_stats, import_rules_json, is_torrent_source, remember_extension_rule,
-    resolve_routing_target,
+    DownloadStatus, EngineSnapshot, EnqueueDownloadInput, EnqueueTorrentInput, HistoryExportFormat,
+    Library, PowerCountdownState, ProbeMetadata, ProbeTorrentInput, RequestHeaders,
+    RoutingDecision, RoutingRule, SegmentItem, TorrentFileEntry, TorrentLiveStats,
+    TorrentProbeMetadata, UpdateLibraryInput, category_subfolder_name, clear_temp_cache,
+    export_history_items, export_rules_json, extract_downloadable_urls, get_cache_stats,
+    import_rules_json, is_torrent_source, remember_extension_rule, resolve_routing_target,
 };
 use serde::Serialize;
 use specta::Type;
@@ -1396,9 +1395,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn explorer_select_raw_arg_preserves_spaces_ampersands_and_strips_unc_prefix() {
-        let path = Path::new(
-            r"\\?\C:\Users\Administrator\Downloads\Media & Video\episode 01.mkv",
-        );
+        let path = Path::new(r"\\?\C:\Users\Administrator\Downloads\Media & Video\episode 01.mkv");
         assert_eq!(
             format_explorer_select_raw_arg(path),
             r#"/select,"C:\Users\Administrator\Downloads\Media & Video\episode 01.mkv""#

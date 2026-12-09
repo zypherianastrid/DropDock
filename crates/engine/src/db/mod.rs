@@ -427,14 +427,13 @@ mod tests {
         settings.auto_scan_defender = true;
         db.update_settings(settings).expect("update settings");
 
-        let files_json =
-            serde_json::to_string(&vec![TorrentFileEntry {
-                index: 0,
-                path: "ubuntu-24.04.iso".to_owned(),
-                size_bytes: 5_000_000,
-                selected: true,
-            }])
-            .expect("serialize files");
+        let files_json = serde_json::to_string(&vec![TorrentFileEntry {
+            index: 0,
+            path: "ubuntu-24.04.iso".to_owned(),
+            size_bytes: 5_000_000,
+            selected: true,
+        }])
+        .expect("serialize files");
 
         db.upsert_download(DownloadItem {
             id: "dl-torrent-1".to_owned(),
@@ -488,7 +487,10 @@ mod tests {
             loaded.torrent_info_hash.as_deref(),
             Some("cab507494d02ebb1178b38f2e9d7be299c86b862")
         );
-        assert_eq!(loaded.torrent_files_json.as_deref(), Some(files_json.as_str()));
+        assert_eq!(
+            loaded.torrent_files_json.as_deref(),
+            Some(files_json.as_str())
+        );
 
         let loaded_settings = db2.get_settings().expect("get settings");
         assert!(loaded_settings.torrent_seed_after_complete);

@@ -161,11 +161,10 @@ pub fn parse_torrent_bytes_metadata(bytes: &[u8]) -> Result<TorrentProbeMetadata
     let parsed = torrent_from_bytes(bytes)
         .map_err(|err| EngineError::InvalidInput(format!("invalid .torrent metadata: {err}")))?;
     let info_hash = parsed.info_hash.as_string();
-    let validated = parsed
-        .info
-        .data
-        .validate()
-        .map_err(|err| EngineError::InvalidInput(format!("invalid torrent info dict: {err}")))?;
+    let validated =
+        parsed.info.data.validate().map_err(|err| {
+            EngineError::InvalidInput(format!("invalid torrent info dict: {err}"))
+        })?;
 
     let mut files = Vec::new();
     let mut total_bytes: u64 = 0;
@@ -266,7 +265,12 @@ impl TorrentCoordinator {
         }
     }
 
-    pub fn set_network_features_for_tests(&self, enable_dht: bool, enable_trackers: bool, enable_lsd: bool) {
+    pub fn set_network_features_for_tests(
+        &self,
+        enable_dht: bool,
+        enable_trackers: bool,
+        enable_lsd: bool,
+    ) {
         if let Ok(mut cfg) = self.config.lock() {
             cfg.enable_dht = enable_dht;
             cfg.enable_trackers = enable_trackers;
@@ -274,7 +278,10 @@ impl TorrentCoordinator {
         }
     }
 
-    async fn get_or_init_session(&self, settings: &AppSettings) -> Result<Arc<Session>, EngineError> {
+    async fn get_or_init_session(
+        &self,
+        settings: &AppSettings,
+    ) -> Result<Arc<Session>, EngineError> {
         let cfg = self
             .config
             .lock()
@@ -314,14 +321,18 @@ impl TorrentCoordinator {
                         download_bps: down_bps,
                         upload_bps: up_bps,
                     },
-                    concurrent_init_limit: Some(usize::from(settings.simultaneous_downloads.max(1))),
+                    concurrent_init_limit: Some(usize::from(
+                        settings.simultaneous_downloads.max(1),
+                    )),
                     client_name_and_version: Some("DropDock 1.0".to_owned()),
                     ..Default::default()
                 };
 
                 Session::new_with_opts(cfg.default_downloads_dir, opts)
                     .await
-                    .map_err(|err| EngineError::Io(format!("failed starting torrent session: {err}")))
+                    .map_err(|err| {
+                        EngineError::Io(format!("failed starting torrent session: {err}"))
+                    })
             })
             .await?;
 
@@ -406,11 +417,10 @@ impl TorrentCoordinator {
             || trimmed.to_ascii_lowercase().starts_with("https://")
         {
             let client = crate::probe::build_http_client(settings)?;
-            let resp = client
-                .get(trimmed)
-                .send()
-                .await
-                .map_err(|err| EngineError::Io(format!("failed fetching .torrent URL: {err}")))?;
+            let resp =
+                client.get(trimmed).send().await.map_err(|err| {
+                    EngineError::Io(format!("failed fetching .torrent URL: {err}"))
+                })?;
             if !resp.status().is_success() {
                 return Err(EngineError::Io(format!(
                     ".torrent URL returned HTTP {}",
@@ -552,14 +562,8 @@ impl TorrentCoordinator {
 
         let stored = db.upsert_download(item.clone())?;
         if !input.start_paused {
-            self.activate_torrent_handle(
-                db,
-                settings,
-                &stored,
-                decoded_bytes,
-                input.initial_peers,
-            )
-            .await?;
+            self.activate_torrent_handle(db, settings, &stored, decoded_bytes, input.initial_peers)
+                .await?;
         }
         Ok(db.get_download(&stored.id)?.unwrap_or(stored))
     }
@@ -666,25 +670,29 @@ impl TorrentCoordinator {
         // Wait briefly for metadata if it wasn't populated (e.g. magnet link)
         let mut resolved_files = files;
         if resolved_files.is_empty()
-            && let Some(meta_files) = handle.with_metadata(|m| {
-                m.info
-                    .iter_file_details()
-                    .enumerate()
-                    .map(|(idx, d)| TorrentFileEntry {
-                        index: u32::try_from(idx).unwrap_or(u32::MAX),
-                        path: d.filename.to_pathbuf().to_string_lossy().replace('\\', "/"),
-                        size_bytes: d.len,
-                        selected: true,
-                    })
-                    .collect::<Vec<_>>()
-            }).ok()
+            && let Some(meta_files) = handle
+                .with_metadata(|m| {
+                    m.info
+                        .iter_file_details()
+                        .enumerate()
+                        .map(|(idx, d)| TorrentFileEntry {
+                            index: u32::try_from(idx).unwrap_or(u32::MAX),
+                            path: d.filename.to_pathbuf().to_string_lossy().replace('\\', "/"),
+                            size_bytes: d.len,
+                            selected: true,
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .ok()
         {
             resolved_files = meta_files;
         }
 
         let _ = db.update_download_status(&item.id, DownloadStatus::Downloading, None);
         if !resolved_files.is_empty()
-            && let Ok(mut updated) = db.get_download(&item.id).map(|o| o.unwrap_or_else(|| item.clone()))
+            && let Ok(mut updated) = db
+                .get_download(&item.id)
+                .map(|o| o.unwrap_or_else(|| item.clone()))
         {
             updated.status = DownloadStatus::Downloading;
             updated.torrent_files_json = serde_json::to_string(&resolved_files).ok();
@@ -717,7 +725,10 @@ impl TorrentCoordinator {
             return Ok(false);
         };
         if let Some(session) = self.session.get() {
-            if matches!(entry.handle.stats().state, TorrentStatsState::Initializing { .. }) {
+            if matches!(
+                entry.handle.stats().state,
+                TorrentStatsState::Initializing { .. }
+            ) {
                 let _ = tokio::time::timeout(
                     Duration::from_secs(2),
                     entry.handle.wait_until_initialized(),
@@ -824,10 +835,7 @@ impl TorrentCoordinator {
     ) -> (bool, Vec<String>) {
         let entries: Vec<(String, ActiveTorrentEntry)> = {
             let guard = self.active.lock().await;
-            guard
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect()
+            guard.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
         };
         if entries.is_empty() {
             return (false, Vec::new());
@@ -852,10 +860,7 @@ impl TorrentCoordinator {
             let is_live = matches!(stats.state, TorrentStatsState::Live);
             let is_seeding = stats.finished && is_live;
 
-            let info_hash = entry
-                .handle
-                .info_hash()
-                .as_string();
+            let info_hash = entry.handle.info_hash().as_string();
 
             // Refresh files if discovered lazily via magnet metadata
             if entry.files.is_empty()
@@ -1131,10 +1136,17 @@ mod tests {
         assert_eq!(final_row.source_kind, TransferSourceKind::Torrent);
 
         // Verify downloaded file SHA-256 matches alpha.bin cleanly
-        let downloaded_alpha =
-            std::fs::read(tmp.path().join("Downloads").join("bundle").join("alpha.bin"))
-                .expect("read alpha");
-        assert_eq!(Sha256::digest(&downloaded_alpha), Sha256::digest(&payload_a));
+        let downloaded_alpha = std::fs::read(
+            tmp.path()
+                .join("Downloads")
+                .join("bundle")
+                .join("alpha.bin"),
+        )
+        .expect("read alpha");
+        assert_eq!(
+            Sha256::digest(&downloaded_alpha),
+            Sha256::digest(&payload_a)
+        );
 
         // Ensure seeding was auto-stopped per default policy
         let live_after = coord.snapshot_stats();
