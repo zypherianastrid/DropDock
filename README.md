@@ -35,7 +35,7 @@
 
 - [What is DropDock?](#what-is-dropdock)
 - [Why DropDock vs. Alternatives](#why-dropdock-vs-alternatives)
-- [Complete Feature Breakdown](#complete-feature-breakdown)
+- [Complete Feature Breakdown (with Screenshots)](#complete-feature-breakdown-with-screenshots)
   - [1. Multi-Segment HTTP Transfer Engine](#1-multi-segment-http-transfer-engine)
   - [2. Native BitTorrent & Magnet Support](#2-native-bittorrent--magnet-support)
   - [3. Smart URL Input, Batch Wildcards & Libraries](#3-smart-url-input-batch-wildcards--libraries)
@@ -46,7 +46,6 @@
   - [8. Floating Mini Window, Tray & Audio Chimes](#8-floating-mini-window-tray--audio-chimes)
   - [9. Browser Companion Extensions (MV3)](#9-browser-companion-extensions-mv3)
   - [10. Desktop Interface, Detail Views & Shortcuts](#10-desktop-interface-detail-views--shortcuts)
-- [Screenshots](#screenshots)
 - [Architecture & Technology Stack](#architecture--technology-stack)
 - [Installation & Quick Start](#installation--quick-start)
 - [Keyboard Shortcuts](#keyboard-shortcuts)
@@ -78,10 +77,13 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
-## Complete Feature Breakdown
+## Complete Feature Breakdown (with Screenshots)
 
 ### 1. Multi-Segment HTTP Transfer Engine
-- **Up to 32 Concurrent Threads per File & 128 Global Connections:** Splits range-capable HTTP/HTTPS transfers across `1–32` parallel connections while supporting `1–20` simultaneous downloads and `1–128` global HTTP sockets (`AppSettings`).
+
+![DropDock Active Transfers, 32/32 Connections & Smooth Speed Graph](docs/screenshots/active-transfers-light.png)
+
+- **Up to 32 Concurrent Threads per File & 128 Global Connections:** Splits range-capable HTTP/HTTPS transfers across `1–32` parallel connections while supporting `1–20` simultaneous downloads and `1–128` global HTTP sockets (`AppSettings`), accurately reflected in real time on **Active Connections** (`32 / 32`).
 - **Preallocated Positional Async Disk I/O (`PositionalWriter`):** Preallocates target temporary files and writes chunks directly to their exact byte offsets out of order — eliminating post-download file concatenation pauses and disk fragmentation.
 - **Dynamic Slow-Segment Stealing (`steal_segment_range`):** Automatically halves the largest remaining active byte range when fast worker threads finish early so the tail never bottleneck-stalls at 99%.
 - **Resumability & Validator Safety (`If-Range`, `ETag`, `Last-Modified`):** Verifies server validators on resume and safely restarts from byte zero only when upstream artifacts actually change.
@@ -89,88 +91,116 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 - **Smart Preflight Probe & Webpage Redirect Guard:** Probes `HEAD` and fallback `GET Range: bytes=0-0` headers using `native-tls` (Windows Schannel), extracts RFC 6266 / RFC 5987 filenames, infers extensions from MIME types when omitted, and blocks HTML captive/error pages from silently overwriting binary archives (`.zip`, `.7z`, `.exe`).
 - **Automatic Segment Retries & Crash Recovery:** Exponential backoff retries for transient network drops, plus SQLite WAL crash recovery on startup moving interrupted transfers safely to `Paused` without losing segment maps.
 
+---
+
 ### 2. Native BitTorrent & Magnet Support
+
+![DropDock Native BitTorrent Peer Telemetry & Selective File Checklist](docs/screenshots/torrent-detail-dark.png)
+
 - **Unified HTTP + BitTorrent Queue (`librqbit`):** Paste `magnet:?` links, select local `.torrent` files via file picker, or pass `.torrent` HTTP URLs into the same queue, libraries, categories, and history system as HTTP transfers.
 - **Selective File Checklist:** Probe torrent metadata beforehand or toggle individual files on and off anytime from the Download Detail page (`Apply File Selection`).
 - **Live Swarm Telemetry & Seeding Controls:** Real-time display of connected peers (`peersConnected`), active seeders (`seeders`), upload throughput (`KB/s`), uploaded bytes, toggleable **Seed after torrent completes**, and configurable **Torrent Upload Speed Cap (KB/s)**.
 
+---
+
 ### 3. Smart URL Input, Batch Wildcards & Libraries
+
+![DropDock Batch URL Wildcard Expander](docs/screenshots/add-batch-wildcard-light.png)
+
 - **Single & Advanced Transfer Options:** Override filename, choose save directory/category, attach custom HTTP `Referer`, `User-Agent`, HTTP `Basic Auth` credentials, pre-supply expected `SHA-256` checksum, pick queue priority (`High`, `Normal`, `Low`), or schedule/add paused.
-- **Sequence Wildcard Batch Downloader:** Paste multi-line URLs or compact sequence expressions supporting zero-padded ranges (`[01..20]`), stepped numeric sequences (`[1..10:2]`), and alphabetic ranges (`[a..z]`) with live link preview before queuing.
+- **Sequence Wildcard Batch Downloader:** Paste multi-line URLs or compact sequence expressions supporting zero-padded ranges (`[01..20]`), stepped numeric sequences (`[1..10:2]`), and alphabetic ranges (`[a..z]`) with live expanded link preview before queuing.
 - **Drag-and-Drop & Clipboard Capture:** Drag links directly onto DropDock or enable background **Clipboard Monitoring** to automatically catch direct file URLs with duplicate suppression.
 - **Multi-Library Workspaces:** Create, rename, relocate, and delete independent **Download Libraries** (each with its own root directory, counts, and instant switching from the sidebar).
 
+---
+
 ### 4. Bandwidth Control, Call Throttling & Proxies
+
+![DropDock Speed, Concurrency, Call Throttling & Proxy Settings](docs/screenshots/settings-speed-proxy-light.png)
+
 - **Hierarchical Token-Bucket Rate Limiter (`SpeedLimitCoordinator`):** Apply or lift global KB/s caps from the header quick-menu (`Uncapped`, `512 KB/s`, `1 MB/s`, `5 MB/s`, or custom value in Settings) AND set per-download speed limits live without restarting workers.
 - **Voice Call / Microphone Adaptive Throttling (`WASAPI`):** Automatically monitors Windows audio capture sessions; when your microphone goes active in a call or meeting, DropDock smoothly throttles transfer bandwidth to a configurable percentage (`10–90%`) and restores full speed once the call ends.
 - **Proxy Modes:** Full support for **System Proxy**, **Custom HTTP Proxy**, **SOCKS5 Proxy** (with optional username/password authentication), or **Direct** connection bypass.
 
+---
+
 ### 5. Automated Scheduler, Battery & Power Actions
+
+![DropDock Off-Peak Scheduler & Power Automation](docs/screenshots/settings-schedule-dark.png)
+
 - **Recurring Off-Peak Time Windows:** Configure start/stop clock windows (`HH:MM`), overnight wrap handling (e.g. `00:00–06:00`), individual weekday toggles (`Mon`–`Sun`), DST/sleep wall-clock resilience, and one-click `Start Queue Now` override.
 - **Battery Power Protection (`Pause on Battery Power`):** Detects laptop AC/DC status via Win32 Power APIs and automatically pauses active transfers when unplugged.
 - **Post-Queue Power Automation:** Optionally trigger `Sleep`, `Hibernate`, `Shut Down`, or `Close DropDock` once all active/queued items complete, guarded by a cancelable countdown dialog (`PowerCountdownDialog`).
 
+---
+
 ### 6. Rule-Based File Routing & 140+ File Types
+
+![DropDock Automated File Routing Rules](docs/screenshots/settings-routing-light.png)
+
+![DropDock Completed Downloads with File Icons, Duration & Categories](docs/screenshots/completed-queue-light.png)
+
 - **Priority Routing Engine (`crates/engine/src/routing.rs`):** Evaluates enabled rules top-to-bottom by priority across **5 condition types**:
   1. `Extension` (e.g., `.iso,.img,.vhd` or `.mp4,.mkv`)
   2. `Domain` (e.g., `github.com`, `releases.ubuntu.com`)
   3. `UrlRegex` (full Rust regex matching)
   4. `MimeType` (e.g., `video/*`, `application/x-bittorrent`)
   5. `SizeRange` (min/max byte bounds)
-- **14 Built-in Production Rule Presets:** Preloaded rules covering Disk Images & ISOs, Windows Installers, Mobile Packages, Archives, Documents, Videos, Audio, Images & Design, Fonts & Subtitles, GitHub Releases, Driver Mirrors, Git Tarballs, Media Streams, and Large Files (`> 100 MB`), with reordering, custom folder targets, `Restore Defaults`, and JSON **Export / Import Rules**.
+- **14 Built-in Production Rule Presets:** Preloaded rules covering Disk Images & ISOs, Windows Installers, Mobile Packages, Archives, Documents, Videos, Audio, Images & Design, Fonts & Subtitles, GitHub Releases, Driver Mirrors, Git Tarballs, Media Streams, and Large Files (`> 100 MB`), with reordering, custom folder targets, `Restore Built-in`, and JSON **Export / Import Rules**.
 - **140+ Recognized File Extensions & 5 Clean 1-Word Categories:** Maps over 140 extensions into `Documents`, `Video`, `Applications`, `Compressed`, and `Others` with dedicated per-extension icons, human type labels (`Matroska Video (.mkv)`, `7-Zip Archive (.7z)`, `Android Package (.apk)`, etc.), and recorded download durations.
 - **Remember Path Toggle:** One click inside the Mini Window remembers a custom save folder for `.ext` files as a persistent high-priority SQLite rule.
 
+---
+
 ### 7. Security, Checksums & Post-Download Automation
+
+![DropDock Integrity Verification, Post-Download Automation & Temp Cache](docs/screenshots/settings-advanced-security-dark.png)
+
 - **NTFS Mark-of-the-Web (`Zone.Identifier`):** Writes sanitized NTFS Alternate Data Streams (`ZoneId=3`, `ReferrerUrl`, `HostUrl`) onto downloaded files so Windows Explorer and SmartScreen preserve provenance safety.
 - **Automatic & Manual Integrity Verification:** Validates HTTP `Digest` / RFC 9530 `Content-Digest` SHA-256 headers automatically after completion, plus on-demand **Checksum Verification** (`SHA-256`, `SHA-1`, `MD5`, `CRC32`) and **Non-Extracting ZIP Archive Integrity Testing**.
 - **Safe Auto-Extraction & Windows Defender Scan:** Optionally extracts `.zip` archives into clean sibling folders with strict **Zip-Slip path-traversal protection**, and/or runs `MpCmdRun.exe` **Microsoft Defender** malware scans automatically upon completion.
 - **History Export & Safe Cache Purge:** Export completed history to **RFC 4180 CSV** or **JSON**, delete safely to Windows Recycle Bin (`trash`), and inspect/purge temporary cache while active `.part` files stay locked and protected.
 
+---
+
 ### 8. Floating Mini Window, Tray & Audio Chimes
+
+<div align="center">
+  <img src="docs/screenshots/mini-window-detected.png" width="31%" alt="DropDock Mini Window Detected" />
+  <img src="docs/screenshots/mini-window-segments.png" width="31%" alt="DropDock Mini Window Progress with 6 Visible Scrollable Segments" />
+  <img src="docs/screenshots/mini-window-completed.png" width="31%" alt="DropDock Mini Window Completed Dialog" />
+</div>
+
 - **3-Mode On-Demand Mini Window (`Detected`, `Progress`, `Completed`):** Spawns centered on primary monitor work area and destroys its WebView when dismissed to minimize idle RAM:
   - **File Detected:** Shows filename, category, probed file size, Resumable / Single Stream status, inline editable save path, `Remember path for .ext files`, `Download Later`, and `Start Download`.
   - **Live Progress (6 Visible Scrollable Segments):** Displays aggregate speed, ETA, live active connections (`32 / 32`), `SegmentBar`, and a compact **6-row scrollable `Segment Connections` inspector** (`#01..#32`), plus speed cap popover, Pause/Resume, and `Show DropDock`.
-  - **Completed Dialog & Synthesized WAV Chime:** Displays file metadata, download duration, verified badge, `Open Folder` (`explorer.exe /select,"..."`), `Open File`, and plays a synthesized in-memory PCM completion chime via `PlaySoundW`.
+  - **Completed Dialog & Synthesized WAV Chime:** Displays file metadata, download duration, verified badge (`SHA-256 Verified`), `Open Folder` (`explorer.exe /select,"..."`), `Open File`, and plays a synthesized in-memory PCM completion chime via `PlaySoundW`.
 - **Windows System Tray & Taskbar Integration:** Displays live aggregate speed on hover tooltip, mirrors active/paused/error progress onto the Windows taskbar button, **single-click restores Main Window**, and **double-click reopens the Mini Window** anytime. Supports silent `--minimized` autostart on Windows sign-in.
 
+---
+
 ### 9. Browser Companion Extensions (MV3)
+
+![DropDock Automatic Browser Extension Installer](docs/screenshots/settings-extensions-dark.png)
+
 - **Single-Binary Native Messaging Host (`dropdock.exe --native-messaging`):** Runs headless over per-user Windows Named Pipes (`reject_remote_clients(true)` + cryptographic pipe token) without initializing WebView2.
 - **Supports 7 Browsers in `Settings -> Extensions`:** Auto-scans registry & install paths for **Google Chrome**, **Mozilla Firefox**, **Microsoft Edge**, **Brave Browser**, **Chromium**, **Vivaldi**, and **Opera** with single-color vector browser logos, HKCU native host registration status, `Re-register`, `Open Folder`, and `Open Browser & Copy Path`.
 - **Extension Capabilities (`extension/`):** Intercepts browser downloads above configurable KB thresholds cleanly (`onDeterminingFilename`), bypasses cleanly on `Alt`-click fallback, adds `"Download with DropDock"` context menus on links/media, and includes a live toolbar popup showing active/recent transfers.
 
+---
+
 ### 10. Desktop Interface, Detail Views & Shortcuts
+
+![DropDock Detail Files Split Inspector](docs/screenshots/detail-files-dark.png)
+
+![DropDock General Settings & Language Flag Selector](docs/screenshots/settings-general-light.png)
+
+![DropDock Application Updates & About Card](docs/screenshots/settings-about-light.png)
+
 - **Utilitarian Light, Dark & System Themes:** Clean monochrome graphite & paper surface hierarchy (`src/index.css`) paired with `Instrument Sans` UI typography and tabular `Spline Sans Mono` numbers; custom **React Aria** primitive library enforced by `scripts/check-ui-primitives.mjs`.
 - **Smooth Transfer Speed Graph (`SpeedChart`):** Flush-left aligned chart rendered via `ResizeObserver` at 1:1 CSS pixels with Fritsch–Carlson monotone cubic Hermite splines, smooth `requestAnimationFrame` morphing, and a geometrically round endpoint marker.
 - **Dedicated Views & 5,000+ Row Virtualization:** Includes `All Downloads`, `Active`, `Paused`, `Completed`, `Scheduled`, **Detail Files** (split-pane inspector with filter pills, pagination, and full technical telemetry), and category views — with smooth virtualized row rendering and unified non-flickering row + sticky Actions hover transitions.
 - **Full Localization & Config Portability:** Bilingual `English (Default)` and `Bahasa Indonesia` interface with flag icons in Settings, **Settings JSON Export / Import / Reset**, **Ed25519 Signed Auto-Updater**, **About Application** branding card, and rolling size-capped diagnostic logs.
-
----
-
-## Screenshots
-
-### Active Transfers, Smooth Speed Graph & Live Connections (`32 / 32`)
-![DropDock Active Transfers Light](docs/screenshots/active-transfers-light.png)
-
-### Floating Mini Window with 6 Visible Scrollable Segment Rows (`#01..#32`)
-<p align="center">
-  <img src="docs/screenshots/mini-window-segments.png" width="440" alt="DropDock Mini Window 6 Visible Segments" />
-</p>
-
-### Completed Library & Detail Files Inspector (Light & Dark Mode)
-![DropDock Completed Queue Light](docs/screenshots/completed-queue-light.png)
-
-![DropDock Detail Files Dark](docs/screenshots/detail-files-dark.png)
-
-### Native BitTorrent Peer Telemetry & Selective File Checklist
-![DropDock Torrent Checklist Dark](docs/screenshots/torrent-detail-dark.png)
-
-### Settings, Language Switcher with Icons, About Card & Browser Extensions
-![DropDock Settings General Light](docs/screenshots/settings-general-light.png)
-
-![DropDock Settings About Light](docs/screenshots/settings-about-light.png)
-
-![DropDock Browser Extensions Dark](docs/screenshots/settings-extensions-dark.png)
 
 ---
 

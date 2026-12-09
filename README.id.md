@@ -35,7 +35,7 @@
 
 - [Apa itu DropDock?](#apa-itu-dropdock)
 - [Kelebihan DropDock Dibandingkan Aplikasi Lain](#kelebihan-dropdock-dibandingkan-aplikasi-lain)
-- [Penjelasan Lengkap Seluruh Fitur](#penjelasan-lengkap-seluruh-fitur)
+- [Penjelasan Lengkap Seluruh Fitur Beserta Screenshot](#penjelasan-lengkap-seluruh-fitur-beserta-screenshot)
   - [1. Mesin Transfer HTTP Multi-Segmen Berbasis Rust](#1-mesin-transfer-http-multi-segmen-berbasis-rust)
   - [2. Dukungan BitTorrent & Magnet Bawaan](#2-dukungan-bittorrent--magnet-bawaan)
   - [3. Input URL Pintar, Batch Wildcard & Pustaka Terpisah](#3-input-url-pintar-batch-wildcard--pustaka-terpisah)
@@ -46,7 +46,6 @@
   - [8. Mini Window Mengambang, System Tray & Nada Notifikasi](#8-mini-window-mengambang-system-tray--nada-notifikasi)
   - [9. Integrasi Ekstensi Browser (MV3 & Native Messaging)](#9-integrasi-ekstensi-browser-mv3--native-messaging)
   - [10. Antarmuka Modern, Tampilan Detail & Pintasan Keyboard](#10-antarmuka-modern-tampilan-detail--pintasan-keyboard)
-- [Tangkapan Layar Terbaru](#tangkapan-layar-terbaru)
 - [Arsitektur & Stack Teknologi](#arsitektur--stack-teknologi)
 - [Instalasi & Mulai Cepat](#instalasi--mulai-cepat)
 - [Pintasan Keyboard](#pintasan-keyboard)
@@ -78,38 +77,68 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 
 ---
 
-## Penjelasan Lengkap Seluruh Fitur
+## Penjelasan Lengkap Seluruh Fitur Beserta Screenshot
 
 ### 1. Mesin Transfer HTTP Multi-Segmen Berbasis Rust
-- **Hingga 32 Koneksi Paralel per File & 128 Koneksi Global:** Membagi unduhan HTTP/HTTPS ke dalam `1–32` segmen paralel sekaligus menjalankan `1–20` antrean simultan dengan batas koneksi global hingga `128` (`AppSettings`).
+
+![DropDock Active Transfers, 32/32 Connections & Smooth Speed Graph](docs/screenshots/active-transfers-light.png)
+
+- **Hingga 32 Koneksi Paralel per File & 128 Koneksi Global:** Membagi unduhan HTTP/HTTPS ke dalam `1–32` segmen paralel sekaligus menjalankan `1–20` antrean simultan dengan batas koneksi global hingga `128` (`AppSettings`), terpantau langsung pada kartu **Active Connections / Koneksi Aktif** (`32 / 32`).
 - **Penulisan Acak Teralokasi (`PositionalWriter`):** File sementara dialokasikan langsung dengan panjang targetnya dan tiap chunk ditulis langsung ke posisi byte-nya secara paralel — sehingga tidak ada jeda penggabungan file di akhir unduhan.
 - **Pencurian Segmen Lambat Otomatis (*Dynamic Segment Stealing*):** Saat sebagian worker selesai lebih dulu, DropDock membelah sisa rentang segmen aktif terbesar agar kecepatan tetap maksimal sampai selesai.
 - **Pemeriksaan Metadata & Proteksi Halaman HTML:** Melakukan probe `HEAD` / `GET Range: bytes=0-0` dengan `native-tls` (Windows Schannel), mengurai nama file RFC 6266 / RFC 5987, mendeteksi ekstensi dari header MIME, serta menolak respons HTML jebakan agar arsip seperti `.zip`/`.7z`/`.exe` tidak tersimpan menjadi file HTML/TXT.
 - **Keamanan Lanjut (`If-Range` / `ETag`) & Perbarui URL Kedaluwarsa:** Memastikan file di server tidak berubah saat resume, serta memungkinkan penggantian URL CDN yang sudah kedaluwarsa (`Perbarui Alamat`) tanpa mengulang byte segmen yang sudah diunduh.
 - **Pemulihan Crash Otomatis:** Jika aplikasi tertutup mendadak atau PC mati lampu, SQLite WAL otomatis memindahkan transfer yang terputus ke status `Dijeda` agar dapat dilanjutkan dengan aman.
 
+---
+
 ### 2. Dukungan BitTorrent & Magnet Bawaan
+
+![DropDock Native BitTorrent Peer Telemetry & Selective File Checklist](docs/screenshots/torrent-detail-dark.png)
+
 - **Antrean Terpadu HTTP + BitTorrent (`librqbit`):** Mendukung URI `magnet:?`, file `.torrent` lokal melalui pemilih file, serta tautan URL `.torrent` dalam satu antrean yang sama dengan unduhan HTTP.
 - **Checklist File Selektif:** Pratinjau daftar file di dalam torrent sebelum mulai atau aktif/nonaktifkan file tertentu kapan saja dari halaman **Detail Unduhan** (`Terapkan Pilihan File`).
 - **Telemetri Swarm & Kontrol Seeding:** Memantau jumlah `peers`, `seeders`, kecepatan unggah (`KB/s`), total unggahan, serta opsi **Lanjutkan seeding setelah selesai** dan **Batas Kecepatan Unggah Torrent (KB/s)**.
 
+---
+
 ### 3. Input URL Pintar, Batch Wildcard & Pustaka Terpisah
+
+![DropDock Batch URL Wildcard Expander](docs/screenshots/add-batch-wildcard-light.png)
+
 - **Kontrol URL Tunggal Lengkap:** Atur ulang nama file, pilih folder/pustaka tujuan, sisipkan `Referer`, `User-Agent`, kredensial HTTP `Basic Auth`, checksum `SHA-256` target, prioritas (`Tinggi`, `Normal`, `Rendah`), atau mulai langsung / dijeda / terjadwal.
 - **Ekspansi Wildcard Batch URL:** Mendukung banyak URL sekaligus maupun pola rentang berurutan seperti `[01..20]`, langkah lompat `[1..10:2]`, dan urutan alfabet `[a..z]` lengkap dengan pratinjau daftar URL.
 - **Drag-and-Drop & Pemantau Clipboard:** Seret tautan langsung ke jendela DropDock atau aktifkan **Pantau Clipboard** untuk menangkap tautan unduhan secara otomatis tanpa duplikasi.
 - **Manajemen Multi-Pustaka:** Buat, ubah nama, pindahkan folder root, dan ganti pustaka unduhan kapan saja langsung dari sidebar.
 
+---
+
 ### 4. Kontrol Kecepatan, Throttle Panggilan Suara & Proxy
+
+![DropDock Speed, Concurrency, Call Throttling & Proxy Settings](docs/screenshots/settings-speed-proxy-light.png)
+
 - **Pembatas Kecepatan Token-Bucket Langsung (`SpeedLimitCoordinator`):** Atur batas kecepatan global melalui popover cepat di header maupun per-unduhan secara langsung (`tanpa restart` segmen).
 - **Throttle Adaptif Saat Rapat / Panggilan Suara (`WASAPI`):** Mendeteksi secara otomatis ketika mikrofon Windows aktif (rapat Zoom/Meet/Discord/Teams) lalu menurunkan kecepatan unduh ke persentase aman (`10–90%`), dan mengembalikannya saat panggilan selesai.
 - **Konfigurasi Proxy Jaringan:** Mendukung mode `Proxy Sistem`, `HTTP`, `SOCKS5` (beserta autentikasi username/password), atau koneksi langsung (`Direct`).
 
+---
+
 ### 5. Penjadwalan Otomatis, Proteksi Baterai & Aksi Daya Windows
+
+![DropDock Off-Peak Scheduler & Power Automation](docs/screenshots/settings-schedule-dark.png)
+
 - **Jendela Antrean Luar Jam Sibuk (*Off-Peak Scheduler*):** Atur jam mulai/berhenti (`HH:MM`) termasuk jadwal lintas tengah malam (mis. `00:00–06:00`), filter hari aktif (`Sen`–`Min`), tahan perubahan sleep/DST, serta tombol `Mulai Antrean Sekarang`.
 - **Proteksi Daya Baterai (`Jeda saat menggunakan daya baterai`):** Memantau status AC/baterai laptop Windows dan menjeda antrean otomatis saat adaptor dicabut.
 - **Aksi Setelah Antrean Selesai:** Dapat menjalankan `Sleep`, `Hibernate`, `Matikan PC`, atau `Tutup DropDock` secara otomatis saat seluruh transfer selesai, disertai dialog hitungan mundur yang dapat dibatalkan.
 
+---
+
 ### 6. Rute File Otomatis & 140+ Ekstensi File
+
+![DropDock Automated File Routing Rules](docs/screenshots/settings-routing-light.png)
+
+![DropDock Completed Downloads with File Icons, Duration & Categories](docs/screenshots/completed-queue-light.png)
+
 - **Mesin Aturan Prioritas (`crates/engine/src/routing.rs`):** Mengevaluasi aturan aktif secara berurutan berdasarkan **5 jenis kondisi**:
   1. `Ekstensi` (`.iso,.img,.vhd`, `.mp4,.mkv`, dll.)
   2. `Domain` (`github.com`, `releases.ubuntu.com`, dll.)
@@ -120,56 +149,57 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 - **140+ Ekstensi File & 5 Kategori 1-Kata:** Mengenali lebih dari 140 ekstensi dengan ikon khusus masing-masing file, label jenis file lengkap (`Matroska Video (.mkv)`, `7-Zip Archive (.7z)`, dll.), durasi unduhan, serta kategori ringkas (`Dokumen`, `Video`, `Aplikasi`, `Arsip`, `Lainnya`).
 - **Ingat Lokasi per Ekstensi:** Dari Mini Window, cukup aktifkan switch untuk menyimpan folder khusus ekstensi file tersebut sebagai aturan SQLite permanen.
 
+---
+
 ### 7. Keamanan, Verifikasi Checksum & Otomasi Pasca-Unduhan
+
+![DropDock Integrity Verification, Post-Download Automation & Temp Cache](docs/screenshots/settings-advanced-security-dark.png)
+
 - **Penandaan NTFS Mark-of-the-Web (`Zone.Identifier`):** Menyisipkan metadata keamanan Windows ADS pada setiap file hasil unduhan agar Windows Explorer dan SmartScreen tetap mengenali asal sumber unduhan.
 - **Verifikasi Checksum & Uji Integritas ZIP:** Verifikasi otomatis `SHA-256` dari header HTTP `Digest`/`Content-Digest`, serta alat verifikasi manual `SHA-256`, `SHA-1`, `MD5`, `CRC32`, dan pengujian keutuhan arsip ZIP tanpa mengekstrak isinya.
 - **Auto-Ekstrak Aman & Scan Windows Defender:** Ekstraksi arsip `.zip` otomatis dengan proteksi **anti Zip-Slip**, serta opsi pemindaian otomatis menggunakan **Microsoft Defender (`MpCmdRun.exe`)**.
 - **Ekspor Riwayat & Manajemen Cache Aman:** Ekspor riwayat selesai ke **CSV (RFC 4180)** atau **JSON**, opsi hapus aman ke Windows Recycle Bin, dan pembersihan cache sementara yang melindungi file `.part` yang masih aktif.
 
+---
+
 ### 8. Mini Window Mengambang, System Tray & Nada Notifikasi
+
+<div align="center">
+  <img src="docs/screenshots/mini-window-detected.png" width="31%" alt="DropDock Mini Window Detected" />
+  <img src="docs/screenshots/mini-window-segments.png" width="31%" alt="DropDock Mini Window Progress with 6 Visible Scrollable Segments" />
+  <img src="docs/screenshots/mini-window-completed.png" width="31%" alt="DropDock Mini Window Completed Dialog" />
+</div>
+
 - **Mini Window On-Demand 3 Mode (`Terdeteksi`, `Mengunduh`, `Selesai`):** Muncul otomatis di tengah layar dan dibebaskan dari memori saat ditutup:
   - **File Terdeteksi:** Menampilkan info hasil probe, pilihan lokasi & kategori yang bisa langsung diedit, `Ingat lokasi untuk file .ext`, `Unduh Nanti`, dan `Mulai Unduh`.
   - **Progres Langsung (6 Segmen Terlihat + Scrollable):** Menampilkan kecepatan, sisa waktu, koneksi aktif (`32 / 32`), `SegmentBar`, daftar **Koneksi Segmen (`#01..#32`)** dengan 6 baris terlihat dan sisa segmen di-scroll, pengatur batas kecepatan, jeda/lanjut, dan `Tampilkan DropDock`.
-  - **Dialog Selesai & Nada WAV:** Menampilkan ringkasan ukuran, durasi unduh, `Buka Folder` (langsung menyorot file di Explorer), `Buka File`, dan nada notifikasi PCM WAV terpadu.
+  - **Dialog Selesai & Nada WAV:** Menampilkan ringkasan ukuran, durasi unduh, badge `SHA-256 Verified`, `Buka Folder` (langsung menyorot file di Explorer), `Buka File`, dan nada notifikasi PCM WAV terpadu.
 - **Integrasi System Tray & Taskbar Windows:** Tooltip kecepatan aktif, progress bar di ikon taskbar, **klik 1× membuka jendela utama**, dan **klik 2× membuka kembali Mini Window**, plus dukungan autostart senyap `--minimized`.
 
+---
+
 ### 9. Integrasi Ekstensi Browser (MV3 & Native Messaging)
+
+![DropDock Automatic Browser Extension Installer](docs/screenshots/settings-extensions-dark.png)
+
 - **Host Native Biner Tunggal (`dropdock.exe --native-messaging`):** Berkomunikasi melalui Windows Named Pipe terautentikasi token per-pengguna tanpa membebani RAM dengan WebView2 tambahan.
 - **Deteksi Otomatis 7 Browser di `Pengaturan -> Ekstensi`:** Memindai lokasi **Google Chrome**, **Mozilla Firefox**, **Microsoft Edge**, **Brave Browser**, **Chromium**, **Vivaldi**, dan **Opera** dengan ikon logo masing-masing, status host HKCU, tombol `Daftarkan Ulang`, `Buka Folder`, dan `Buka Browser & Salin Path`.
 - **Ekstensi MV3 Lengkap (`extension/`):** Menangkap unduhan di atas ambang KB tertentu, bypass sementara saat menahan tombol `Alt`, menu klik kanan `"Download with DropDock"`, serta popup toolbar untuk memantau progres unduhan terbaru.
 
+---
+
 ### 10. Antarmuka Modern, Tampilan Detail & Pintasan Keyboard
+
+![DropDock Detail Files Split Inspector](docs/screenshots/detail-files-dark.png)
+
+![DropDock General Settings & Language Flag Selector](docs/screenshots/settings-general-light.png)
+
+![DropDock Application Updates & About Card](docs/screenshots/settings-about-light.png)
+
 - **Tema Terang, Gelap & Sistem:** Didesain minimalis memakai React Aria Components dan Tailwind CSS v4 dengan font `Instrument Sans` & `Spline Sans Mono`.
 - **Grafik Kecepatan Halus (`SpeedChart`):** Sejajar kiri dengan judulnya, kurva *monotone cubic Hermite spline* yang mulus saat beranimasi, serta indikator titik bulat sempurna (`1:1`).
 - **Tampilan Lengkap & Virtualisasi 5.000+ Baris:** Halaman `Semua Unduhan`, `Aktif`, `Dijeda`, `Selesai`, `Terjadwal`, tab **Detail Files** (split inspector dengan filter & paginasi untuk koleksi file besar), serta halaman per kategori dengan animasi hover baris & kolom aksi yang serempak tanpa kedip.
 - **Dwibahasa & Portabilitas:** Bahasa `English (Default)` & `Bahasa Indonesia` lengkap dengan ikon bendera, **Tentang Aplikasi** dengan ikon & metadata rilis, Ekspor/Impor/Reset Pengaturan JSON, Log diagnostik terkelola, serta **Pembaruan Aplikasi Ed25519**.
-
----
-
-## Tangkapan Layar Terbaru
-
-### Unduhan Aktif, Grafik Kecepatan Halus & Koneksi (`32 / 32`)
-![DropDock Active Transfers Light](docs/screenshots/active-transfers-light.png)
-
-### Mini Window dengan Koneksi Segmen Scrollable (6 Baris Terlihat `#01..#32`)
-<p align="center">
-  <img src="docs/screenshots/mini-window-segments.png" width="440" alt="DropDock Mini Window 6 Visible Segments" />
-</p>
-
-### Pustaka Selesai & Tab Detail Files (Mode Terang & Gelap)
-![DropDock Completed Queue Light](docs/screenshots/completed-queue-light.png)
-
-![DropDock Detail Files Dark](docs/screenshots/detail-files-dark.png)
-
-### Telemetri Peer BitTorrent & Checklist File Selektif
-![DropDock Torrent Checklist Dark](docs/screenshots/torrent-detail-dark.png)
-
-### Pengaturan, Pemilih Bahasa Berikon, Tentang Aplikasi & Ekstensi Browser
-![DropDock Settings General Light](docs/screenshots/settings-general-light.png)
-
-![DropDock Settings About Light](docs/screenshots/settings-about-light.png)
-
-![DropDock Browser Extensions Dark](docs/screenshots/settings-extensions-dark.png)
 
 ---
 
