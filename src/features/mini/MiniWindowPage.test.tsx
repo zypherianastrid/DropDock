@@ -10,6 +10,7 @@ import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { i18n, initI18n, setAppLocale } from "../../app/i18n";
 import type { DownloadItem_Serialize } from "../../lib/bindings";
+import * as tauriWindow from "../../lib/tauri";
 import { useAppStore } from "../../stores/appStore";
 import { ToastRegion } from "../../ui";
 import { MiniWindowPage } from "./MiniWindowPage";
@@ -169,5 +170,26 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
       expect(screen.getByText("File no longer exists")).toBeTruthy();
     });
     expect(dismissMiniWindow).not.toHaveBeenCalled();
+  });
+
+  it("minimizes to the taskbar without dismissing when clicking the minimize button", async () => {
+    const minimizeSpy = vi
+      .spyOn(tauriWindow, "minimizeWindow")
+      .mockResolvedValue(undefined);
+    const { dismissMiniWindow } = renderCompletedMiniWindow();
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Minimize window")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByLabelText("Minimize window"));
+
+    await waitFor(() => {
+      expect(minimizeSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(dismissMiniWindow).not.toHaveBeenCalled();
+    expect(
+      screen.getByTestId("mini-window-shell").getAttribute("data-mini-phase"),
+    ).toBe("open");
   });
 });

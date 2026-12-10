@@ -248,12 +248,16 @@ pub fn sync_tray_and_notifications(
         let _ = tray.set_tooltip(Some(tooltip));
     }
 
-    if let Some(win) = app.get_webview_window("main") {
-        let (status, progress) = compute_taskbar_progress(snapshot);
-        let _ = win.set_progress_bar(ProgressBarState {
-            status: Some(status),
-            progress,
-        });
+    let (status, progress) = compute_taskbar_progress(snapshot);
+    for label in ["main", crate::mini_window::MINI_WINDOW_LABEL] {
+        if let Some(win) = app.get_webview_window(label)
+            && win.is_visible().unwrap_or(false)
+        {
+            let _ = win.set_progress_bar(ProgressBarState {
+                status: Some(status),
+                progress,
+            });
+        }
     }
 
     let mut newly_completed: Vec<engine::DownloadItem> = Vec::new();

@@ -56,6 +56,19 @@ fn is_mini_animation_current(seq: &AtomicU64, token: u64) -> bool {
     seq.load(Ordering::Acquire) == token
 }
 
+/// Returns whether the mini window should be omitted from the Windows taskbar.
+/// Visible or minimized mini windows stay on the taskbar so clicking the DropDock
+/// taskbar icon restores the mini window directly; hidden/dismissed windows do not.
+pub const fn mini_skip_taskbar_for_visibility(visible: bool) -> bool {
+    !visible
+}
+
+/// Returns whether closing the mini window should play the on-screen fade/glide exit.
+/// Already-minimized windows sit off-screen (`-32000,-32000`) on Win32 and hide immediately.
+pub const fn should_animate_mini_close(visible: bool, minimized: bool) -> bool {
+    visible && !minimized
+}
+
 /// Evaluates DropDock's surface motion curve `cubic-bezier(0.22, 1.0, 0.36, 1.0)`.
 pub fn ease_surface_cubic_bezier(progress: f64) -> f64 {
     let t = progress.clamp(0.0, 1.0);
@@ -447,9 +460,10 @@ fn spawn_open_animation(
             if let Some(raw) = win32_anim::raw_hwnd(&win) {
                 if !win32_anim::animations_enabled() {
                     win32_anim::clear_layered_style(raw);
-                    win32_anim::move_window_no_activate(raw, target_rect.x, target_rect.y);
                     let _ = win.unminimize();
+                    win32_anim::move_window_no_activate(raw, target_rect.x, target_rect.y);
                     let _ = win.show();
+                    let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
                     if focus {
                         let _ = win.set_focus();
                     }
@@ -460,9 +474,10 @@ fn spawn_open_animation(
                 let start_frame =
                     compute_transition_frame(MiniTransitionKind::Open, 0.0, target_rect.y, scale);
                 let _ = win32_anim::enable_layered_alpha(raw, start_frame.alpha);
-                win32_anim::move_window_no_activate(raw, target_rect.x, start_frame.y);
                 let _ = win.unminimize();
+                win32_anim::move_window_no_activate(raw, target_rect.x, start_frame.y);
                 let _ = win.show();
+                let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
                 if focus {
                     let _ = win.set_focus();
                 }
@@ -503,6 +518,7 @@ fn spawn_open_animation(
 
         let _ = win.unminimize();
         let _ = win.show();
+        let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
         if focus {
             let _ = win.set_focus();
         }
@@ -556,6 +572,7 @@ fn spawn_resize_animation(
         position_center(&app, &win, width, height);
         let _ = win.unminimize();
         let _ = win.show();
+        let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
         if focus {
             let _ = win.set_focus();
         }
@@ -577,11 +594,20 @@ pub fn hide_mini_window_smooth(app: &AppHandle) -> Result<(), String> {
     };
 
     let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "closing");
-    if !win.is_visible().unwrap_or(false) {
+    let is_visible = win.is_visible().unwrap_or(false);
+    let is_minimized = win.is_minimized().unwrap_or(false);
+    if !is_visible {
+        let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(false));
         return Ok(());
     }
 
     let token = begin_mini_animation(&MINI_ANIM_SEQ);
+    if !should_animate_mini_close(is_visible, is_minimized) {
+        let _ = win.hide();
+        let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(false));
+        return Ok(());
+    }
+
     let scale = app
         .primary_monitor()
         .ok()
@@ -622,6 +648,7 @@ pub fn hide_mini_window_smooth(app: &AppHandle) -> Result<(), String> {
 
                 if is_mini_animation_current(&MINI_ANIM_SEQ, token) && win32_anim::is_valid(raw) {
                     let _ = win.hide();
+                    let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(false));
                     win32_anim::move_window_no_activate(raw, start_rect.x, start_rect.y);
                     win32_anim::clear_layered_style(raw);
                 }
@@ -631,6 +658,7 @@ pub fn hide_mini_window_smooth(app: &AppHandle) -> Result<(), String> {
 
         if is_mini_animation_current(&MINI_ANIM_SEQ, token) {
             let _ = win.hide();
+            let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(false));
         }
     });
 
@@ -680,8 +708,9 @@ fn ensure_and_show_mini_window(
     .center()
     .decorations(false)
     .resizable(false)
+    .minimizable(true)
     .always_on_top(true)
-    .skip_taskbar(true)
+    .skip_taskbar(false)
     .visible(false)
     .build()
     .map_err(|err| format!("failed to spawn mini window: {err}"))?;
@@ -1184,5 +1213,14 @@ mod tests {
         let tok2 = begin_mini_animation(&seq);
         assert!(!is_mini_animation_current(&seq, tok1));
         assert!(is_mini_animation_current(&seq, tok2));
+    }
+
+    #[test]
+    fn mini_window_remains_on_taskbar_when_visible_or_minimized_and_skips_when_hidden() {
+        assert!(!mini_skip_taskbar_for_visibility(true));
+        assert!(mini_skip_taskbar_for_visibility(false));
+        assert!(should_animate_mini_close(true, false));
+        assert!(!should_animate_mini_close(true, true));
+        assert!(!should_animate_mini_close(false, false));
     }
 }
