@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -37,7 +37,8 @@ use crate::power::{
 };
 use crate::probe::{
     ProbeMetadata, RequestHeaders, TransferFailure, apply_request_headers, build_http_client,
-    classify_http_status, classify_reqwest_error, probe_url, transfer_backoff,
+    classify_http_status, classify_http_status_with_body, classify_reqwest_error, probe_url,
+    transfer_backoff,
 };
 use crate::routing::resolve_routing_target;
 use crate::scheduler::is_scheduled_download_due;
@@ -1671,6 +1672,9 @@ impl DownloadManager {
             cancel: phase_cancel.clone(),
             seg_speeds: segment_speeds.clone(),
             progress_notify,
+            live_workers: Arc::new(AtomicUsize::new(worker_count.max(1))),
+            connected_workers: Arc::new(AtomicUsize::new(0)),
+            any_worker_connected: Arc::new(AtomicBool::new(false)),
         });
 
         let mut worker_handles = Vec::with_capacity(worker_count);
@@ -1944,6 +1948,36 @@ struct WorkerContext {
     cancel: CancellationToken,
     seg_speeds: Arc<Mutex<HashMap<u32, u64>>>,
     progress_notify: Arc<Notify>,
+    live_workers: Arc<AtomicUsize>,
+    connected_workers: Arc<AtomicUsize>,
+    any_worker_connected: Arc<AtomicBool>,
+}
+
+struct ConnectedWorkerGuard {
+    counter: Arc<AtomicUsize>,
+}
+
+impl Drop for ConnectedWorkerGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Atomically retires an excess worker while guaranteeing at least one worker remains alive.
+fn try_retire_excess_worker(live_workers: &AtomicUsize) -> bool {
+    let mut current = live_workers.load(Ordering::Acquire);
+    while current > 1 {
+        match live_workers.compare_exchange_weak(
+            current,
+            current - 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return true,
+            Err(observed) => current = observed,
+        }
+    }
+    false
 }
 
 async fn claim_next_window(
@@ -1965,12 +1999,16 @@ async fn claim_next_window(
 }
 
 async fn worker_loop(ctx: Arc<WorkerContext>) {
+    let mut sole_worker_limit_retries: u8 = 0;
+
     loop {
         if ctx.cancel.is_cancelled() || ctx.restart_flag.load(Ordering::Acquire) {
+            let _ = try_retire_excess_worker(&ctx.live_workers);
             break;
         }
 
         let Some(win) = claim_next_window(&ctx.windows).await else {
+            let _ = try_retire_excess_worker(&ctx.live_workers);
             break;
         };
         ctx.progress_notify.notify_one();
@@ -1979,12 +2017,16 @@ async fn worker_loop(ctx: Arc<WorkerContext>) {
         let result = download_single_segment(ctx.clone(), seg_idx).await;
         match result {
             Ok(()) => {
+                sole_worker_limit_retries = 0;
                 let mut guard = ctx.windows.lock().await;
                 if let Some(entry) = guard.iter_mut().find(|w| w.segment_index == seg_idx) {
                     entry.active = false;
                     entry.completed = true;
                 }
                 drop(guard);
+                if let Ok(mut map) = ctx.seg_speeds.lock() {
+                    map.remove(&seg_idx);
+                }
                 ctx.progress_notify.notify_one();
             }
             Err(TransferFailure::Cancelled) => {
@@ -1993,7 +2035,58 @@ async fn worker_loop(ctx: Arc<WorkerContext>) {
                     entry.active = false;
                 }
                 drop(guard);
+                if let Ok(mut map) = ctx.seg_speeds.lock() {
+                    map.remove(&seg_idx);
+                }
                 ctx.progress_notify.notify_one();
+                let _ = try_retire_excess_worker(&ctx.live_workers);
+                break;
+            }
+            Err(TransferFailure::ConcurrencyLimited {
+                retry_after,
+                message,
+            }) => {
+                {
+                    let mut guard = ctx.windows.lock().await;
+                    if let Some(entry) = guard.iter_mut().find(|w| w.segment_index == seg_idx) {
+                        entry.active = false;
+                    }
+                }
+                if let Ok(mut map) = ctx.seg_speeds.lock() {
+                    map.remove(&seg_idx);
+                }
+                ctx.progress_notify.notify_one();
+
+                if try_retire_excess_worker(&ctx.live_workers) {
+                    debug!(
+                        download_id = %ctx.download_id,
+                        segment = seg_idx,
+                        remaining_workers = ctx.live_workers.load(Ordering::Acquire),
+                        reason = %message,
+                        "Retiring excess worker after server concurrent-connection cap"
+                    );
+                    break;
+                }
+
+                sole_worker_limit_retries = sole_worker_limit_retries.saturating_add(1);
+                if sole_worker_limit_retries <= 5 {
+                    let wait = retry_after.unwrap_or(Duration::from_millis(
+                        500 * u64::from(sole_worker_limit_retries),
+                    ));
+                    tokio::select! {
+                        _ = ctx.cancel.cancelled() => break,
+                        _ = tokio::time::sleep(wait) => {}
+                    }
+                    continue;
+                }
+
+                {
+                    let mut guard = ctx.fatal_error.lock().await;
+                    if guard.is_none() {
+                        *guard = Some(EngineError::Io(message).to_string());
+                    }
+                }
+                ctx.cancel.cancel();
                 break;
             }
             Err(TransferFailure::RestartFromZero(_)) => {
@@ -2075,8 +2168,35 @@ async fn attempt_segment_once(
     }
 
     if !(status == StatusCode::PARTIAL_CONTENT || status == StatusCode::OK) {
+        if status == StatusCode::FORBIDDEN
+            || status == StatusCode::TOO_MANY_REQUESTS
+            || status == StatusCode::SERVICE_UNAVAILABLE
+        {
+            let headers = resp.headers().clone();
+            let mut resp = resp;
+            let body_snippet = resp
+                .chunk()
+                .await
+                .ok()
+                .flatten()
+                .map(|b| String::from_utf8_lossy(&b[..b.len().min(1024)]).into_owned());
+            let has_active_peers = ctx.connected_workers.load(Ordering::Acquire) > 0
+                || ctx.any_worker_connected.load(Ordering::Acquire);
+            return Err(classify_http_status_with_body(
+                status,
+                &headers,
+                body_snippet.as_deref(),
+                has_active_peers,
+            ));
+        }
         return Err(classify_http_status(status, resp.headers()));
     }
+
+    ctx.any_worker_connected.store(true, Ordering::Release);
+    ctx.connected_workers.fetch_add(1, Ordering::AcqRel);
+    let _connected_guard = ConnectedWorkerGuard {
+        counter: ctx.connected_workers.clone(),
+    };
 
     let bounded = status == StatusCode::PARTIAL_CONTENT && end_byte > 0;
     let mut stream = resp.bytes_stream();

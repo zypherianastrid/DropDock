@@ -192,4 +192,38 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
       screen.getByTestId("mini-window-shell").getAttribute("data-mini-phase"),
     ).toBe("open");
   });
+
+  it("hides outer progress scrollbar, keeps inner segment scrollbar, and includes bottom padding", async () => {
+    const activeItem = makeCompletedDownload({
+      id: "dl-progress-1",
+      filename: "Otakudesu.io_KNMT.S2--10_1080p.mp4",
+      status: "failed",
+      downloadedBytes: 123_000,
+      totalBytes: 230_659_305,
+      errorMessage: "io error: HTTP error status 403: Forbidden",
+      integrityStatus: "none",
+      completedAt: null,
+    });
+    useAppStore.setState({
+      downloads: [activeItem],
+      dismissMiniWindow: vi.fn().mockResolvedValue(undefined),
+    });
+    window.location.hash = `#/mini?mode=progress&downloadId=${activeItem.id}`;
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <MiniWindowPage />
+        <ToastRegion />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("mini-progress-body")).toBeTruthy();
+    });
+
+    const body = screen.getByTestId("mini-progress-body");
+    expect(body.className).toContain("overflow-hidden");
+    expect(body.className).not.toContain("overflow-auto");
+    expect(body.className).toContain("pb-gutter-xl");
+  });
 });

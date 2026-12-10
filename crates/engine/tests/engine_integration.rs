@@ -1228,3 +1228,138 @@ async fn active_range_download_reports_live_active_connections_and_segments() {
 
     db.shutdown().expect("shutdown");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn backs_down_gracefully_on_http_403_max_concurrent_downloads() {
+    use axum::http::HeaderValue;
+    use std::sync::atomic::Ordering;
+
+    struct ActiveConnGuard(Arc<AtomicUsize>);
+    impl Drop for ActiveConnGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    let payload = Arc::new(deterministic_bytes(6 * 1024 * 1024 + 513, 73));
+    let expected_sha = sha256_hex(&payload);
+    let open_streams = Arc::new(AtomicUsize::new(0));
+    let rejected_403_count = Arc::new(AtomicUsize::new(0));
+
+    let payload_for_route = payload.clone();
+    let open_for_route = open_streams.clone();
+    let rejected_for_route = rejected_403_count.clone();
+
+    let app = Router::new().route(
+        "/api/file/capped",
+        get(move |method: axum::http::Method, headers: HeaderMap| {
+            let payload = payload_for_route.clone();
+            let open_streams = open_for_route.clone();
+            let rejected_403 = rejected_for_route.clone();
+            async move {
+                let total = payload.len();
+                if method == axum::http::Method::HEAD {
+                    let mut h = HeaderMap::new();
+                    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+                    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
+                    h.insert(
+                        header::CONTENT_LENGTH,
+                        HeaderValue::from_str(&total.to_string()).unwrap(),
+                    );
+                    h.insert(
+                        header::CONTENT_DISPOSITION,
+                        HeaderValue::from_static("attachment; filename=pixeldrain-sample.mp4"),
+                    );
+                    return (StatusCode::OK, h, Body::empty()).into_response();
+                }
+
+                let cur = open_streams.fetch_add(1, Ordering::AcqRel) + 1;
+                if cur > 4 {
+                    open_streams.fetch_sub(1, Ordering::AcqRel);
+                    rejected_403.fetch_add(1, Ordering::Relaxed);
+                    return (
+                        StatusCode::FORBIDDEN,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        r#"{"success":false,"value":"max_concurrent_downloads","message":"You have reached the maximum number of open download connections for free/anonymous accounts."}"#,
+                    )
+                        .into_response();
+                }
+
+                let (start, end) = parse_range_header(&headers, total).unwrap_or((0, total - 1));
+                let slice = payload[start..=end].to_vec();
+                let mut h = HeaderMap::new();
+                h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+                h.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
+                h.insert(
+                    header::CONTENT_LENGTH,
+                    HeaderValue::from_str(&slice.len().to_string()).unwrap(),
+                );
+                h.insert(
+                    header::CONTENT_RANGE,
+                    HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")).unwrap(),
+                );
+
+                let guard = ActiveConnGuard(open_streams.clone());
+                let body_stream = futures_util::stream::unfold(
+                    (slice, 0usize, guard),
+                    |(buf, offset, guard)| async move {
+                        if offset >= buf.len() {
+                            drop(guard);
+                            return None;
+                        }
+                        tokio::time::sleep(Duration::from_millis(8)).await;
+                        let next = (offset + 64 * 1024).min(buf.len());
+                        let chunk = Bytes::copy_from_slice(&buf[offset..next]);
+                        Some((Ok::<Bytes, std::io::Error>(chunk), (buf, next, guard)))
+                    },
+                );
+                (StatusCode::PARTIAL_CONTENT, h, Body::from_stream(body_stream)).into_response()
+            }
+        }),
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let tmp = TempDir::new().expect("tempdir");
+    let (_cfg, db, manager) = open_test_env(&tmp);
+    let dl = manager
+        .start_download(EnqueueDownloadInput {
+            library_id: "default".to_owned(),
+            url: format!("http://{addr}/api/file/capped?download"),
+            filename_override: None,
+            save_dir: tmp.path().join("Downloads").to_string_lossy().into_owned(),
+            category: Some(Category::Media),
+            apply_routing: None,
+            referrer: None,
+            user_agent: None,
+            basic_auth_username: None,
+            basic_auth_password: None,
+            expected_sha256: Some(expected_sha.clone()),
+            max_connections: Some(16),
+            priority: None,
+            start_paused: false,
+            schedule_for_next_window: None,
+            scheduled_for: None,
+        })
+        .await
+        .expect("enqueue capped download");
+
+    let finished = manager.wait_until_idle(&dl.id).await.expect("wait idle");
+    assert_eq!(
+        finished.status,
+        DownloadStatus::Completed,
+        "download failed instead of backing down concurrency: {:?}",
+        finished.error_message
+    );
+    assert_eq!(sha256_file(Path::new(&finished.save_path)), expected_sha);
+    assert!(
+        rejected_403_count.load(Ordering::Relaxed) > 0,
+        "test server must have returned at least one 403 max_concurrent_downloads"
+    );
+
+    db.shutdown().expect("shutdown");
+}

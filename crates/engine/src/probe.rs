@@ -58,6 +58,10 @@ pub enum TransferFailure {
         retry_after: Option<Duration>,
         message: String,
     },
+    ConcurrencyLimited {
+        retry_after: Option<Duration>,
+        message: String,
+    },
     Fatal(EngineError),
     RestartFromZero(String),
     Cancelled,
@@ -70,7 +74,9 @@ impl TransferFailure {
 
     pub fn into_engine_error(self) -> EngineError {
         match self {
-            Self::Retryable { message, .. } => EngineError::Io(message),
+            Self::Retryable { message, .. } | Self::ConcurrencyLimited { message, .. } => {
+                EngineError::Io(message)
+            }
             Self::Fatal(err) => err,
             Self::RestartFromZero(msg) => EngineError::Conflict(msg),
             Self::Cancelled => EngineError::Conflict("transfer cancelled".to_owned()),
@@ -183,6 +189,54 @@ fn parse_retry_after(headers: &HeaderMap) -> Option<Duration> {
         return Some(wait.min(Duration::from_secs(60)));
     }
     None
+}
+
+/// Returns true when a server error body indicates an active concurrent-connection cap
+/// (for example Pixeldrain's `max_concurrent_downloads` HTTP 403 JSON response).
+pub fn is_concurrency_limit_body(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    lower.contains("max_concurrent_downloads")
+        || lower.contains("maximum number of open download")
+        || lower.contains("too many concurrent")
+        || lower.contains("too many connections")
+        || lower.contains("connection limit")
+        || lower.contains("concurrent downloads")
+        || lower.contains("concurrent connection")
+}
+
+/// Classifies HTTP status codes with optional response body snippet and live-peer context so
+/// excess parallel workers gracefully back down when a host caps concurrent connections.
+pub fn classify_http_status_with_body(
+    status: StatusCode,
+    headers: &HeaderMap,
+    body_snippet: Option<&str>,
+    has_active_peers: bool,
+) -> TransferFailure {
+    if status == StatusCode::FORBIDDEN {
+        let concurrency_capped =
+            has_active_peers || body_snippet.is_some_and(is_concurrency_limit_body);
+        if concurrency_capped {
+            return TransferFailure::ConcurrencyLimited {
+                retry_after: parse_retry_after(headers),
+                message: "HTTP 403 Forbidden (concurrent connection limit reached)".to_owned(),
+            };
+        }
+    }
+
+    if (status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::SERVICE_UNAVAILABLE)
+        && has_active_peers
+    {
+        return TransferFailure::ConcurrencyLimited {
+            retry_after: parse_retry_after(headers),
+            message: format!(
+                "HTTP {} {}",
+                status.as_u16(),
+                status.canonical_reason().unwrap_or("rate limited")
+            ),
+        };
+    }
+
+    classify_http_status(status, headers)
 }
 
 /// Maps HTTP status codes to retryable vs fatal failure states.
@@ -507,6 +561,33 @@ mod tests {
 
         let not_found = classify_http_status(StatusCode::NOT_FOUND, &HeaderMap::new());
         assert!(!not_found.is_retryable());
+
+        let pixeldrain_body = r#"{"success":false,"value":"max_concurrent_downloads","message":"You have reached the maximum number of open download connections for free/anonymous accounts."}"#;
+        let capped_403 = classify_http_status_with_body(
+            StatusCode::FORBIDDEN,
+            &HeaderMap::new(),
+            Some(pixeldrain_body),
+            false,
+        );
+        assert!(matches!(
+            capped_403,
+            TransferFailure::ConcurrencyLimited { .. }
+        ));
+
+        let peer_403 =
+            classify_http_status_with_body(StatusCode::FORBIDDEN, &HeaderMap::new(), None, true);
+        assert!(matches!(
+            peer_403,
+            TransferFailure::ConcurrencyLimited { .. }
+        ));
+
+        let real_403 = classify_http_status_with_body(
+            StatusCode::FORBIDDEN,
+            &HeaderMap::new(),
+            Some("Access Denied"),
+            false,
+        );
+        assert!(matches!(real_403, TransferFailure::Fatal(_)));
     }
 
     #[test]

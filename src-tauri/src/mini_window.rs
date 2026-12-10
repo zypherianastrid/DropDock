@@ -151,9 +151,9 @@ pub fn interpolate_rect(from: MiniRect, to: MiniRect, progress: f64) -> MiniRect
 
 fn mini_dimensions_for_mode(mode: MiniWindowMode) -> (f64, f64) {
     match mode {
-        MiniWindowMode::Detected => (468.0, 408.0),
-        MiniWindowMode::Progress => (468.0, 512.0),
-        MiniWindowMode::Completed => (448.0, 272.0),
+        MiniWindowMode::Detected => (468.0, 424.0),
+        MiniWindowMode::Progress => (468.0, 540.0),
+        MiniWindowMode::Completed => (448.0, 288.0),
     }
 }
 

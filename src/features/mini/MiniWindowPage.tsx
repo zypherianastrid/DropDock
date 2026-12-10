@@ -640,7 +640,7 @@ export function MiniWindowPage() {
             />
           </div>
         ) : (
-          <div className="p-gutter-lg flex flex-col gap-gutter-md overflow-auto dropdock-scroll">
+          <div className="flex-1 min-h-0 px-gutter-lg pt-gutter-lg pb-gutter-xl flex flex-col gap-gutter-md overflow-hidden">
             {/* Detected File Card */}
             <div className="flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
               <div className="flex items-center gap-gutter-md min-w-0">
@@ -867,7 +867,10 @@ function MiniProgressView({
   }, [segments]);
 
   return (
-    <div className="flex-1 min-h-0 p-gutter-lg flex flex-col gap-gutter-md overflow-auto dropdock-scroll">
+    <div
+      data-testid="mini-progress-body"
+      className="flex-1 min-h-0 px-gutter-lg pt-gutter-lg pb-gutter-xl flex flex-col gap-gutter-md overflow-hidden"
+    >
       <div className="shrink-0 flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
         <div className="flex items-center gap-gutter-md min-w-0">
           <CategoryIcon
@@ -938,7 +941,7 @@ function MiniProgressView({
 
       <section
         aria-label={t("downloads.detail.segmentConnections")}
-        className="shrink-0 flex flex-col rounded-lg bg-dd-surface-low border border-dd-border overflow-hidden"
+        className="flex-1 min-h-0 flex flex-col rounded-lg bg-dd-surface-low border border-dd-border overflow-hidden"
       >
         <div className="flex items-center justify-between gap-gutter-sm px-gutter-md py-1.5 border-b border-dd-border">
           <span className="font-label text-label-sm text-dd-text">
@@ -957,10 +960,10 @@ function MiniProgressView({
                 aria-label={t("downloads.detail.segmentConnections")}
               />
             </div>
-            {/* Exact height for 6 segment rows (6 * 26px = 156px); additional segments scroll inside */}
+            {/* Inner scrollable list for segments (at most 6 rows = 156px); outer mini window never scrolls */}
             <div
               data-testid="mini-segments-scroll"
-              className="max-h-[156px] overflow-y-auto dropdock-scroll divide-y divide-dd-border/60"
+              className="flex-1 min-h-0 max-h-[156px] overflow-y-auto dropdock-scroll divide-y divide-dd-border/60"
             >
               {segments.map((seg) => {
                 const segSpan =
@@ -1032,12 +1035,15 @@ function MiniProgressView({
       </section>
 
       {isFailed && download.errorMessage ? (
-        <p className="font-body text-body-sm text-dd-error">
+        <p
+          title={download.errorMessage}
+          className="shrink-0 font-body text-body-sm text-dd-error line-clamp-2"
+        >
           {download.errorMessage}
         </p>
       ) : null}
 
-      <footer className="shrink-0 flex items-center justify-between gap-gutter-sm pt-gutter-xs">
+      <footer className="shrink-0 mt-auto flex items-center justify-between gap-gutter-sm pt-gutter-xs">
         <div className="flex items-center gap-gutter-xs">
           <Button
             variant="secondary"
@@ -1145,7 +1151,7 @@ function MiniCompletedView({
   const durationStr = formatTransferDuration(download, locale);
 
   return (
-    <div className="p-gutter-lg flex flex-col gap-gutter-md overflow-auto dropdock-scroll">
+    <div className="flex-1 min-h-0 px-gutter-lg pt-gutter-lg pb-gutter-xl flex flex-col gap-gutter-md overflow-hidden">
       <div className="flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
         <div className="flex items-center gap-gutter-md min-w-0">
           <CategoryIcon
@@ -1180,7 +1186,7 @@ function MiniCompletedView({
         value={download.savePath}
       />
 
-      <footer className="flex items-center justify-between gap-gutter-sm pt-gutter-xs">
+      <footer className="shrink-0 mt-auto flex items-center justify-between gap-gutter-sm pt-gutter-xs">
         <Button
           variant="secondary"
           size="sm"

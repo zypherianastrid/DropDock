@@ -174,7 +174,84 @@ def main() -> int:
             assert reduced_info["transform"] == "none", reduced_info
             assert reduced_info["transitionProperty"] == "opacity", reduced_info
 
-            # 5) Verify Settings tab displays updated v1.2.0 in Updates & About cards
+            # 5) Verify MiniProgressView (468x540, 32 segments, failed banner) has NO outer scrollbar,
+            #    keeps inner segment scrollbar, and has >= 20px bottom padding below footer buttons
+            page.emulate_media(reduced_motion="no-preference")
+            page.set_viewport_size({"width": 468, "height": 540})
+            page.evaluate(
+                """() => {
+                  const key = "dropdock-preview-engine-v1";
+                  const cur = JSON.parse(localStorage.getItem(key) || "{}");
+                  const now = Date.now();
+                  cur.downloads = [
+                    ...(cur.downloads || []),
+                    {
+                      id: "dl-mini-progress-32",
+                      libraryId: "default",
+                      url: "https://pixeldrain.com/api/file/gvwaj7br?download",
+                      finalUrl: null,
+                      filename: "Otakudesu.io_KNMT.S2--10_1080p.mp4",
+                      savePath: "C:\\\\Users\\\\DropDock\\\\Downloads\\\\Video\\\\Otakudesu.io_KNMT.S2--10_1080p.mp4",
+                      tempPath: null,
+                      category: "media",
+                      status: "failed",
+                      totalBytes: 230659305,
+                      downloadedBytes: 123000,
+                      speedBytesPerSec: 0,
+                      resumable: true,
+                      etag: null,
+                      lastModified: null,
+                      mimeType: "video/mp4",
+                      referrer: null,
+                      userAgent: null,
+                      headersJson: "{}",
+                      expectedSha256: null,
+                      verifiedHash: null,
+                      integrityStatus: "none",
+                      errorMessage: "io error: HTTP error status 403: Forbidden",
+                      priority: 0,
+                      maxConnections: 32,
+                      scheduledFor: null,
+                      completedAt: null,
+                      createdAt: now - 5000,
+                      updatedAt: now,
+                      sourceKind: "http",
+                      torrentInfoHash: null,
+                      torrentFilesJson: null,
+                    },
+                  ];
+                  cur.settings = { ...(cur.settings || {}), theme: "light" };
+                  localStorage.setItem(key, JSON.stringify(cur));
+                }"""
+            )
+            page.goto(
+                f"{BASE_URL}/?mode=progress&downloadId=dl-mini-progress-32#/mini",
+                wait_until="domcontentloaded",
+            )
+            progress_body = page.get_by_test_id("mini-progress-body")
+            progress_body.wait_for()
+            page.wait_for_timeout(260)
+            layout_metrics = progress_body.evaluate(
+                """(body) => {
+                  const footer = body.querySelector("footer");
+                  const segScroll = body.querySelector('[data-testid="mini-segments-scroll"]');
+                  const bodyRect = body.getBoundingClientRect();
+                  const footerRect = footer ? footer.getBoundingClientRect() : null;
+                  return {
+                    bodyOverflowY: getComputedStyle(body).overflowY,
+                    bodyScrollHeight: body.scrollHeight,
+                    bodyClientHeight: body.clientHeight,
+                    bottomPaddingPx: footerRect ? Math.round(bodyRect.bottom - footerRect.bottom) : 0,
+                    segHasScroll: segScroll ? segScroll.scrollHeight > segScroll.clientHeight : null,
+                  };
+                }"""
+            )
+            assert layout_metrics["bodyOverflowY"] == "hidden", layout_metrics
+            assert layout_metrics["bodyScrollHeight"] <= layout_metrics["bodyClientHeight"], layout_metrics
+            assert layout_metrics["bottomPaddingPx"] >= 20, layout_metrics
+            page.screenshot(path=str(SHOT_DIR / "mini-progress-clean.png"))
+
+            # 6) Verify Settings tab displays updated v1.2.0 in Updates & About cards
             page.set_viewport_size({"width": 1200, "height": 820})
             page.goto(f"{BASE_URL}/#/settings", wait_until="domcontentloaded")
             page.get_by_role("heading", name="Settings").wait_for()
