@@ -14,6 +14,7 @@
 
 ### Built With Core Stack
 
+[![Release](https://img.shields.io/badge/Release-v1.2.0-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -171,10 +172,10 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
   <img src="docs/screenshots/mini-window-completed.png" width="31%" alt="DropDock Mini Window Completed Dialog" />
 </div>
 
-- **3-Mode On-Demand Mini Window (`Detected`, `Progress`, `Completed`):** Spawns centered on primary monitor work area and destroys its WebView when dismissed to minimize idle RAM:
+- **3-Mode On-Demand Mini Window (`Detected`, `Progress`, `Completed`):** Spawns centered on the primary monitor work area with synchronized native Windows (`WS_EX_LAYERED` alpha + glide) and CSS compositor (`cubic-bezier(0.22, 1, 0.36, 1)`) open, close, and mode-resize transitions, flash-free first paint, instant hidden-window reuse, and full Windows reduced-motion support:
   - **File Detected:** Shows filename, category, probed file size, Resumable / Single Stream status, inline editable save path, `Remember path for .ext files`, `Download Later`, and `Start Download`.
   - **Live Progress (6 Visible Scrollable Segments):** Displays aggregate speed, ETA, live active connections (`32 / 32`), `SegmentBar`, and a compact **6-row scrollable `Segment Connections` inspector** (`#01..#32`), paired with a streamlined equal-height footer (`Cancel`, live Speed Cap popover, and `Pause`/`Resume`). Window height is protected from stale saved dimensions via `window_state` denylisting.
-  - **Completed Dialog & Synthesized WAV Chime:** Displays file metadata, download duration, verified badge (`SHA-256 Verified`), `Open Folder` (`explorer.exe /select,"..."`), `Open File`, and plays a synthesized in-memory PCM completion chime via `PlaySoundW`.
+  - **Completed Dialog & Synthesized WAV Chime:** Displays file metadata, download duration, verified badge (`SHA-256 Verified`), `Open Folder` (`explorer.exe /select,"..."`), `Open File` — both automatically closing the Mini Window smoothly once opened — and plays a synthesized in-memory PCM completion chime via `PlaySoundW`.
 - **Windows System Tray & Taskbar Integration:** Displays live aggregate speed on hover tooltip, mirrors active/paused/error progress onto the Windows taskbar button, **single-click restores Main Window**, and **double-click reopens the Mini Window** anytime. Supports silent `--minimized` autostart on Windows sign-in.
 
 ---
@@ -218,7 +219,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.1.0_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.2.0_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 
@@ -241,6 +242,14 @@ Build size-optimized production NSIS installer (`fat LTO`):
 
 ```bat
 scripts\build-final.bat
+```
+
+Clean accumulated Rust/Tauri build artifacts (`target/`), caches, or global Cargo/pnpm stores interactively or via CLI flags:
+
+```bat
+clean.bat                 :: Interactive menu with disk usage report
+clean.bat --standard      :: Remove target/, src-tauri/gen/, and build caches
+clean.bat --quick         :: Remove incremental/Vite/test caches only
 ```
 
 Run verification suites:

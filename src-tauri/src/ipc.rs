@@ -305,22 +305,15 @@ pub fn open_detected_mini_window(app: tauri::AppHandle, url: String) -> Result<(
 #[tauri::command]
 pub fn dismiss_mini_window(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    _window: tauri::WebviewWindow,
 ) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    if let Ok(mut pending) = state.pending_detected.lock() {
-        *pending = None;
-    }
-    if let Ok(mut mini) = state.mini_state.lock() {
-        *mini = None;
-    }
-    window.destroy().map_err(|err| err.to_string())
+    crate::mini_window::hide_mini_window_smooth(&app)
 }
 
 #[tauri::command]
 pub async fn accept_detected_download(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    _window: tauri::WebviewWindow,
     input: EnqueueDownloadInput,
     remember_extension: bool,
 ) -> Result<DownloadItem, String> {
@@ -354,10 +347,7 @@ pub async fn accept_detected_download(
     if should_open_progress {
         let _ = open_mini_window_for_download(&app, item.id.clone());
     } else {
-        if let Ok(mut mini) = state.mini_state.lock() {
-            *mini = None;
-        }
-        let _ = window.destroy();
+        let _ = crate::mini_window::hide_mini_window_smooth(&app);
     }
     Ok(item)
 }

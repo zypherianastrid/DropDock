@@ -193,9 +193,24 @@ pub fn run() -> anyhow::Result<()> {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
-                if state.run_in_background.load(Ordering::Relaxed) && window.label() == "main" {
+                if window.label() == "main" {
+                    if state.run_in_background.load(Ordering::Relaxed) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    } else {
+                        state.allow_exit.store(true, Ordering::SeqCst);
+                        if let Some(mini) = window
+                            .app_handle()
+                            .get_webview_window(mini_window::MINI_WINDOW_LABEL)
+                        {
+                            let _ = mini.destroy();
+                        }
+                    }
+                } else if window.label() == mini_window::MINI_WINDOW_LABEL
+                    && !state.allow_exit.load(Ordering::Relaxed)
+                {
                     api.prevent_close();
-                    let _ = window.hide();
+                    let _ = mini_window::hide_mini_window_smooth(window.app_handle());
                 }
             }
         })

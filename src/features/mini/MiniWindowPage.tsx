@@ -1,5 +1,5 @@
-import { listen } from "@tauri-apps/api/event";
-import { useEffect, useMemo, useState } from "react";
+import { emit, listen } from "@tauri-apps/api/event";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   Category,
@@ -92,15 +92,57 @@ export function MiniWindowPage() {
     useState<DetectedDownloadPayload_Serialize | null>(null);
   const [category, setCategory] = useState<Category>("others");
   const [saveDir, setSaveDir] = useState("");
-  const [customDirEdited, setCustomDirEdited] = useState(false);
   const [editingPathInline, setEditingPathInline] = useState(false);
   const [rememberExtension, setRememberExtension] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [windowPhase, setWindowPhase] = useState<
+    "entering" | "open" | "closing"
+  >("open");
+
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const customDirEditedRef = useRef(false);
+  const lastDetectedAtRef = useRef<number | null>(null);
+  const closingRef = useRef(false);
+  const enterRafRef = useRef<number | null>(null);
 
   const activeLibrary = useMemo(
     () => libraries.find((l) => l.id === activeLibraryId) ?? libraries[0],
     [activeLibraryId, libraries],
   );
+
+  const replayOpenTransition = useCallback(() => {
+    closingRef.current = false;
+    if (enterRafRef.current !== null) {
+      window.cancelAnimationFrame(enterRafRef.current);
+      enterRafRef.current = null;
+    }
+    setWindowPhase("entering");
+    enterRafRef.current = window.requestAnimationFrame(() => {
+      enterRafRef.current = window.requestAnimationFrame(() => {
+        enterRafRef.current = null;
+        setWindowPhase("open");
+      });
+    });
+  }, []);
+
+  // Notify native backend after first paint so the initial mini window opens flash-free
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const rafId = window.requestAnimationFrame(() => {
+      void emit("dropdock://mini-ready").catch(() => {});
+    });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (enterRafRef.current !== null) {
+        window.cancelAnimationFrame(enterRafRef.current);
+      }
+    };
+  }, []);
 
   // Apply payload update cleanly while respecting manual user folder edits
   useEffect(() => {
@@ -108,18 +150,31 @@ export function MiniWindowPage() {
 
     const applyDetected = (next: DetectedDownloadPayload_Serialize | null) => {
       if (!active || !next) return;
+      const isNewDetection = lastDetectedAtRef.current !== next.detectedAt;
+      if (isNewDetection) {
+        lastDetectedAtRef.current = next.detectedAt;
+        customDirEditedRef.current = false;
+        setEditingPathInline(false);
+        setSubmitting(false);
+      }
       setPayload(next);
       setCategory(next.category);
-      if (!customDirEdited) {
+      if (!customDirEditedRef.current) {
         setSaveDir(next.saveDir);
       }
       if (next.matchedRuleId && !next.matchedRuleId.startsWith("builtin-")) {
         setRememberExtension(true);
+      } else if (isNewDetection) {
+        setRememberExtension(false);
       }
     };
 
     const applyMiniState = (next: MiniWindowState_Serialize | null) => {
       if (!active || !next) return;
+      if (closingRef.current) {
+        closingRef.current = false;
+        setWindowPhase("open");
+      }
       setMiniState(next);
       if (next.mode === "detected" && next.detected) {
         applyDetected(next.detected);
@@ -210,6 +265,7 @@ export function MiniWindowPage() {
 
     let unlistenMini: (() => void) | undefined;
     let unlistenDetected: (() => void) | undefined;
+    let unlistenLifecycle: (() => void) | undefined;
     if (isTauriRuntime()) {
       void listen<MiniWindowState_Serialize>(
         "dropdock://mini-state",
@@ -235,14 +291,31 @@ export function MiniWindowPage() {
         if (active) unlistenDetected = fn;
         else fn();
       });
+      void listen<string>("dropdock://mini-lifecycle", (event) => {
+        if (!active) return;
+        if (event.payload === "opening") {
+          replayOpenTransition();
+        } else if (event.payload === "closing") {
+          closingRef.current = true;
+          setWindowPhase("closing");
+        }
+      }).then((fn) => {
+        if (active) unlistenLifecycle = fn;
+        else fn();
+      });
     }
 
     return () => {
       active = false;
       unlistenMini?.();
       unlistenDetected?.();
+      unlistenLifecycle?.();
     };
-  }, [activeLibrary?.rootDir, customDirEdited, getPendingDetectedDownload]);
+  }, [
+    activeLibrary?.rootDir,
+    getPendingDetectedDownload,
+    replayOpenTransition,
+  ]);
 
   const trackedDownload: DownloadItem_Serialize | null = useMemo(() => {
     if (!miniState || miniState.mode === "detected") return null;
@@ -323,7 +396,7 @@ export function MiniWindowPage() {
 
   const handleCategoryChange = (nextCategory: Category) => {
     setCategory(nextCategory);
-    if (!customDirEdited) {
+    if (!customDirEditedRef.current) {
       const root = activeLibrary?.rootDir || "C:\\Users\\DropDock\\Downloads";
       const sep = root.includes("/") ? "/" : "\\";
       setSaveDir(`${root}${sep}${categorySubfolderClient(nextCategory)}`);
@@ -339,7 +412,7 @@ export function MiniWindowPage() {
       const chosen = await pickFolder(saveDir || null);
       if (chosen) {
         setSaveDir(chosen);
-        setCustomDirEdited(true);
+        customDirEditedRef.current = true;
       }
     } catch (err) {
       addToast({
@@ -402,13 +475,70 @@ export function MiniWindowPage() {
     }
   };
 
-  const handleCancel = async () => {
-    await dismissMiniWindow();
-    if (!isTauriRuntime()) {
-      setPayload(null);
-      setMiniState(null);
+  const handleCancel = useCallback(async () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    setWindowPhase("closing");
+
+    if (isTauriRuntime()) {
+      await dismissMiniWindow();
+      return;
     }
-  };
+
+    const shellEl = shellRef.current;
+    if (shellEl && typeof shellEl.getAnimations === "function") {
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
+      const animations = shellEl.getAnimations();
+      if (animations.length > 0) {
+        await Promise.race([
+          Promise.allSettled(animations.map((anim) => anim.finished)),
+          new Promise<void>((resolve) => {
+            window.setTimeout(resolve, 180);
+          }),
+        ]);
+      }
+    }
+
+    await dismissMiniWindow();
+    setPayload(null);
+    setMiniState(null);
+    closingRef.current = false;
+    setWindowPhase("open");
+  }, [dismissMiniWindow]);
+
+  const handleOpenCompletedFile = useCallback(
+    async (downloadId: string) => {
+      if (closingRef.current) return;
+      try {
+        await openDownloadFile(downloadId);
+        await handleCancel();
+      } catch (err) {
+        addToast({
+          title: err instanceof Error ? err.message : String(err),
+          tone: "error",
+        });
+      }
+    },
+    [handleCancel, openDownloadFile],
+  );
+
+  const handleOpenCompletedFolder = useCallback(
+    async (downloadId: string) => {
+      if (closingRef.current) return;
+      try {
+        await openDownloadFolder({ id: downloadId });
+        await handleCancel();
+      } catch (err) {
+        addToast({
+          title: err instanceof Error ? err.message : String(err),
+          tone: "error",
+        });
+      }
+    },
+    [handleCancel, openDownloadFolder],
+  );
 
   const ext = payload ? extractExtensionFromFilename(payload.filename) : null;
   const categoryName = t(`sidebar.${category}`);
@@ -428,7 +558,12 @@ export function MiniWindowPage() {
         : t("pages.mini.title");
 
   return (
-    <div className="h-screen w-screen bg-dd-surface text-dd-text flex flex-col overflow-hidden">
+    <div
+      ref={shellRef}
+      data-testid="mini-window-shell"
+      data-mini-phase={windowPhase}
+      className="dd-mini-shell h-screen w-screen bg-dd-surface text-dd-text flex flex-col overflow-hidden"
+    >
       <header
         data-tauri-drag-region
         className="h-9 pl-gutter-lg pr-0 bg-dd-surface-low border-b border-dd-border flex items-center justify-between shrink-0"
@@ -464,205 +599,199 @@ export function MiniWindowPage() {
         </div>
       </header>
 
-      {effectiveMode === "progress" && trackedDownload ? (
-        <MiniProgressView
-          download={trackedDownload}
-          segments={trackedSegments}
-          locale={locale}
-          speedLimitKbps={downloadSpeedLimits[trackedDownload.id] ?? null}
-          onSetSpeedLimit={(kbps) =>
-            void setDownloadSpeedLimit(trackedDownload.id, kbps)
-          }
-          onPause={() => void pauseDownload(trackedDownload.id)}
-          onResume={() => void resumeDownload(trackedDownload.id)}
-          onCancelTransfer={() => {
-            void removeDownloads([trackedDownload.id], false, false).then(() =>
-              handleCancel(),
-            );
-          }}
-        />
-      ) : effectiveMode === "completed" && trackedDownload ? (
-        <MiniCompletedView
-          download={trackedDownload}
-          locale={locale}
-          onOpenFile={() =>
-            void openDownloadFile(trackedDownload.id).catch((err) =>
-              addToast({
-                title: err instanceof Error ? err.message : String(err),
-                tone: "error",
-              }),
-            )
-          }
-          onOpenFolder={() =>
-            void openDownloadFolder({ id: trackedDownload.id }).catch((err) =>
-              addToast({
-                title: err instanceof Error ? err.message : String(err),
-                tone: "error",
-              }),
-            )
-          }
-          onClose={() => void handleCancel()}
-        />
-      ) : !payload ? (
-        <div className="p-gutter-lg flex items-center justify-center">
-          <EmptyState
-            icon={<DropDockMark className="w-8 h-8" />}
-            title={t("pages.mini.title")}
-            description={t("pages.mini.ready")}
+      <div
+        key={effectiveMode ?? (payload ? "detected" : "empty")}
+        className="dd-mini-stage flex-1 min-h-0 flex flex-col"
+      >
+        {effectiveMode === "progress" && trackedDownload ? (
+          <MiniProgressView
+            download={trackedDownload}
+            segments={trackedSegments}
+            locale={locale}
+            speedLimitKbps={downloadSpeedLimits[trackedDownload.id] ?? null}
+            onSetSpeedLimit={(kbps) =>
+              void setDownloadSpeedLimit(trackedDownload.id, kbps)
+            }
+            onPause={() => void pauseDownload(trackedDownload.id)}
+            onResume={() => void resumeDownload(trackedDownload.id)}
+            onCancelTransfer={() => {
+              void removeDownloads([trackedDownload.id], false, false).then(
+                () => handleCancel(),
+              );
+            }}
           />
-        </div>
-      ) : (
-        <div className="p-gutter-lg flex flex-col gap-gutter-md overflow-auto dropdock-scroll">
-          {/* Detected File Card */}
-          <div className="flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
-            <div className="flex items-center gap-gutter-md min-w-0">
-              <CategoryIcon
-                category={category}
-                filename={payload.filename}
-                mimeType={payload.contentType}
-              />
-              <div className="flex flex-col min-w-0">
-                <span className="font-title text-title-sm text-dd-text truncate">
-                  {payload.filename}
-                </span>
-                <span className="font-mono text-mono-xs text-dd-text-muted tabular-nums truncate">
-                  {sizeText} · {detectedMeta?.typeLabel ?? categoryName} ·{" "}
-                  {host}
-                </span>
+        ) : effectiveMode === "completed" && trackedDownload ? (
+          <MiniCompletedView
+            download={trackedDownload}
+            locale={locale}
+            isClosing={windowPhase === "closing"}
+            onOpenFile={() => void handleOpenCompletedFile(trackedDownload.id)}
+            onOpenFolder={() =>
+              void handleOpenCompletedFolder(trackedDownload.id)
+            }
+            onClose={() => void handleCancel()}
+          />
+        ) : !payload ? (
+          <div className="flex-1 p-gutter-lg flex items-center justify-center">
+            <EmptyState
+              icon={<DropDockMark className="w-8 h-8" />}
+              title={t("pages.mini.title")}
+              description={t("pages.mini.ready")}
+            />
+          </div>
+        ) : (
+          <div className="p-gutter-lg flex flex-col gap-gutter-md overflow-auto dropdock-scroll">
+            {/* Detected File Card */}
+            <div className="flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
+              <div className="flex items-center gap-gutter-md min-w-0">
+                <CategoryIcon
+                  category={category}
+                  filename={payload.filename}
+                  mimeType={payload.contentType}
+                />
+                <div className="flex flex-col min-w-0">
+                  <span className="font-title text-title-sm text-dd-text truncate">
+                    {payload.filename}
+                  </span>
+                  <span className="font-mono text-mono-xs text-dd-text-muted tabular-nums truncate">
+                    {sizeText} · {detectedMeta?.typeLabel ?? categoryName} ·{" "}
+                    {host}
+                  </span>
+                </div>
               </div>
-            </div>
-            <Badge
-              variant={
-                payload.probing
-                  ? "warning"
+              <Badge
+                variant={
+                  payload.probing
+                    ? "warning"
+                    : payload.resumable
+                      ? "success"
+                      : "neutral"
+                }
+              >
+                {payload.probing
+                  ? t("mini.probing")
                   : payload.resumable
-                    ? "success"
-                    : "neutral"
-              }
-            >
-              {payload.probing
-                ? t("mini.probing")
-                : payload.resumable
-                  ? t("mini.resumable")
-                  : t("mini.singleStream")}
-            </Badge>
-          </div>
+                    ? t("mini.resumable")
+                    : t("mini.singleStream")}
+              </Badge>
+            </div>
 
-          {/* Source URL */}
-          <TextField
-            label={t("mini.urlLabel")}
-            type="url"
-            mono
-            isReadOnly
-            value={payload.url}
-          />
-
-          {/* Category & Save As */}
-          <div className="grid grid-cols-3 gap-gutter-md">
-            <Select
-              label={t("mini.categoryLabel")}
-              selectedKey={category}
-              onSelectionChange={handleCategoryChange}
-              options={categoryOptions}
+            {/* Source URL */}
+            <TextField
+              label={t("mini.urlLabel")}
+              type="url"
+              mono
+              isReadOnly
+              value={payload.url}
             />
 
-            <div className="col-span-2 flex flex-col gap-gutter-xs">
-              <span className="font-label text-label-md text-dd-text">
-                {t("mini.saveAsLabel")}
-              </span>
-              <div className="flex items-center gap-gutter-xs">
-                {editingPathInline ? (
-                  <TextField
-                    aria-label={t("mini.saveAsLabel")}
-                    mono
-                    value={saveDir}
-                    onChange={(val) => {
-                      setSaveDir(val);
-                      setCustomDirEdited(true);
-                    }}
-                  />
-                ) : (
-                  <div className="flex-1 flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded bg-dd-surface border border-dd-border min-w-0">
-                    <IconFolder
-                      aria-hidden="true"
-                      className="w-4 h-4 text-folder-blue shrink-0"
+            {/* Category & Save As */}
+            <div className="grid grid-cols-3 gap-gutter-md">
+              <Select
+                label={t("mini.categoryLabel")}
+                selectedKey={category}
+                onSelectionChange={handleCategoryChange}
+                options={categoryOptions}
+              />
+
+              <div className="col-span-2 flex flex-col gap-gutter-xs">
+                <span className="font-label text-label-md text-dd-text">
+                  {t("mini.saveAsLabel")}
+                </span>
+                <div className="flex items-center gap-gutter-xs">
+                  {editingPathInline ? (
+                    <TextField
+                      aria-label={t("mini.saveAsLabel")}
+                      mono
+                      value={saveDir}
+                      onChange={(val) => {
+                        setSaveDir(val);
+                        customDirEditedRef.current = true;
+                      }}
                     />
-                    <span className="font-mono text-mono-sm text-dd-text truncate">
-                      {saveDir}
-                    </span>
-                  </div>
-                )}
-                <Button
-                  variant="secondary"
-                  onPress={() => void handleBrowseFolder()}
-                >
-                  <span>{t("mini.browse")}</span>
-                </Button>
+                  ) : (
+                    <div className="flex-1 flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded bg-dd-surface border border-dd-border min-w-0">
+                      <IconFolder
+                        aria-hidden="true"
+                        className="w-4 h-4 text-folder-blue shrink-0"
+                      />
+                      <span className="font-mono text-mono-sm text-dd-text truncate">
+                        {saveDir}
+                      </span>
+                    </div>
+                  )}
+                  <Button
+                    variant="secondary"
+                    onPress={() => void handleBrowseFolder()}
+                  >
+                    <span>{t("mini.browse")}</span>
+                  </Button>
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* Remember Rule Toggle */}
-          <div className="flex items-center justify-between gap-gutter-md pt-gutter-sm border-t border-dd-border">
-            <div className="flex flex-col min-w-0">
-              <span className="font-label text-label-md text-dd-text">
-                {ext
-                  ? t("mini.rememberLabel", { ext })
-                  : t("mini.rememberLabelFallback")}
-              </span>
-              <span className="font-body text-body-sm text-dd-text-muted truncate">
-                {t("mini.rememberDesc", {
-                  ext: ext ?? "bin",
-                  folder: categoryName,
-                })}
-              </span>
+            {/* Remember Rule Toggle */}
+            <div className="flex items-center justify-between gap-gutter-md pt-gutter-sm border-t border-dd-border">
+              <div className="flex flex-col min-w-0">
+                <span className="font-label text-label-md text-dd-text">
+                  {ext
+                    ? t("mini.rememberLabel", { ext })
+                    : t("mini.rememberLabelFallback")}
+                </span>
+                <span className="font-body text-body-sm text-dd-text-muted truncate">
+                  {t("mini.rememberDesc", {
+                    ext: ext ?? "bin",
+                    folder: categoryName,
+                  })}
+                </span>
+              </div>
+              <Switch
+                aria-label={
+                  ext
+                    ? t("mini.rememberLabel", { ext })
+                    : t("mini.rememberLabelFallback")
+                }
+                isDisabled={!ext}
+                isSelected={rememberExtension}
+                onChange={setRememberExtension}
+              />
             </div>
-            <Switch
-              aria-label={
-                ext
-                  ? t("mini.rememberLabel", { ext })
-                  : t("mini.rememberLabelFallback")
-              }
-              isDisabled={!ext}
-              isSelected={rememberExtension}
-              onChange={setRememberExtension}
-            />
-          </div>
 
-          {/* Action Footer */}
-          <footer className="flex items-center justify-between gap-gutter-sm pt-gutter-xs">
-            <Button
-              variant="secondary"
-              size="sm"
-              isDisabled={submitting}
-              onPress={() => void handleCancel()}
-            >
-              <span>{t("mini.cancel")}</span>
-            </Button>
-
-            <div className="flex items-center gap-gutter-sm">
+            {/* Action Footer */}
+            <footer className="flex items-center justify-between gap-gutter-sm pt-gutter-xs">
               <Button
                 variant="secondary"
                 size="sm"
                 isDisabled={submitting}
-                onPress={() => void handleAccept(true)}
+                onPress={() => void handleCancel()}
               >
-                <IconScheduleOutline aria-hidden="true" className="w-4 h-4" />
-                <span>{t("mini.downloadLater")}</span>
+                <span>{t("mini.cancel")}</span>
               </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                isDisabled={submitting}
-                onPress={() => void handleAccept(false)}
-              >
-                <IconDownload aria-hidden="true" className="w-4 h-4" />
-                <span>{t("mini.startDownload")}</span>
-              </Button>
-            </div>
-          </footer>
-        </div>
-      )}
+
+              <div className="flex items-center gap-gutter-sm">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  isDisabled={submitting}
+                  onPress={() => void handleAccept(true)}
+                >
+                  <IconScheduleOutline aria-hidden="true" className="w-4 h-4" />
+                  <span>{t("mini.downloadLater")}</span>
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  isDisabled={submitting}
+                  onPress={() => void handleAccept(false)}
+                >
+                  <IconDownload aria-hidden="true" className="w-4 h-4" />
+                  <span>{t("mini.startDownload")}</span>
+                </Button>
+              </div>
+            </footer>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -991,12 +1120,14 @@ function MiniProgressView({
 function MiniCompletedView({
   download,
   locale,
+  isClosing,
   onOpenFile,
   onOpenFolder,
   onClose,
 }: {
   download: DownloadItem_Serialize;
   locale: string;
+  isClosing: boolean;
   onOpenFile: () => void;
   onOpenFolder: () => void;
   onClose: () => void;
@@ -1050,16 +1181,31 @@ function MiniCompletedView({
       />
 
       <footer className="flex items-center justify-between gap-gutter-sm pt-gutter-xs">
-        <Button variant="secondary" size="sm" onPress={onClose}>
+        <Button
+          variant="secondary"
+          size="sm"
+          isDisabled={isClosing}
+          onPress={onClose}
+        >
           <span>{t("settings.closeAction")}</span>
         </Button>
 
         <div className="flex items-center gap-gutter-sm">
-          <Button variant="secondary" size="sm" onPress={onOpenFolder}>
+          <Button
+            variant="secondary"
+            size="sm"
+            isDisabled={isClosing}
+            onPress={onOpenFolder}
+          >
             <IconFolderOpenOutline aria-hidden="true" className="w-4 h-4" />
             <span>{t("downloads.menu.openFolder")}</span>
           </Button>
-          <Button variant="primary" size="sm" onPress={onOpenFile}>
+          <Button
+            variant="primary"
+            size="sm"
+            isDisabled={isClosing}
+            onPress={onOpenFile}
+          >
             <IconDownload aria-hidden="true" className="w-4 h-4" />
             <span>{t("mini.openFile")}</span>
           </Button>

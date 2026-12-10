@@ -14,6 +14,7 @@
 
 ### Stack Teknologi Utama
 
+[![Rilis](https://img.shields.io/badge/Rilis-v1.2.0-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -170,10 +171,10 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
   <img src="docs/screenshots/mini-window-completed.png" width="31%" alt="DropDock Mini Window Completed Dialog" />
 </div>
 
-- **Mini Window On-Demand 3 Mode (`Terdeteksi`, `Mengunduh`, `Selesai`):** Muncul otomatis di tengah layar dan dibebaskan dari memori saat ditutup:
+- **Mini Window On-Demand 3 Mode (`Terdeteksi`, `Mengunduh`, `Selesai`):** Muncul di tengah layar dengan transisi buka, tutup, dan ubah ukuran yang halus tersinkronisasi antara Windows native (`WS_EX_LAYERED` alpha + glide) dan kompositor CSS (`cubic-bezier(0.22, 1, 0.36, 1)`), bebas *white flash* saat pembukaan awal, penggunaan ulang jendela tersembunyi secara instan, dan menghormati *reduced motion* Windows:
   - **File Terdeteksi:** Menampilkan info hasil probe, pilihan lokasi & kategori yang bisa langsung diedit, `Ingat lokasi untuk file .ext`, `Unduh Nanti`, dan `Mulai Unduh`.
   - **Progres Langsung (6 Segmen Terlihat + Scrollable):** Menampilkan kecepatan, sisa waktu, koneksi aktif (`32 / 32`), `SegmentBar`, daftar **Koneksi Segmen (`#01..#32`)** dengan 6 baris terlihat dan sisa segmen di-scroll, serta deretan tombol bawah sejajar tinggi (`Batalkan`, ikon batas kecepatan, dan `Jeda`/`Lanjutkan`) dengan dimensi jendela yang terlindungi dari ukuran cache lama.
-  - **Dialog Selesai & Nada WAV:** Menampilkan ringkasan ukuran, durasi unduh, badge `SHA-256 Verified`, `Buka Folder` (langsung menyorot file di Explorer), `Buka File`, dan nada notifikasi PCM WAV terpadu.
+  - **Dialog Selesai & Nada WAV:** Menampilkan ringkasan ukuran, durasi unduh, badge `SHA-256 Verified`, `Buka Folder` (langsung menyorot file di File Explorer), `Buka File` — keduanya otomatis menutup Mini Window secara halus setelah dijalankan — serta nada notifikasi PCM WAV terpadu.
 - **Integrasi System Tray & Taskbar Windows:** Tooltip kecepatan aktif, progress bar di ikon taskbar, **klik 1× membuka jendela utama**, dan **klik 2× membuka kembali Mini Window**, plus dukungan autostart senyap `--minimized`.
 
 ---
@@ -217,7 +218,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 ## Instalasi & Mulai Cepat
 
 ### Pengguna (Windows 10/11 x64)
-1. Unduh **`DropDock_1.1.0_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Unduh **`DropDock_1.2.0_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Jalankan installer NSIS (otomatis mendaftarkan entri Native Messaging host lokal).
 3. Buka **DropDock**, masuk ke **Pengaturan -> Ekstensi** untuk menghubungkan Chrome, Edge, atau Firefox.
 
@@ -240,6 +241,14 @@ Membangun installer final ukuran optimal (`fat LTO`):
 
 ```bat
 scripts\build-final.bat
+```
+
+Membersihkan artefak build Rust/Tauri (`target/`), cache sementara, atau global Cargo/pnpm store secara interaktif maupun via CLI:
+
+```bat
+clean.bat                 :: Menu interaktif lengkap dengan laporan ukuran disk
+clean.bat --standard      :: Hapus target/, src-tauri/gen/, dan cache build
+clean.bat --quick         :: Hapus cache incremental/Vite/test saja
 ```
 
 Menjalankan seluruh verifikasi:

@@ -316,3 +316,73 @@
 .dd-skeleton {
   background-color: var(--dd-surface-container);
 }
+
+/* Mini window compositor-only open/close/mode transitions */
+.dd-mini-shell {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: center top;
+  transition:
+    opacity 200ms var(--ease-surface-enter),
+    transform 200ms var(--ease-surface-enter);
+  will-change: opacity, transform;
+}
+
+@starting-style {
+  .dd-mini-shell {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
+}
+
+.dd-mini-shell[data-mini-phase="entering"] {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0) scale(0.985);
+  transition: none;
+}
+
+.dd-mini-shell[data-mini-phase="closing"] {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0) scale(0.985);
+  transition:
+    opacity 150ms var(--ease-surface-exit),
+    transform 150ms var(--ease-surface-exit);
+  pointer-events: none;
+}
+
+.dd-mini-stage {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity 180ms var(--ease-surface-enter),
+    transform 180ms var(--ease-surface-enter);
+}
+
+@starting-style {
+  .dd-mini-stage {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dd-mini-shell,
+  .dd-mini-stage {
+    transform: none;
+    transition: opacity 100ms var(--ease-surface-enter);
+  }
+
+  @starting-style {
+    .dd-mini-shell,
+    .dd-mini-stage {
+      opacity: 0;
+      transform: none;
+    }
+  }
+
+  .dd-mini-shell[data-mini-phase="entering"],
+  .dd-mini-shell[data-mini-phase="closing"] {
+    transform: none;
+    transition: opacity 100ms var(--ease-surface-exit);
+  }
+}

@@ -1,5 +1,7 @@
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use engine::{
     Category, DownloadItem, DownloadStatus, RequestHeaders, SegmentItem, infer_filename_from_url,
@@ -8,14 +10,131 @@ use engine::{
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Position, Size, WebviewUrl,
-    WebviewWindowBuilder,
+    AppHandle, Emitter, Listener, LogicalSize, Manager, PhysicalPosition, Position, Size,
+    WebviewUrl, WebviewWindowBuilder,
 };
 use tracing::warn;
 
 use crate::ipc::AppState;
 
 pub const MINI_WINDOW_LABEL: &str = "mini";
+const MINI_OPEN_DURATION_MS: u64 = 200;
+const MINI_CLOSE_DURATION_MS: u64 = 150;
+const MINI_RESIZE_DURATION_MS: u64 = 180;
+const MINI_FIRST_PAINT_TIMEOUT_MS: u64 = 280;
+const MINI_FRAME_INTERVAL_MS: u64 = 8;
+const MINI_OPEN_SLIDE_LOGICAL_PX: f64 = 10.0;
+const MINI_CLOSE_SLIDE_LOGICAL_PX: f64 = 8.0;
+
+static MINI_ANIM_SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MiniTransitionKind {
+    Open,
+    Close,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MiniTransitionFrame {
+    pub alpha: u8,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MiniRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+fn begin_mini_animation(seq: &AtomicU64) -> u64 {
+    seq.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+fn is_mini_animation_current(seq: &AtomicU64, token: u64) -> bool {
+    seq.load(Ordering::Acquire) == token
+}
+
+/// Evaluates DropDock's surface motion curve `cubic-bezier(0.22, 1.0, 0.36, 1.0)`.
+pub fn ease_surface_cubic_bezier(progress: f64) -> f64 {
+    let t = progress.clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    const P1X: f64 = 0.22;
+    const P1Y: f64 = 1.0;
+    const P2X: f64 = 0.36;
+    const P2Y: f64 = 1.0;
+
+    let sample_x = |u: f64| {
+        let inv = 1.0 - u;
+        3.0 * inv * inv * u * P1X + 3.0 * inv * u * u * P2X + u * u * u
+    };
+    let sample_dx = |u: f64| {
+        let inv = 1.0 - u;
+        3.0 * inv * inv * P1X
+            + 6.0 * inv * u * (P2X - P1X)
+            + 3.0 * u * u * (1.0 - P2X)
+    };
+    let sample_y = |u: f64| {
+        let inv = 1.0 - u;
+        3.0 * inv * inv * u * P1Y + 3.0 * inv * u * u * P2Y + u * u * u
+    };
+
+    let mut u = t;
+    for _ in 0..8 {
+        let err = sample_x(u) - t;
+        let dx = sample_dx(u);
+        if err.abs() < 1e-6 || dx.abs() < 1e-6 {
+            break;
+        }
+        u = (u - err / dx).clamp(0.0, 1.0);
+    }
+    sample_y(u).clamp(0.0, 1.0)
+}
+
+pub fn compute_transition_frame(
+    kind: MiniTransitionKind,
+    progress: f64,
+    anchor_y: i32,
+    scale: f64,
+) -> MiniTransitionFrame {
+    let eased = ease_surface_cubic_bezier(progress);
+    let safe_scale = scale.max(0.5);
+    match kind {
+        MiniTransitionKind::Open => {
+            let alpha = (eased * 255.0).round().clamp(0.0, 255.0) as u8;
+            let offset = ((1.0 - eased) * MINI_OPEN_SLIDE_LOGICAL_PX * safe_scale).round() as i32;
+            MiniTransitionFrame {
+                alpha,
+                y: anchor_y + offset,
+            }
+        }
+        MiniTransitionKind::Close => {
+            let alpha = ((1.0 - eased) * 255.0).round().clamp(0.0, 255.0) as u8;
+            let offset = (eased * MINI_CLOSE_SLIDE_LOGICAL_PX * safe_scale).round() as i32;
+            MiniTransitionFrame {
+                alpha,
+                y: anchor_y + offset,
+            }
+        }
+    }
+}
+
+pub fn interpolate_rect(from: MiniRect, to: MiniRect, progress: f64) -> MiniRect {
+    let eased = ease_surface_cubic_bezier(progress);
+    let lerp = |a: i32, b: i32| (f64::from(a) + (f64::from(b - a) * eased)).round() as i32;
+    MiniRect {
+        x: lerp(from.x, to.x),
+        y: lerp(from.y, to.y),
+        width: lerp(from.width, to.width).max(1),
+        height: lerp(from.height, to.height).max(1),
+    }
+}
 
 fn mini_dimensions_for_mode(mode: MiniWindowMode) -> (f64, f64) {
     match mode {
@@ -127,7 +246,7 @@ fn build_initial_payload(
     })
 }
 
-fn position_center(app: &AppHandle, win: &tauri::WebviewWindow, width: f64, height: f64) {
+fn compute_centered_rect(app: &AppHandle, width: f64, height: f64) -> (MiniRect, f64) {
     if let Ok(Some(monitor)) = app.primary_monitor() {
         let scale = monitor.scale_factor();
         let work = monitor.work_area();
@@ -137,10 +256,385 @@ fn position_center(app: &AppHandle, win: &tauri::WebviewWindow, width: f64, heig
         let work_h = i32::try_from(work.size.height).unwrap_or(height_px);
         let x = work.position.x + (work_w - width_px) / 2;
         let y = work.position.y + (work_h - height_px) / 2;
-        let _ = win.set_position(Position::Physical(PhysicalPosition::new(x, y)));
+        (
+            MiniRect {
+                x,
+                y,
+                width: width_px,
+                height: height_px,
+            },
+            scale,
+        )
+    } else {
+        (
+            MiniRect {
+                x: 0,
+                y: 0,
+                width: width.round() as i32,
+                height: height.round() as i32,
+            },
+            1.0,
+        )
+    }
+}
+
+fn position_center(app: &AppHandle, win: &tauri::WebviewWindow, width: f64, height: f64) {
+    if app.primary_monitor().ok().flatten().is_some() {
+        let (rect, _) = compute_centered_rect(app, width, height);
+        let _ = win.set_position(Position::Physical(PhysicalPosition::new(rect.x, rect.y)));
     } else {
         let _ = win.center();
     }
+}
+
+#[cfg(windows)]
+mod win32_anim {
+    use std::ffi::c_void;
+
+    use windows::Win32::Foundation::{COLORREF, HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongW, GetWindowRect, IsWindow, LWA_ALPHA, SPI_GETCLIENTAREAANIMATION,
+        SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetLayeredWindowAttributes, SetWindowLongW,
+        SetWindowPos, SystemParametersInfoW, WS_EX_LAYERED,
+    };
+
+    use super::MiniRect;
+
+    pub fn raw_hwnd(win: &tauri::WebviewWindow) -> Option<isize> {
+        win.hwnd().ok().map(|h| h.0 as isize)
+    }
+
+    pub fn animations_enabled() -> bool {
+        let mut enabled: i32 = 1;
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some((&mut enabled as *mut i32).cast::<c_void>()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+            .is_ok()
+        };
+        !ok || enabled != 0
+    }
+
+    pub fn is_valid(raw: isize) -> bool {
+        unsafe { IsWindow(Some(HWND(raw as *mut c_void))).as_bool() }
+    }
+
+    pub fn get_rect(raw: isize) -> Option<MiniRect> {
+        let mut rect = RECT::default();
+        let ok = unsafe { GetWindowRect(HWND(raw as *mut c_void), &mut rect).is_ok() };
+        if ok {
+            Some(MiniRect {
+                x: rect.left,
+                y: rect.top,
+                width: (rect.right - rect.left).max(1),
+                height: (rect.bottom - rect.top).max(1),
+            })
+        } else {
+            None
+        }
+    }
+
+    pub fn enable_layered_alpha(raw: isize, alpha: u8) -> bool {
+        let hwnd = HWND(raw as *mut c_void);
+        unsafe {
+            if !IsWindow(Some(hwnd)).as_bool() {
+                return false;
+            }
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let layered_bit = WS_EX_LAYERED.0 as i32;
+            if (ex & layered_bit) == 0 {
+                SetWindowLongW(hwnd, GWL_EXSTYLE, ex | layered_bit);
+            }
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA).is_ok()
+        }
+    }
+
+    pub fn set_alpha(raw: isize, alpha: u8) -> bool {
+        let hwnd = HWND(raw as *mut c_void);
+        unsafe {
+            if !IsWindow(Some(hwnd)).as_bool() {
+                return false;
+            }
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA).is_ok()
+        }
+    }
+
+    pub fn clear_layered_style(raw: isize) {
+        let hwnd = HWND(raw as *mut c_void);
+        unsafe {
+            if !IsWindow(Some(hwnd)).as_bool() {
+                return;
+            }
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let layered_bit = WS_EX_LAYERED.0 as i32;
+            if (ex & layered_bit) != 0 {
+                SetWindowLongW(hwnd, GWL_EXSTYLE, ex & !layered_bit);
+            }
+        }
+    }
+
+    pub fn move_window_no_activate(raw: isize, x: i32, y: i32) {
+        let hwnd = HWND(raw as *mut c_void);
+        unsafe {
+            if !IsWindow(Some(hwnd)).as_bool() {
+                return;
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+
+    pub fn set_rect_no_activate(raw: isize, rect: MiniRect) {
+        let hwnd = HWND(raw as *mut c_void);
+        unsafe {
+            if !IsWindow(Some(hwnd)).as_bool() {
+                return;
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+}
+
+fn spawn_open_animation(
+    app: AppHandle,
+    win: tauri::WebviewWindow,
+    target_rect: MiniRect,
+    scale: f64,
+    focus: bool,
+    wait_ready: Option<Arc<(Mutex<bool>, Condvar)>>,
+) {
+    let token = begin_mini_animation(&MINI_ANIM_SEQ);
+    std::thread::spawn(move || {
+        if let Some(ready_pair) = wait_ready {
+            let (lock, cvar) = &*ready_pair;
+            if let Ok(guard) = lock.lock()
+                && !*guard
+            {
+                let _ = cvar.wait_timeout_while(
+                    guard,
+                    Duration::from_millis(MINI_FIRST_PAINT_TIMEOUT_MS),
+                    |ready| !*ready,
+                );
+            }
+        }
+
+        if !is_mini_animation_current(&MINI_ANIM_SEQ, token) {
+            return;
+        }
+
+        #[cfg(windows)]
+        {
+            if let Some(raw) = win32_anim::raw_hwnd(&win) {
+                if !win32_anim::animations_enabled() {
+                    win32_anim::clear_layered_style(raw);
+                    win32_anim::move_window_no_activate(raw, target_rect.x, target_rect.y);
+                    let _ = win.unminimize();
+                    let _ = win.show();
+                    if focus {
+                        let _ = win.set_focus();
+                    }
+                    let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "opening");
+                    return;
+                }
+
+                let start_frame =
+                    compute_transition_frame(MiniTransitionKind::Open, 0.0, target_rect.y, scale);
+                let _ = win32_anim::enable_layered_alpha(raw, start_frame.alpha);
+                win32_anim::move_window_no_activate(raw, target_rect.x, start_frame.y);
+                let _ = win.unminimize();
+                let _ = win.show();
+                if focus {
+                    let _ = win.set_focus();
+                }
+                let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "opening");
+
+                let started = Instant::now();
+                let duration = Duration::from_millis(MINI_OPEN_DURATION_MS);
+                loop {
+                    if !is_mini_animation_current(&MINI_ANIM_SEQ, token)
+                        || !win32_anim::is_valid(raw)
+                    {
+                        return;
+                    }
+                    let elapsed = started.elapsed();
+                    let progress =
+                        (elapsed.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
+                    let frame = compute_transition_frame(
+                        MiniTransitionKind::Open,
+                        progress,
+                        target_rect.y,
+                        scale,
+                    );
+                    let _ = win32_anim::set_alpha(raw, frame.alpha);
+                    win32_anim::move_window_no_activate(raw, target_rect.x, frame.y);
+                    if progress >= 1.0 {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(MINI_FRAME_INTERVAL_MS));
+                }
+
+                if is_mini_animation_current(&MINI_ANIM_SEQ, token) && win32_anim::is_valid(raw) {
+                    win32_anim::move_window_no_activate(raw, target_rect.x, target_rect.y);
+                    win32_anim::clear_layered_style(raw);
+                }
+                return;
+            }
+        }
+
+        let _ = win.unminimize();
+        let _ = win.show();
+        if focus {
+            let _ = win.set_focus();
+        }
+        let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "opening");
+    });
+}
+
+fn spawn_resize_animation(
+    app: AppHandle,
+    win: tauri::WebviewWindow,
+    target_rect: MiniRect,
+    width: f64,
+    height: f64,
+    focus: bool,
+) {
+    let token = begin_mini_animation(&MINI_ANIM_SEQ);
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        {
+            if let Some(raw) = win32_anim::raw_hwnd(&win) {
+                win32_anim::clear_layered_style(raw);
+                if win32_anim::animations_enabled()
+                    && let Some(from_rect) = win32_anim::get_rect(raw)
+                    && from_rect != target_rect
+                {
+                    let started = Instant::now();
+                    let duration = Duration::from_millis(MINI_RESIZE_DURATION_MS);
+                    loop {
+                        if !is_mini_animation_current(&MINI_ANIM_SEQ, token)
+                            || !win32_anim::is_valid(raw)
+                        {
+                            return;
+                        }
+                        let progress = (started.elapsed().as_secs_f64() / duration.as_secs_f64())
+                            .clamp(0.0, 1.0);
+                        let step = interpolate_rect(from_rect, target_rect, progress);
+                        win32_anim::set_rect_no_activate(raw, step);
+                        if progress >= 1.0 {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(MINI_FRAME_INTERVAL_MS));
+                    }
+                }
+            }
+        }
+
+        if !is_mini_animation_current(&MINI_ANIM_SEQ, token) {
+            return;
+        }
+        let _ = win.set_size(Size::Logical(LogicalSize::new(width, height)));
+        position_center(&app, &win, width, height);
+        let _ = win.unminimize();
+        let _ = win.show();
+        if focus {
+            let _ = win.set_focus();
+        }
+    });
+}
+
+/// Smoothly fades and glides the floating mini window out, then hides it for instant flash-free reuse.
+pub fn hide_mini_window_smooth(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if let Ok(mut pending) = state.pending_detected.lock() {
+        *pending = None;
+    }
+    if let Ok(mut mini) = state.mini_state.lock() {
+        *mini = None;
+    }
+
+    let Some(win) = app.get_webview_window(MINI_WINDOW_LABEL) else {
+        return Ok(());
+    };
+
+    let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "closing");
+    if !win.is_visible().unwrap_or(false) {
+        return Ok(());
+    }
+
+    let token = begin_mini_animation(&MINI_ANIM_SEQ);
+    let scale = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map_or(1.0, |m| m.scale_factor());
+
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        {
+            if let Some(raw) = win32_anim::raw_hwnd(&win)
+                && win32_anim::animations_enabled()
+                && let Some(start_rect) = win32_anim::get_rect(raw)
+            {
+                let _ = win32_anim::enable_layered_alpha(raw, 255);
+                let started = Instant::now();
+                let duration = Duration::from_millis(MINI_CLOSE_DURATION_MS);
+                loop {
+                    if !is_mini_animation_current(&MINI_ANIM_SEQ, token)
+                        || !win32_anim::is_valid(raw)
+                    {
+                        return;
+                    }
+                    let progress =
+                        (started.elapsed().as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
+                    let frame = compute_transition_frame(
+                        MiniTransitionKind::Close,
+                        progress,
+                        start_rect.y,
+                        scale,
+                    );
+                    let _ = win32_anim::set_alpha(raw, frame.alpha);
+                    win32_anim::move_window_no_activate(raw, start_rect.x, frame.y);
+                    if progress >= 1.0 {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(MINI_FRAME_INTERVAL_MS));
+                }
+
+                if is_mini_animation_current(&MINI_ANIM_SEQ, token) && win32_anim::is_valid(raw) {
+                    let _ = win.hide();
+                    win32_anim::move_window_no_activate(raw, start_rect.x, start_rect.y);
+                    win32_anim::clear_layered_style(raw);
+                }
+                return;
+            }
+        }
+
+        if is_mini_animation_current(&MINI_ANIM_SEQ, token) {
+            let _ = win.hide();
+        }
+    });
+
+    Ok(())
 }
 
 fn ensure_and_show_mini_window(
@@ -150,17 +644,31 @@ fn ensure_and_show_mini_window(
     focus: bool,
 ) -> Result<(), String> {
     let (width, height) = mini_dimensions_for_mode(mode);
+    let (target_rect, scale) = compute_centered_rect(app, width, height);
+
     if let Some(existing) = app.get_webview_window(MINI_WINDOW_LABEL) {
         let _ = existing.set_title(title);
-        let _ = existing.set_size(Size::Logical(LogicalSize::new(width, height)));
-        position_center(app, &existing, width, height);
-        let _ = existing.unminimize();
-        let _ = existing.show();
-        if focus {
-            let _ = existing.set_focus();
+        let was_visible =
+            existing.is_visible().unwrap_or(false) && !existing.is_minimized().unwrap_or(false);
+        if was_visible {
+            spawn_resize_animation(app.clone(), existing, target_rect, width, height, focus);
+        } else {
+            let _ = existing.set_size(Size::Logical(LogicalSize::new(width, height)));
+            position_center(app, &existing, width, height);
+            spawn_open_animation(app.clone(), existing, target_rect, scale, focus, None);
         }
         return Ok(());
     }
+
+    let ready_pair = Arc::new((Mutex::new(false), Condvar::new()));
+    let ready_signal = Arc::clone(&ready_pair);
+    app.once("dropdock://mini-ready", move |_| {
+        let (lock, cvar) = &*ready_signal;
+        if let Ok(mut ready) = lock.lock() {
+            *ready = true;
+            cvar.notify_all();
+        }
+    });
 
     let win = WebviewWindowBuilder::new(
         app,
@@ -178,10 +686,14 @@ fn ensure_and_show_mini_window(
     .build()
     .map_err(|err| format!("failed to spawn mini window: {err}"))?;
     position_center(app, &win, width, height);
-    let _ = win.show();
-    if focus {
-        let _ = win.set_focus();
-    }
+    spawn_open_animation(
+        app.clone(),
+        win,
+        target_rect,
+        scale,
+        focus,
+        Some(ready_pair),
+    );
     Ok(())
 }
 
@@ -228,10 +740,28 @@ pub fn resolve_tray_mini_target<'a>(
 
 /// Restores the mini window (or opens it with the active / most recent download) when double-clicking the tray icon.
 pub fn restore_or_open_mini_window(app: &AppHandle) -> Result<(), String> {
-    if let Some(existing) = app.get_webview_window(MINI_WINDOW_LABEL) {
-        let _ = existing.unminimize();
-        let _ = existing.show();
-        let _ = existing.set_focus();
+    if let Some(existing) = app.get_webview_window(MINI_WINDOW_LABEL)
+        && existing.is_visible().unwrap_or(false)
+    {
+        if existing.is_minimized().unwrap_or(false) {
+            let scale = app
+                .primary_monitor()
+                .ok()
+                .flatten()
+                .map_or(1.0, |m| m.scale_factor());
+            let (width, height) = mini_dimensions_for_mode(
+                app.state::<AppState>()
+                    .mini_state
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|s| s.mode))
+                    .unwrap_or(MiniWindowMode::Progress),
+            );
+            let (rect, _) = compute_centered_rect(app, width, height);
+            spawn_open_animation(app.clone(), existing, rect, scale, true, None);
+        } else {
+            let _ = existing.set_focus();
+        }
         return Ok(());
     }
 
@@ -339,7 +869,10 @@ pub fn open_mini_window_for_completion(app: &AppHandle, item: DownloadItem) {
 
 /// Pushes an updated snapshot of the currently tracked download to the open mini window if in progress mode.
 pub fn sync_mini_window_progress(app: &AppHandle, downloads: &[DownloadItem]) {
-    if app.get_webview_window(MINI_WINDOW_LABEL).is_none() {
+    let Some(win) = app.get_webview_window(MINI_WINDOW_LABEL) else {
+        return;
+    };
+    if !win.is_visible().unwrap_or(false) {
         return;
     }
     let state = app.state::<AppState>();
@@ -584,5 +1117,72 @@ mod tests {
             resolve_tray_mini_target(&idle_downloads, None).map(|d| d.id.as_str()),
             Some("dl-recent")
         );
+    }
+
+    #[test]
+    fn surface_easing_is_monotonic_and_clamped() {
+        assert_eq!(ease_surface_cubic_bezier(-0.5), 0.0);
+        assert_eq!(ease_surface_cubic_bezier(0.0), 0.0);
+        assert_eq!(ease_surface_cubic_bezier(1.0), 1.0);
+        assert_eq!(ease_surface_cubic_bezier(1.5), 1.0);
+
+        let mut prev = 0.0;
+        for step in 1..=20 {
+            let t = f64::from(step) / 20.0;
+            let val = ease_surface_cubic_bezier(t);
+            assert!(val >= prev, "easing must be monotonic at t={t}");
+            prev = val;
+        }
+        // cubic-bezier(0.22, 1, 0.36, 1) eases out rapidly in the first half
+        assert!(ease_surface_cubic_bezier(0.5) > 0.85);
+    }
+
+    #[test]
+    fn open_and_close_transition_frames_glide_and_fade_smoothly() {
+        let open_start = compute_transition_frame(MiniTransitionKind::Open, 0.0, 200, 1.5);
+        let open_mid = compute_transition_frame(MiniTransitionKind::Open, 0.5, 200, 1.5);
+        let open_end = compute_transition_frame(MiniTransitionKind::Open, 1.0, 200, 1.5);
+
+        assert_eq!(open_start.alpha, 0);
+        assert_eq!(open_start.y, 215);
+        assert!(open_mid.alpha > 200 && open_mid.alpha < 255);
+        assert!(open_mid.y >= 200 && open_mid.y < 215);
+        assert_eq!(open_end.alpha, 255);
+        assert_eq!(open_end.y, 200);
+
+        let close_start = compute_transition_frame(MiniTransitionKind::Close, 0.0, 200, 1.0);
+        let close_end = compute_transition_frame(MiniTransitionKind::Close, 1.0, 200, 1.0);
+        assert_eq!(close_start.alpha, 255);
+        assert_eq!(close_start.y, 200);
+        assert_eq!(close_end.alpha, 0);
+        assert_eq!(close_end.y, 208);
+    }
+
+    #[test]
+    fn resize_interpolation_and_animation_cancellation_work() {
+        let from = MiniRect {
+            x: 100,
+            y: 200,
+            width: 468,
+            height: 408,
+        };
+        let to = MiniRect {
+            x: 110,
+            y: 268,
+            width: 448,
+            height: 272,
+        };
+        assert_eq!(interpolate_rect(from, to, 0.0), from);
+        assert_eq!(interpolate_rect(from, to, 1.0), to);
+        let mid = interpolate_rect(from, to, 0.5);
+        assert!(mid.x > from.x && mid.x <= to.x);
+        assert!(mid.height < from.height && mid.height >= to.height);
+
+        let seq = AtomicU64::new(0);
+        let tok1 = begin_mini_animation(&seq);
+        assert!(is_mini_animation_current(&seq, tok1));
+        let tok2 = begin_mini_animation(&seq);
+        assert!(!is_mini_animation_current(&seq, tok1));
+        assert!(is_mini_animation_current(&seq, tok2));
     }
 }
