@@ -334,12 +334,30 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
     // Enter button sits directly to the left of Pause/Resume button
     const enterBtn = screen.getByTestId("mini-enter-main-btn");
     const pauseBtn = screen.getByRole("button", { name: "Pause" });
+    const speedBtn = screen.getByRole("button", { name: "Speed limit" });
     expect(
       Boolean(
         enterBtn.compareDocumentPosition(pauseBtn) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ),
     ).toBe(true);
+
+    // Ensure Save To folder, Browse, Enter, and Speed Limit icons are 20px (w-5 h-5) inside uniform w-9 h-8 icon controls
+    expect(saveToBtn.querySelector("svg")?.getAttribute("class")).toContain(
+      "w-5 h-5",
+    );
+    expect(browseBtn.className).toContain("w-9");
+    expect(browseBtn.querySelector("svg")?.getAttribute("class")).toContain(
+      "w-5 h-5",
+    );
+    expect(enterBtn.className).toContain("w-9");
+    expect(enterBtn.querySelector("svg")?.getAttribute("class")).toContain(
+      "w-5 h-5",
+    );
+    expect(speedBtn.className).toContain("w-9");
+    expect(speedBtn.querySelector("svg")?.getAttribute("class")).toContain(
+      "w-5 h-5",
+    );
 
     // Save To click reveals current destination folder without closing mini window
     fireEvent.click(saveToBtn);
@@ -369,6 +387,10 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
 
     const enterBtn = screen.getByTestId("mini-enter-main-btn");
     const openFolderBtn = screen.getByRole("button", { name: "Open Folder" });
+    expect(enterBtn.className).toContain("w-9");
+    expect(enterBtn.querySelector("svg")?.getAttribute("class")).toContain(
+      "w-5 h-5",
+    );
     expect(
       Boolean(
         enterBtn.compareDocumentPosition(openFolderBtn) &

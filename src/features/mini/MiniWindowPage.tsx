@@ -1107,7 +1107,7 @@ function MiniProgressView({
           >
             <IconFolder
               aria-hidden="true"
-              className="w-4 h-4 text-folder-blue shrink-0"
+              className="w-5 h-5 text-folder-blue shrink-0"
             />
             <span className="text-dd-text-muted shrink-0">
               {t("mini.saveToLabel")}
@@ -1123,11 +1123,11 @@ function MiniProgressView({
             data-testid="mini-browse-btn"
             variant="secondary"
             size="sm"
-            className="h-8 w-8 p-0 shrink-0"
+            className="h-8 w-9 p-0 shrink-0"
             aria-label={t("mini.browse")}
             onPress={onBrowseFolder}
           >
-            <IconFolderOpenOutline aria-hidden="true" className="w-4 h-4" />
+            <IconFolderOpenOutline aria-hidden="true" className="w-5 h-5" />
           </Button>
         </Tooltip>
 
@@ -1263,7 +1263,7 @@ function MiniProgressView({
                 className="h-8 w-9 p-0 shrink-0"
                 aria-label={t("mini.speedLimitAction")}
               >
-                <IconSpeedOutline aria-hidden="true" className="w-4 h-4" />
+                <IconSpeedOutline aria-hidden="true" className="w-5 h-5" />
               </Button>
             </Tooltip>
             <Popover
@@ -1303,11 +1303,11 @@ function MiniProgressView({
               data-testid="mini-enter-main-btn"
               variant="secondary"
               size="sm"
-              className="h-8 w-8 p-0 shrink-0"
+              className="h-8 w-9 p-0 shrink-0"
               aria-label={t("mini.showMain")}
               onPress={onOpenMain}
             >
-              <IconKeyboardReturn aria-hidden="true" className="w-4 h-4" />
+              <IconKeyboardReturn aria-hidden="true" className="w-5 h-5" />
             </Button>
           </Tooltip>
           {isPaused || isFailed ? (
@@ -1418,12 +1418,12 @@ function MiniCompletedView({
               data-testid="mini-enter-main-btn"
               variant="secondary"
               size="sm"
-              className="h-8 w-8 p-0 shrink-0"
+              className="h-8 w-9 p-0 shrink-0"
               isDisabled={isClosing}
               aria-label={t("mini.showMain")}
               onPress={onOpenMain}
             >
-              <IconKeyboardReturn aria-hidden="true" className="w-4 h-4" />
+              <IconKeyboardReturn aria-hidden="true" className="w-5 h-5" />
             </Button>
           </Tooltip>
           <Button
