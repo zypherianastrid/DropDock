@@ -141,6 +141,7 @@ def main() -> int:
             assert "cubic-bezier(0.22, 1, 0.36, 1)" in style_info["transitionTimingFunction"], style_info
 
             page.screenshot(path=str(SHOT_DIR / "mini-completed-open.png"))
+            page.get_by_test_id("mini-enter-main-btn").wait_for()
 
             # 2) Click "Open Folder" (opens in File Explorer) -> mini window auto-closes smoothly
             page.get_by_role("button", name="Open Folder").click()
@@ -174,11 +175,12 @@ def main() -> int:
             assert reduced_info["transform"] == "none", reduced_info
             assert reduced_info["transitionProperty"] == "opacity", reduced_info
 
-            # 5) Verify MiniProgressView (468x520, 32 active segments) has NO outer scrollbar,
+            # 5) Verify MiniProgressView (468x564, 32 active segments) has NO outer scrollbar,
+            #    Save To / Browse / Category bar below Speed Monitor, Enter button left of Pause,
             #    explicit inner pb-2 breathing room, pointer-events: none header brand drag target,
             #    and >= 24px bottom padding
             page.emulate_media(reduced_motion="no-preference")
-            page.set_viewport_size({"width": 468, "height": 520})
+            page.set_viewport_size({"width": 468, "height": 564})
             page.evaluate(
                 """() => {
                   const key = "dropdock-preview-engine-v1";
@@ -256,6 +258,16 @@ def main() -> int:
                   const sec = body.querySelector("section");
                   const segScroll = body.querySelector('[data-testid="mini-segments-scroll"]');
                   const brand = document.querySelector('[data-testid="mini-header-brand"]');
+                  const speedMonitor = body.querySelector('[data-testid="mini-speed-monitor"]');
+                  const destBar = body.querySelector('[data-testid="mini-destination-bar"]');
+                  const saveBtn = body.querySelector('[data-testid="mini-save-to-btn"]');
+                  const browseBtn = body.querySelector('[data-testid="mini-browse-btn"]');
+                  const enterBtn = body.querySelector('[data-testid="mini-enter-main-btn"]');
+                  const speedRect = speedMonitor ? speedMonitor.getBoundingClientRect() : null;
+                  const destRect = destBar ? destBar.getBoundingClientRect() : null;
+                  const saveRect = saveBtn ? saveBtn.getBoundingClientRect() : null;
+                  const browseRect = browseBtn ? browseBtn.getBoundingClientRect() : null;
+                  const enterRect = enterBtn ? enterBtn.getBoundingClientRect() : null;
                   const bodyRect = body.getBoundingClientRect();
                   const footerRect = footer ? footer.getBoundingClientRect() : null;
                   const secRect = sec ? sec.getBoundingClientRect() : null;
@@ -270,6 +282,9 @@ def main() -> int:
                     idealWindowHeight: footerRect ? Math.ceil(footerRect.bottom + 24) : 0,
                     segHasScroll: segScroll ? segScroll.scrollHeight > segScroll.clientHeight : null,
                     brandPointerEvents: brand ? getComputedStyle(brand).pointerEvents : null,
+                    destBelowSpeed: Boolean(speedRect && destRect && destRect.top >= speedRect.bottom),
+                    browseRightOfSave: Boolean(saveRect && browseRect && browseRect.left >= saveRect.right),
+                    hasEnterBtn: Boolean(enterRect && enterRect.width >= 24 && enterRect.height >= 24),
                   };
                 }"""
             )
@@ -281,6 +296,9 @@ def main() -> int:
             assert layout_metrics["bottomPaddingPx"] >= 24, layout_metrics
             assert layout_metrics["segHasScroll"] is True, layout_metrics
             assert layout_metrics["brandPointerEvents"] == "none", layout_metrics
+            assert layout_metrics["destBelowSpeed"] is True, layout_metrics
+            assert layout_metrics["browseRightOfSave"] is True, layout_metrics
+            assert layout_metrics["hasEnterBtn"] is True, layout_metrics
             page.screenshot(path=str(SHOT_DIR / "mini-progress-clean.png"))
 
             # 6) Verify Settings tab displays updated v1.2.0 in Updates & About cards

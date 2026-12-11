@@ -43,6 +43,7 @@ import IconImageOutline from "~icons/material-symbols/image-outline";
 import IconInfoOutline from "~icons/material-symbols/info-outline";
 import IconInventory2Outline from "~icons/material-symbols/inventory-2-outline";
 import IconKeyOutline from "~icons/material-symbols/key-outline";
+import IconKeyboardReturn from "~icons/material-symbols/keyboard-return";
 import IconLanguage from "~icons/material-symbols/language";
 import IconLink from "~icons/material-symbols/link";
 import IconMemory from "~icons/material-symbols/memory";
@@ -139,6 +140,7 @@ export {
   IconImageOutline,
   IconInfoOutline,
   IconInventory2Outline,
+  IconKeyboardReturn,
   IconKeyOutline,
   IconLanguage,
   IconLink,

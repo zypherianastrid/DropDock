@@ -26,6 +26,7 @@ export interface SelectProps<T extends string = string> {
   onSelectionChange: (key: T) => void;
   placeholder?: string;
   isDisabled?: boolean;
+  size?: "sm" | "md";
   className?: string;
 }
 
@@ -37,8 +38,14 @@ export function Select<T extends string = string>({
   onSelectionChange,
   placeholder = "Select option",
   isDisabled,
+  size = "md",
   className = "",
 }: SelectProps<T>) {
+  const triggerClass =
+    size === "sm"
+      ? "appearance-none w-full h-8 inline-flex items-center justify-between gap-gutter-xs px-gutter-sm py-0 rounded bg-dd-surface-container border border-dd-border font-label text-label-md text-dd-text cursor-pointer outline-none transition-[background-color,border-color] duration-150 ease-state-change hover:bg-dd-surface-high focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-dd-primary disabled:opacity-50 disabled:pointer-events-none"
+      : "appearance-none w-full inline-flex items-center justify-between gap-gutter-sm px-gutter-md py-1.5 rounded bg-dd-surface-container border border-dd-border font-label text-label-lg text-dd-text cursor-pointer outline-none transition-[background-color,border-color] duration-150 ease-state-change hover:bg-dd-surface-high focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-dd-primary disabled:opacity-50 disabled:pointer-events-none";
+
   return (
     <AriaSelect
       selectedKey={selectedKey}
@@ -53,7 +60,7 @@ export function Select<T extends string = string>({
       {label ? (
         <Label className="font-label text-label-md text-dd-text">{label}</Label>
       ) : null}
-      <AriaButton className="appearance-none w-full inline-flex items-center justify-between gap-gutter-sm px-gutter-md py-1.5 rounded bg-dd-surface-container border border-dd-border font-label text-label-lg text-dd-text cursor-pointer outline-none transition-[background-color,border-color] duration-150 ease-state-change hover:bg-dd-surface-high focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-dd-primary disabled:opacity-50 disabled:pointer-events-none">
+      <AriaButton className={triggerClass}>
         <SelectValue className="truncate min-w-0" />
         <IconExpandMore
           aria-hidden="true"

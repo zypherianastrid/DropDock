@@ -263,4 +263,122 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
       { timeout: 250 },
     );
   });
+
+  it("renders Save To, Browse, and Category below Speed Monitor and Enter button left of Pause/Resume in Progress view", async () => {
+    const activeItem = makeCompletedDownload({
+      id: "dl-progress-controls",
+      filename: "Forza_Horizon_4.rar",
+      savePath:
+        "C:\\Users\\DropDock\\Downloads\\Compressed\\Forza_Horizon_4.rar",
+      category: "compressed",
+      status: "downloading",
+      downloadedBytes: 18_300_000,
+      totalBytes: 500_000_000,
+      integrityStatus: "none",
+      completedAt: null,
+    });
+    const openDownloadFolder = vi.fn().mockResolvedValue(undefined);
+    const pickFolder = vi.fn().mockResolvedValue("D:\\Games\\Repacks");
+    const updateDownloadDestination = vi.fn().mockResolvedValue({
+      ...activeItem,
+      category: "media",
+      savePath: "D:\\Games\\Repacks\\Forza_Horizon_4.rar",
+    });
+
+    useAppStore.setState({
+      downloads: [activeItem],
+      openDownloadFolder,
+      pickFolder,
+      updateDownloadDestination,
+      dismissMiniWindow: vi.fn().mockResolvedValue(undefined),
+    } as Partial<ReturnType<typeof useAppStore.getState>>);
+    window.location.hash = `#/mini?mode=progress&downloadId=${activeItem.id}`;
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <MiniWindowPage />
+        <ToastRegion />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("mini-speed-monitor")).toBeTruthy();
+    });
+
+    const speedMonitor = screen.getByTestId("mini-speed-monitor");
+    const destBar = screen.getByTestId("mini-destination-bar");
+    expect(
+      Boolean(
+        speedMonitor.compareDocumentPosition(destBar) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+
+    const saveToBtn = screen.getByTestId("mini-save-to-btn");
+    const browseBtn = screen.getByTestId("mini-browse-btn");
+    const categoryTrigger = screen.getByLabelText("Category");
+
+    expect(
+      Boolean(
+        saveToBtn.compareDocumentPosition(browseBtn) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        browseBtn.compareDocumentPosition(categoryTrigger) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+
+    // Enter button sits directly to the left of Pause/Resume button
+    const enterBtn = screen.getByTestId("mini-enter-main-btn");
+    const pauseBtn = screen.getByRole("button", { name: "Pause" });
+    expect(
+      Boolean(
+        enterBtn.compareDocumentPosition(pauseBtn) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+
+    // Save To click reveals current destination folder without closing mini window
+    fireEvent.click(saveToBtn);
+    await waitFor(() => {
+      expect(openDownloadFolder).toHaveBeenCalledWith({ id: activeItem.id });
+    });
+
+    // Browse icon picks folder and updates download destination
+    fireEvent.click(browseBtn);
+    await waitFor(() => {
+      expect(pickFolder).toHaveBeenCalled();
+      expect(updateDownloadDestination).toHaveBeenCalledWith(
+        activeItem.id,
+        "compressed",
+        "D:\\Games\\Repacks",
+      );
+    });
+  });
+
+  it("renders Enter button left of Open Folder / Open File in Completed view and opens main view", async () => {
+    const dismissMiniWindow = vi.fn().mockResolvedValue(undefined);
+    renderCompletedMiniWindow({ dismissMiniWindow });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("mini-enter-main-btn")).toBeTruthy();
+    });
+
+    const enterBtn = screen.getByTestId("mini-enter-main-btn");
+    const openFolderBtn = screen.getByRole("button", { name: "Open Folder" });
+    expect(
+      Boolean(
+        enterBtn.compareDocumentPosition(openFolderBtn) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+
+    fireEvent.click(enterBtn);
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/downloads/dl-completed-1");
+    });
+  });
 });

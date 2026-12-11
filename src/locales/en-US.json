@@ -775,6 +775,7 @@
     "urlLabel": "URL",
     "categoryLabel": "Category",
     "saveAsLabel": "Save As",
+    "saveToLabel": "Save to",
     "browse": "Browse…",
     "resumable": "Resumable",
     "probing": "Inspecting…",

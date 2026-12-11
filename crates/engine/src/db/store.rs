@@ -54,6 +54,12 @@ pub(super) enum WriteCommand {
         Option<String>,
         mpsc::SyncSender<Result<(), EngineError>>,
     ),
+    UpdateDownloadDestination(
+        String,
+        Category,
+        String,
+        mpsc::SyncSender<Result<(), EngineError>>,
+    ),
     UpdateDownloadPriority(
         Vec<(String, i32)>,
         mpsc::SyncSender<Result<(), EngineError>>,
@@ -497,6 +503,22 @@ impl DbHandle {
         })
     }
 
+    pub fn update_download_destination(
+        &self,
+        id: &str,
+        category: Category,
+        save_path: &str,
+    ) -> Result<(), EngineError> {
+        self.send_sync(|tx| {
+            WriteCommand::UpdateDownloadDestination(
+                id.to_owned(),
+                category,
+                save_path.to_owned(),
+                tx,
+            )
+        })
+    }
+
     pub fn update_download_priorities(
         &self,
         updates: Vec<(String, i32)>,
@@ -686,6 +708,14 @@ fn writer_loop(mut conn: Connection, rx: mpsc::Receiver<WriteCommand>) {
                     &id,
                     status,
                     error_msg.as_deref(),
+                ));
+            }
+            WriteCommand::UpdateDownloadDestination(id, category, save_path, ack) => {
+                let _ = ack.send(write_update_download_destination(
+                    &mut conn,
+                    &id,
+                    category,
+                    &save_path,
                 ));
             }
             WriteCommand::UpdateDownloadPriority(updates, ack) => {
@@ -1046,6 +1076,29 @@ fn write_update_download_status(
                 now,
                 id
             ],
+        )
+        .map_err(map_sqlite)?;
+    if updated == 0 {
+        return Err(EngineError::NotFound(format!(
+            "download '{id}' does not exist"
+        )));
+    }
+    Ok(())
+}
+
+fn write_update_download_destination(
+    conn: &mut Connection,
+    id: &str,
+    category: Category,
+    save_path: &str,
+) -> Result<(), EngineError> {
+    let now = now_millis();
+    let updated = conn
+        .execute(
+            "UPDATE downloads
+             SET category = ?1, save_path = ?2, updated_at = ?3
+             WHERE id = ?4",
+            params![category.as_str(), save_path, now, id],
         )
         .map_err(map_sqlite)?;
     if updated == 0 {

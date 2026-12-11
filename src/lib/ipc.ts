@@ -1060,6 +1060,49 @@ export async function ipcCancelPowerCountdown(): Promise<boolean> {
   return true;
 }
 
+export async function ipcOpenDownloadInMain(id?: string | null): Promise<void> {
+  if (isTauriRuntime()) {
+    await commands.openDownloadInMain(id ?? null);
+    return;
+  }
+  window.location.hash = id ? `#/downloads/${id}` : "#/active";
+}
+
+export async function ipcUpdateDownloadDestination(
+  id: string,
+  category: Category,
+  saveDir: string,
+): Promise<DownloadItem_Serialize> {
+  if (isTauriRuntime()) {
+    return commands.updateDownloadDestination(id, category, saveDir);
+  }
+  const state = readPreviewState();
+  const idx = state.downloads.findIndex((d) => d.id === id);
+  if (idx === -1) throw new Error("Download not found");
+  const existing = state.downloads[idx];
+  if (!existing) throw new Error("Download not found");
+  const cleanDir = saveDir.trim().replace(/[\\/]+$/, "");
+  const sep = cleanDir.includes("/") && !cleanDir.includes("\\") ? "/" : "\\";
+  const nextSavePath = cleanDir
+    ? `${cleanDir}${sep}${existing.filename}`
+    : existing.savePath;
+  const updated: DownloadItem_Serialize = {
+    ...existing,
+    category,
+    savePath: nextSavePath,
+    updatedAt: Date.now(),
+  };
+  state.downloads[idx] = updated;
+  if (state.miniState?.downloadId === id) {
+    state.miniState = {
+      ...state.miniState,
+      download: updated,
+    };
+  }
+  writePreviewState(state);
+  return updated;
+}
+
 export async function ipcOpenDownloadFile(id: string): Promise<void> {
   if (isTauriRuntime()) {
     await commands.openDownloadFile(id);

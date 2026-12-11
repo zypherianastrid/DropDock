@@ -29,6 +29,7 @@ import {
   IconDownload,
   IconFolder,
   IconFolderOpenOutline,
+  IconKeyboardReturn,
   IconPauseOutline,
   IconPlayArrow,
   IconRemove,
@@ -81,6 +82,10 @@ export function MiniWindowPage() {
   const downloadSpeedLimits = useAppStore((s) => s.downloadSpeedLimits);
   const openDownloadFile = useAppStore((s) => s.openDownloadFile);
   const openDownloadFolder = useAppStore((s) => s.openDownloadFolder);
+  const openDownloadInMain = useAppStore((s) => s.openDownloadInMain);
+  const updateDownloadDestination = useAppStore(
+    (s) => s.updateDownloadDestination,
+  );
 
   const [miniState, setMiniState] = useState<MiniWindowState_Serialize | null>(
     null,
@@ -99,6 +104,7 @@ export function MiniWindowPage() {
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const customDirEditedRef = useRef(false);
+  const progressCustomDirRef = useRef<Record<string, boolean>>({});
   const lastDetectedAtRef = useRef<number | null>(null);
   const closingRef = useRef(false);
 
@@ -558,6 +564,103 @@ export function MiniWindowPage() {
     [handleCancel, openDownloadFolder],
   );
 
+  const handleOpenInMain = useCallback(
+    async (downloadId: string) => {
+      if (closingRef.current) return;
+      try {
+        await openDownloadInMain(downloadId);
+        if (!isTauriRuntime()) {
+          await handleCancel();
+        } else {
+          closingRef.current = true;
+          setWindowPhase("closing");
+        }
+      } catch (err) {
+        addToast({
+          title: err instanceof Error ? err.message : String(err),
+          tone: "error",
+        });
+      }
+    },
+    [handleCancel, openDownloadInMain],
+  );
+
+  const handleProgressOpenSaveFolder = useCallback(
+    async (downloadId: string) => {
+      try {
+        await openDownloadFolder({ id: downloadId });
+      } catch (err) {
+        addToast({
+          title: err instanceof Error ? err.message : String(err),
+          tone: "error",
+        });
+      }
+    },
+    [openDownloadFolder],
+  );
+
+  const handleProgressBrowseFolder = useCallback(
+    async (dl: DownloadItem_Serialize) => {
+      const currentDir =
+        extractParentDir(dl.savePath) ||
+        activeLibrary?.rootDir ||
+        "C:\\Users\\DropDock\\Downloads";
+      try {
+        const chosen = await pickFolder(currentDir);
+        if (!chosen) return;
+        progressCustomDirRef.current[dl.id] = true;
+        const updated = await updateDownloadDestination(
+          dl.id,
+          dl.category,
+          chosen,
+        );
+        setMiniState((prev) =>
+          prev && prev.downloadId === dl.id
+            ? { ...prev, download: updated }
+            : prev,
+        );
+      } catch (err) {
+        addToast({
+          title: err instanceof Error ? err.message : String(err),
+          tone: "error",
+        });
+      }
+    },
+    [activeLibrary?.rootDir, pickFolder, updateDownloadDestination],
+  );
+
+  const handleProgressCategoryChange = useCallback(
+    async (dl: DownloadItem_Serialize, nextCat: Category) => {
+      const currentDir =
+        extractParentDir(dl.savePath) ||
+        activeLibrary?.rootDir ||
+        "C:\\Users\\DropDock\\Downloads";
+      const root = activeLibrary?.rootDir || "C:\\Users\\DropDock\\Downloads";
+      const sep = root.includes("/") ? "/" : "\\";
+      const nextDir = progressCustomDirRef.current[dl.id]
+        ? currentDir
+        : `${root}${sep}${categorySubfolderClient(nextCat)}`;
+      try {
+        const updated = await updateDownloadDestination(
+          dl.id,
+          nextCat,
+          nextDir,
+        );
+        setMiniState((prev) =>
+          prev && prev.downloadId === dl.id
+            ? { ...prev, download: updated }
+            : prev,
+        );
+      } catch (err) {
+        addToast({
+          title: err instanceof Error ? err.message : String(err),
+          tone: "error",
+        });
+      }
+    },
+    [activeLibrary?.rootDir, updateDownloadDestination],
+  );
+
   const ext = payload ? extractExtensionFromFilename(payload.filename) : null;
   const categoryName = t(`sidebar.${category}`);
   const host = payload ? extractHost(payload.url) : "";
@@ -630,10 +733,21 @@ export function MiniWindowPage() {
             download={trackedDownload}
             segments={trackedSegments}
             locale={locale}
+            categoryOptions={categoryOptions}
             speedLimitKbps={downloadSpeedLimits[trackedDownload.id] ?? null}
             onSetSpeedLimit={(kbps) =>
               void setDownloadSpeedLimit(trackedDownload.id, kbps)
             }
+            onOpenSaveFolder={() =>
+              void handleProgressOpenSaveFolder(trackedDownload.id)
+            }
+            onBrowseFolder={() =>
+              void handleProgressBrowseFolder(trackedDownload)
+            }
+            onChangeCategory={(nextCat) =>
+              void handleProgressCategoryChange(trackedDownload, nextCat)
+            }
+            onOpenMain={() => void handleOpenInMain(trackedDownload.id)}
             onPause={() => void pauseDownload(trackedDownload.id)}
             onResume={() => void resumeDownload(trackedDownload.id)}
             onCancelTransfer={() => {
@@ -647,6 +761,7 @@ export function MiniWindowPage() {
             download={trackedDownload}
             locale={locale}
             isClosing={windowPhase === "closing"}
+            onOpenMain={() => void handleOpenInMain(trackedDownload.id)}
             onOpenFile={() => void handleOpenCompletedFile(trackedDownload.id)}
             onOpenFolder={() =>
               void handleOpenCompletedFolder(trackedDownload.id)
@@ -822,8 +937,13 @@ function MiniProgressView({
   download,
   segments,
   locale,
+  categoryOptions,
   speedLimitKbps,
   onSetSpeedLimit,
+  onOpenSaveFolder,
+  onBrowseFolder,
+  onChangeCategory,
+  onOpenMain,
   onPause,
   onResume,
   onCancelTransfer,
@@ -831,13 +951,20 @@ function MiniProgressView({
   download: DownloadItem_Serialize;
   segments: SegmentItem_Serialize[];
   locale: string;
+  categoryOptions: SelectOption<Category>[];
   speedLimitKbps: number | null;
   onSetSpeedLimit: (kbps: number | null) => void;
+  onOpenSaveFolder: () => void;
+  onBrowseFolder: () => void;
+  onChangeCategory: (category: Category) => void;
+  onOpenMain: () => void;
   onPause: () => void;
   onResume: () => void;
   onCancelTransfer: () => void;
 }) {
   const { t } = useTranslation();
+  const currentSaveDir = extractParentDir(download.savePath);
+  const folderDisplayName = extractFolderDisplayName(currentSaveDir);
   const pct = computeProgressPercent(download);
   const isPaused = download.status === "paused";
   const isFailed = download.status === "failed";
@@ -932,7 +1059,10 @@ function MiniProgressView({
         </div>
       </div>
 
-      <div className="shrink-0 grid grid-cols-3 gap-gutter-sm px-gutter-md py-gutter-sm rounded-lg bg-dd-surface-low border border-dd-border">
+      <div
+        data-testid="mini-speed-monitor"
+        className="shrink-0 grid grid-cols-3 gap-gutter-sm px-gutter-md py-gutter-sm rounded-lg bg-dd-surface-low border border-dd-border"
+      >
         <div className="flex flex-col gap-0.5">
           <span className="font-label text-label-sm text-dd-text-muted">
             {t("mini.speedLabel")}
@@ -960,6 +1090,56 @@ function MiniProgressView({
           </span>
         </div>
       </div>
+
+      {/* Save To · Browse · Category Rail */}
+      <fieldset
+        data-testid="mini-destination-bar"
+        aria-label={t("mini.saveAsLabel")}
+        className="border-0 p-0 m-0 min-w-0 shrink-0 flex items-center gap-gutter-xs"
+      >
+        <Tooltip content={currentSaveDir || download.savePath} placement="top">
+          <Button
+            data-testid="mini-save-to-btn"
+            variant="secondary"
+            size="sm"
+            className="flex-1 min-w-0 h-8 px-gutter-sm py-0 justify-start overflow-hidden"
+            onPress={onOpenSaveFolder}
+          >
+            <IconFolder
+              aria-hidden="true"
+              className="w-4 h-4 text-folder-blue shrink-0"
+            />
+            <span className="text-dd-text-muted shrink-0">
+              {t("mini.saveToLabel")}
+            </span>
+            <span className="font-mono text-mono-xs text-dd-text truncate min-w-0">
+              {folderDisplayName}
+            </span>
+          </Button>
+        </Tooltip>
+
+        <Tooltip content={t("mini.browse")} placement="top">
+          <Button
+            data-testid="mini-browse-btn"
+            variant="secondary"
+            size="sm"
+            className="h-8 w-8 p-0 shrink-0"
+            aria-label={t("mini.browse")}
+            onPress={onBrowseFolder}
+          >
+            <IconFolderOpenOutline aria-hidden="true" className="w-4 h-4" />
+          </Button>
+        </Tooltip>
+
+        <Select
+          size="sm"
+          aria-label={t("mini.categoryLabel")}
+          selectedKey={download.category}
+          onSelectionChange={onChangeCategory}
+          options={categoryOptions}
+          className="w-[132px] shrink-0"
+        />
+      </fieldset>
 
       <section
         aria-label={t("downloads.detail.segmentConnections")}
@@ -1117,7 +1297,19 @@ function MiniProgressView({
             </Popover>
           </PopoverTrigger>
         </div>
-        <div className="flex items-center gap-gutter-sm">
+        <div className="flex items-center gap-gutter-xs">
+          <Tooltip content={t("mini.showMain")} placement="top">
+            <Button
+              data-testid="mini-enter-main-btn"
+              variant="secondary"
+              size="sm"
+              className="h-8 w-8 p-0 shrink-0"
+              aria-label={t("mini.showMain")}
+              onPress={onOpenMain}
+            >
+              <IconKeyboardReturn aria-hidden="true" className="w-4 h-4" />
+            </Button>
+          </Tooltip>
           {isPaused || isFailed ? (
             <Button
               variant="primary"
@@ -1149,6 +1341,7 @@ function MiniCompletedView({
   download,
   locale,
   isClosing,
+  onOpenMain,
   onOpenFile,
   onOpenFolder,
   onClose,
@@ -1156,6 +1349,7 @@ function MiniCompletedView({
   download: DownloadItem_Serialize;
   locale: string;
   isClosing: boolean;
+  onOpenMain: () => void;
   onOpenFile: () => void;
   onOpenFolder: () => void;
   onClose: () => void;
@@ -1218,7 +1412,20 @@ function MiniCompletedView({
           <span>{t("settings.closeAction")}</span>
         </Button>
 
-        <div className="flex items-center gap-gutter-sm">
+        <div className="flex items-center gap-gutter-xs">
+          <Tooltip content={t("mini.showMain")} placement="top">
+            <Button
+              data-testid="mini-enter-main-btn"
+              variant="secondary"
+              size="sm"
+              className="h-8 w-8 p-0 shrink-0"
+              isDisabled={isClosing}
+              aria-label={t("mini.showMain")}
+              onPress={onOpenMain}
+            >
+              <IconKeyboardReturn aria-hidden="true" className="w-4 h-4" />
+            </Button>
+          </Tooltip>
           <Button
             variant="secondary"
             size="sm"
@@ -1241,4 +1448,24 @@ function MiniCompletedView({
       </footer>
     </div>
   );
+}
+
+function extractParentDir(fullPath: string): string {
+  const trimmed = fullPath.trim();
+  if (!trimmed) return "";
+  const lastSep = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+  if (lastSep <= 0) return trimmed;
+  if (lastSep === 2 && /^[A-Za-z]:/.test(trimmed)) {
+    return trimmed.slice(0, 3);
+  }
+  return trimmed.slice(0, lastSep);
+}
+
+function extractFolderDisplayName(dirPath: string): string {
+  const clean = dirPath.trim().replace(/[\\/]+$/, "");
+  if (!clean) return "Downloads";
+  const lastSep = Math.max(clean.lastIndexOf("\\"), clean.lastIndexOf("/"));
+  if (lastSep === -1) return clean;
+  const tail = clean.slice(lastSep + 1);
+  return tail || clean;
 }

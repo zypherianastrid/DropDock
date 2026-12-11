@@ -53,6 +53,7 @@ import {
   ipcOpenDetectedMiniWindow,
   ipcOpenDownloadFile,
   ipcOpenDownloadFolder,
+  ipcOpenDownloadInMain,
   ipcParseUrlsBatch,
   ipcPauseAllDownloads,
   ipcPauseDownload,
@@ -80,6 +81,7 @@ import {
   ipcStartDownload,
   ipcStartQueueNow,
   ipcStartTorrent,
+  ipcUpdateDownloadDestination,
   ipcUpdateLibrary,
   ipcUpdateSettings,
   ipcUpdateTorrentFiles,
@@ -244,6 +246,12 @@ export interface AppStoreState {
     id?: string | null;
     category?: Category | null;
   }) => Promise<void>;
+  openDownloadInMain: (id?: string | null) => Promise<void>;
+  updateDownloadDestination: (
+    id: string,
+    category: Category,
+    saveDir: string,
+  ) => Promise<DownloadItem_Serialize>;
   getDownloadDetail: (id: string) => Promise<DownloadDetail_Serialize | null>;
   selectLibrary: (id: string) => Promise<void>;
   createLibrary: (input: CreateLibraryInput) => Promise<Library>;
@@ -511,6 +519,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       ...opts,
       libraryId: get().activeLibraryId,
     });
+  },
+
+  openDownloadInMain: async (id) => {
+    await ipcOpenDownloadInMain(id);
+  },
+
+  updateDownloadDestination: async (id, category, saveDir) => {
+    const updated = await ipcUpdateDownloadDestination(id, category, saveDir);
+    set((state) => ({
+      downloads: state.downloads.map((d) => (d.id === id ? updated : d)),
+    }));
+    await get().refreshSnapshot();
+    return updated;
   },
 
   getDownloadDetail: async (id) => ipcGetDownloadDetail(id),

@@ -253,7 +253,7 @@ pub fn interpolate_rect(from: MiniRect, to: MiniRect, progress: f64) -> MiniRect
 fn mini_dimensions_for_mode(mode: MiniWindowMode) -> (f64, f64) {
     match mode {
         MiniWindowMode::Detected => (468.0, 424.0),
-        MiniWindowMode::Progress => (468.0, 520.0),
+        MiniWindowMode::Progress => (468.0, 564.0),
         MiniWindowMode::Completed => (448.0, 288.0),
     }
 }
@@ -813,6 +813,27 @@ pub fn open_mini_window_for_completion(app: &AppHandle, item: DownloadItem) {
         return;
     }
     publish_mini_state(app, &next_state);
+}
+
+/// Updates the cached download item inside mini window state immediately after user edits (e.g. category/folder).
+pub fn update_tracked_download_if_open(app: &AppHandle, updated: &DownloadItem) {
+    let state = app.state::<AppState>();
+    let next_snapshot = {
+        let Ok(mut guard) = state.mini_state.lock() else {
+            return;
+        };
+        let Some(ref mut current) = *guard else {
+            return;
+        };
+        if current.download_id.as_deref() != Some(updated.id.as_str()) {
+            return;
+        }
+        current.download = Some(updated.clone());
+        current.clone()
+    };
+    if app.get_webview_window(MINI_WINDOW_LABEL).is_some() {
+        let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-state", &next_snapshot);
+    }
 }
 
 /// Pushes an updated snapshot of the currently tracked download to the open mini window if in progress mode.

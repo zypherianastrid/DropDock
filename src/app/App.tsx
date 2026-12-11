@@ -64,6 +64,7 @@ function AppRoutes({ metadata }: { metadata: AppMetadata }) {
     let disposed = false;
     let unlistenSettings: (() => void) | undefined;
     let unlistenUpdate: (() => void) | undefined;
+    let unlistenOpenDownload: (() => void) | undefined;
 
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
       if (disposed) return;
@@ -71,6 +72,14 @@ function AppRoutes({ metadata }: { metadata: AppMetadata }) {
         "dropdock://open-settings",
         () => {
           navigate("/settings");
+        },
+      );
+      unlistenOpenDownload = await listen<string>(
+        "dropdock://open-download",
+        (ev) => {
+          if (ev.payload) {
+            navigate(`/downloads/${ev.payload}`);
+          }
         },
       );
       unlistenUpdate = await listen<{ latestVersion?: string | null }>(
@@ -91,6 +100,7 @@ function AppRoutes({ metadata }: { metadata: AppMetadata }) {
     return () => {
       disposed = true;
       unlistenSettings?.();
+      unlistenOpenDownload?.();
       unlistenUpdate?.();
     };
   }, [navigate, t]);

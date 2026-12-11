@@ -1153,6 +1153,54 @@ impl DownloadManager {
         Ok(stored)
     }
 
+    /// Updates a non-completed download's category and final destination directory without interrupting streaming.
+    pub async fn update_download_destination(
+        &self,
+        id: &str,
+        category: Category,
+        save_dir: &str,
+    ) -> Result<DownloadItem, EngineError> {
+        let trimmed_dir = save_dir.trim();
+        if trimmed_dir.is_empty() {
+            return Err(EngineError::InvalidInput(
+                "destination directory cannot be empty".to_owned(),
+            ));
+        }
+        let Some(existing) = self.inner.db.get_download(id)? else {
+            return Err(EngineError::NotFound(format!("download '{id}' not found")));
+        };
+        if existing.status == DownloadStatus::Completed {
+            return Err(EngineError::Conflict(
+                "cannot relocate a completed download from active destination controls".to_owned(),
+            ));
+        }
+
+        let target_dir = PathBuf::from(trimmed_dir);
+        let candidate = target_dir.join(&existing.filename);
+        let next_save_path = if candidate == Path::new(&existing.save_path) {
+            candidate
+        } else {
+            deduplicate_path(&target_dir, &existing.filename)
+        };
+        let next_save_path_str = next_save_path.to_string_lossy().into_owned();
+
+        self.inner
+            .db
+            .update_download_destination(id, category, &next_save_path_str)?;
+        self.notify_snapshot();
+        self.inner
+            .db
+            .get_download(id)?
+            .ok_or_else(|| EngineError::NotFound(format!("download '{id}' not found")))
+    }
+
+    fn sync_destination_from_db(&self, item: &mut DownloadItem) {
+        if let Ok(Some(latest)) = self.inner.db.get_download(&item.id) {
+            item.category = latest.category;
+            item.save_path = latest.save_path;
+        }
+    }
+
     /// Runs manual checksum verification (`SHA-256`, `SHA-1`, `MD5`, `CRC32`) on a completed download and updates DB state.
     pub async fn verify_download_checksum(
         &self,
@@ -1317,6 +1365,7 @@ impl DownloadManager {
         let req_headers = extract_request_headers(&item);
 
         // Transition to Probing
+        self.sync_destination_from_db(&mut item);
         item.status = DownloadStatus::Probing;
         item.error_message = None;
         item.updated_at = Utc::now().timestamp_millis();
@@ -1351,6 +1400,9 @@ impl DownloadManager {
         {
             item.expected_sha256 = Some(hdr_sha.clone());
         }
+
+        // Re-sync destination in case the user changed Save To / Category while probing
+        self.sync_destination_from_db(&mut item);
 
         // Resolve final save_path and .part temp_path on initial start; keep existing paths on resume
         let save_dir = Path::new(&item.save_path)
@@ -1533,6 +1585,7 @@ impl DownloadManager {
         connection_budget: u8,
         cancel: &CancellationToken,
     ) -> PhaseOutcome {
+        self.sync_destination_from_db(item);
         item.status = DownloadStatus::Downloading;
         item.updated_at = Utc::now().timestamp_millis();
         let _ = self.inner.db.upsert_download(item.clone());
@@ -1759,6 +1812,7 @@ impl DownloadManager {
         _segments: &[SegmentItem],
         final_url: &str,
     ) {
+        self.sync_destination_from_db(item);
         item.status = DownloadStatus::Finalizing;
         item.speed_bytes_per_sec = 0;
         item.updated_at = Utc::now().timestamp_millis();
@@ -1903,6 +1957,7 @@ impl DownloadManager {
     }
 
     fn pause_transfer_state(&self, item: &mut DownloadItem, reason: Option<String>) {
+        self.sync_destination_from_db(item);
         item.status = DownloadStatus::Paused;
         item.speed_bytes_per_sec = 0;
         item.error_message = reason;
@@ -1913,6 +1968,7 @@ impl DownloadManager {
     }
 
     fn fail_transfer(&self, item: &mut DownloadItem, reason: String) {
+        self.sync_destination_from_db(item);
         item.status = DownloadStatus::Failed;
         item.speed_bytes_per_sec = 0;
         item.error_message = Some(reason);
@@ -2506,6 +2562,96 @@ mod tests {
             .await
             .expect("remove");
         assert_eq!(removed, 1);
+
+        manager.inner.shutdown_supervisor.cancel();
+        db.shutdown().expect("shutdown");
+    }
+
+    #[tokio::test]
+    async fn update_download_destination_updates_category_and_save_path_without_resetting_progress()
+    {
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = DbConfig {
+            db_path: tmp.path().join("dropdock.db"),
+            default_downloads_dir: tmp.path().join("Downloads"),
+            default_cache_dir: tmp.path().join("Cache"),
+        };
+        let (db, _) = DbHandle::open(cfg).expect("open db");
+        let manager = DownloadManager::new_with_torrent_config(
+            db.clone(),
+            tokio::runtime::Handle::current(),
+            TorrentSessionConfig {
+                session_dir: tmp.path().join("Cache").join("torrent_session"),
+                default_downloads_dir: tmp.path().join("Downloads"),
+                enable_dht: false,
+                enable_trackers: false,
+                enable_lsd: false,
+            },
+        );
+
+        let initial_dir = tmp.path().join("Downloads").join("Archives");
+        let target_dir = tmp.path().join("CustomMedia");
+        std::fs::create_dir_all(&initial_dir).expect("init dir");
+        std::fs::create_dir_all(&target_dir).expect("target dir");
+
+        let seeded = DownloadItem {
+            id: "dl-relocate-1".to_owned(),
+            library_id: "default".to_owned(),
+            url: "https://example.org/movie.mp4".to_owned(),
+            final_url: None,
+            filename: "movie.mp4".to_owned(),
+            save_path: initial_dir.join("movie.mp4").to_string_lossy().into_owned(),
+            temp_path: Some(
+                tmp.path()
+                    .join("Cache")
+                    .join("dl-relocate-1.dropdock.part")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            category: Category::Compressed,
+            status: DownloadStatus::Downloading,
+            total_bytes: Some(1_000_000),
+            downloaded_bytes: 250_000,
+            speed_bytes_per_sec: 50_000,
+            resumable: true,
+            etag: None,
+            last_modified: None,
+            mime_type: None,
+            referrer: None,
+            user_agent: None,
+            headers_json: "{}".to_owned(),
+            expected_sha256: None,
+            verified_hash: None,
+            integrity_status: IntegrityStatus::None,
+            error_message: None,
+            priority: 0,
+            max_connections: 8,
+            scheduled_for: None,
+            completed_at: None,
+            created_at: 1000,
+            updated_at: 1000,
+            source_kind: TransferSourceKind::Http,
+            torrent_info_hash: None,
+            torrent_files_json: None,
+        };
+        db.upsert_download(seeded).expect("seed download");
+
+        let updated = manager
+            .update_download_destination(
+                "dl-relocate-1",
+                Category::Media,
+                &target_dir.to_string_lossy(),
+            )
+            .await
+            .expect("update destination");
+
+        assert_eq!(updated.category, Category::Media);
+        assert_eq!(
+            PathBuf::from(&updated.save_path),
+            target_dir.join("movie.mp4")
+        );
+        assert_eq!(updated.downloaded_bytes, 250_000);
+        assert!(updated.temp_path.is_some());
 
         manager.inner.shutdown_supervisor.cancel();
         db.shutdown().expect("shutdown");

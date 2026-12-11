@@ -304,6 +304,15 @@ pub fn open_detected_mini_window(app: tauri::AppHandle, url: String) -> Result<(
 }
 
 #[tauri::command]
+pub fn open_download_in_main(app: tauri::AppHandle, id: Option<String>) -> Result<(), String> {
+    crate::tray::restore_main_window(&app);
+    if let Some(download_id) = id {
+        let _ = app.emit_to("main", "dropdock://open-download", download_id);
+    }
+    crate::mini_window::hide_mini_window_smooth(&app)
+}
+
+#[tauri::command]
 pub fn dismiss_mini_window(
     app: tauri::AppHandle,
     _window: tauri::WebviewWindow,
@@ -988,6 +997,24 @@ pub async fn refresh_download_url(
 }
 
 #[tauri::command]
+pub async fn update_download_destination(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    id: String,
+    category: Category,
+    save_dir: String,
+) -> Result<DownloadItem, String> {
+    let updated = state
+        .manager
+        .update_download_destination(&id, category, &save_dir)
+        .await
+        .map_err(|err| err.to_string())?;
+    crate::mini_window::update_tracked_download_if_open(&app, &updated);
+    state.publish_snapshot();
+    Ok(updated)
+}
+
+#[tauri::command]
 pub fn open_download_file(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
     let item = state
         .db
@@ -1295,8 +1322,10 @@ pub fn build_specta_builder() -> Builder<tauri::Wry> {
             get_pending_detected_download,
             get_mini_window_state,
             open_detected_mini_window,
+            open_download_in_main,
             dismiss_mini_window,
             accept_detected_download,
+            update_download_destination,
             subscribe_engine_snapshot,
             get_snapshot,
             list_libraries,
