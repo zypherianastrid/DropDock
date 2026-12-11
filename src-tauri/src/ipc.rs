@@ -247,6 +247,7 @@ pub async fn pick_folder(
             }
         }
     }
+    let _blur_guard = crate::mini_window::suppress_mini_blur_guard();
     let (tx, rx) = tokio::sync::oneshot::channel();
     dialog.pick_folder(move |selected| {
         let _ = tx.send(selected.map(|path| path.to_string()));

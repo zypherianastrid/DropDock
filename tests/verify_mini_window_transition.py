@@ -174,53 +174,71 @@ def main() -> int:
             assert reduced_info["transform"] == "none", reduced_info
             assert reduced_info["transitionProperty"] == "opacity", reduced_info
 
-            # 5) Verify MiniProgressView (468x540, 32 segments, failed banner) has NO outer scrollbar,
-            #    keeps inner segment scrollbar, and has >= 20px bottom padding below footer buttons
+            # 5) Verify MiniProgressView (468x520, 32 active segments) has NO outer scrollbar,
+            #    explicit inner pb-2 breathing room, pointer-events: none header brand drag target,
+            #    and >= 24px bottom padding
             page.emulate_media(reduced_motion="no-preference")
-            page.set_viewport_size({"width": 468, "height": 540})
+            page.set_viewport_size({"width": 468, "height": 520})
             page.evaluate(
                 """() => {
                   const key = "dropdock-preview-engine-v1";
                   const cur = JSON.parse(localStorage.getItem(key) || "{}");
                   const now = Date.now();
-                  cur.downloads = [
-                    ...(cur.downloads || []),
-                    {
-                      id: "dl-mini-progress-32",
-                      libraryId: "default",
-                      url: "https://pixeldrain.com/api/file/gvwaj7br?download",
-                      finalUrl: null,
-                      filename: "Otakudesu.io_KNMT.S2--10_1080p.mp4",
-                      savePath: "C:\\\\Users\\\\DropDock\\\\Downloads\\\\Video\\\\Otakudesu.io_KNMT.S2--10_1080p.mp4",
-                      tempPath: null,
-                      category: "media",
-                      status: "failed",
-                      totalBytes: 230659305,
-                      downloadedBytes: 123000,
-                      speedBytesPerSec: 0,
-                      resumable: true,
-                      etag: null,
-                      lastModified: null,
-                      mimeType: "video/mp4",
-                      referrer: null,
-                      userAgent: null,
-                      headersJson: "{}",
-                      expectedSha256: null,
-                      verifiedHash: null,
-                      integrityStatus: "none",
-                      errorMessage: "io error: HTTP error status 403: Forbidden",
-                      priority: 0,
-                      maxConnections: 32,
-                      scheduledFor: null,
-                      completedAt: null,
-                      createdAt: now - 5000,
-                      updatedAt: now,
-                      sourceKind: "http",
-                      torrentInfoHash: null,
-                      torrentFilesJson: null,
-                    },
-                  ];
-                  cur.settings = { ...(cur.settings || {}), theme: "light" };
+                  const segs = Array.from({ length: 32 }, (_, i) => ({
+                    id: i,
+                    downloadId: "dl-mini-progress-32",
+                    segmentIndex: i,
+                    startByte: i * 16000000,
+                    endByte: (i + 1) * 16000000 - 1,
+                    downloadedBytes: 600000,
+                    status: "active",
+                    speedBytesPerSec: 128000,
+                    errorMessage: null,
+                  }));
+                  const item = {
+                    id: "dl-mini-progress-32",
+                    libraryId: "default",
+                    url: "https://dl.example.com/Forza.rar",
+                    finalUrl: null,
+                    filename: "Forza_Horizon_4_--_fitgirl-repacks.site_--_.rar",
+                    savePath: "C:\\\\Users\\\\DropDock\\\\Downloads\\\\Compressed\\\\Forza.rar",
+                    tempPath: null,
+                    category: "compressed",
+                    status: "downloading",
+                    totalBytes: 524288000,
+                    downloadedBytes: 19200000,
+                    speedBytesPerSec: 3670016,
+                    resumable: true,
+                    etag: null,
+                    lastModified: null,
+                    mimeType: "application/x-rar-compressed",
+                    referrer: null,
+                    userAgent: null,
+                    headersJson: "{}",
+                    expectedSha256: null,
+                    verifiedHash: null,
+                    integrityStatus: "none",
+                    errorMessage: null,
+                    priority: 0,
+                    maxConnections: 32,
+                    scheduledFor: null,
+                    completedAt: null,
+                    createdAt: now - 5000,
+                    updatedAt: now,
+                    sourceKind: "http",
+                    torrentInfoHash: null,
+                    torrentFilesJson: null,
+                  };
+                  cur.downloads = [...(cur.downloads || []), item];
+                  cur.segments = { ...(cur.segments || {}), "dl-mini-progress-32": segs };
+                  cur.miniState = {
+                    mode: "progress",
+                    detected: null,
+                    downloadId: "dl-mini-progress-32",
+                    download: item,
+                    segments: segs,
+                  };
+                  cur.settings = { ...(cur.settings || {}), theme: "dark" };
                   localStorage.setItem(key, JSON.stringify(cur));
                 }"""
             )
@@ -230,25 +248,39 @@ def main() -> int:
             )
             progress_body = page.get_by_test_id("mini-progress-body")
             progress_body.wait_for()
+            page.get_by_test_id("mini-segments-scroll").wait_for()
             page.wait_for_timeout(260)
             layout_metrics = progress_body.evaluate(
                 """(body) => {
                   const footer = body.querySelector("footer");
+                  const sec = body.querySelector("section");
                   const segScroll = body.querySelector('[data-testid="mini-segments-scroll"]');
+                  const brand = document.querySelector('[data-testid="mini-header-brand"]');
                   const bodyRect = body.getBoundingClientRect();
                   const footerRect = footer ? footer.getBoundingClientRect() : null;
+                  const secRect = sec ? sec.getBoundingClientRect() : null;
+                  const scrollRect = segScroll ? segScroll.getBoundingClientRect() : null;
                   return {
                     bodyOverflowY: getComputedStyle(body).overflowY,
                     bodyScrollHeight: body.scrollHeight,
                     bodyClientHeight: body.clientHeight,
                     bottomPaddingPx: footerRect ? Math.round(bodyRect.bottom - footerRect.bottom) : 0,
+                    innerGapPx: secRect && scrollRect ? Math.round(secRect.bottom - scrollRect.bottom) : 0,
+                    footerGapPx: footerRect && secRect ? Math.round(footerRect.top - secRect.bottom) : 0,
+                    idealWindowHeight: footerRect ? Math.ceil(footerRect.bottom + 24) : 0,
                     segHasScroll: segScroll ? segScroll.scrollHeight > segScroll.clientHeight : null,
+                    brandPointerEvents: brand ? getComputedStyle(brand).pointerEvents : null,
                   };
                 }"""
             )
+            print("MINI_PROGRESS_METRICS:", layout_metrics)
             assert layout_metrics["bodyOverflowY"] == "hidden", layout_metrics
             assert layout_metrics["bodyScrollHeight"] <= layout_metrics["bodyClientHeight"], layout_metrics
-            assert layout_metrics["bottomPaddingPx"] >= 20, layout_metrics
+            assert 6 <= layout_metrics["innerGapPx"] <= 12, layout_metrics
+            assert layout_metrics["footerGapPx"] <= 20, layout_metrics
+            assert layout_metrics["bottomPaddingPx"] >= 24, layout_metrics
+            assert layout_metrics["segHasScroll"] is True, layout_metrics
+            assert layout_metrics["brandPointerEvents"] == "none", layout_metrics
             page.screenshot(path=str(SHOT_DIR / "mini-progress-clean.png"))
 
             # 6) Verify Settings tab displays updated v1.2.0 in Updates & About cards

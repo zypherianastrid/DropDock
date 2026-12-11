@@ -190,8 +190,8 @@ pub fn run() -> anyhow::Result<()> {
                 .with_denylist(&["mini"])
                 .build(),
         )
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 let state = window.state::<AppState>();
                 if window.label() == "main" {
                     if state.run_in_background.load(Ordering::Relaxed) {
@@ -213,6 +213,15 @@ pub fn run() -> anyhow::Result<()> {
                     let _ = mini_window::hide_mini_window_smooth(window.app_handle());
                 }
             }
+            WindowEvent::Focused(false) => {
+                let state = window.state::<AppState>();
+                if window.label() == mini_window::MINI_WINDOW_LABEL
+                    && !state.allow_exit.load(Ordering::Relaxed)
+                {
+                    mini_window::handle_mini_window_blur(window.app_handle());
+                }
+            }
+            _ => {}
         })
         .invoke_handler(specta_builder.invoke_handler())
         .build(tauri::generate_context!())

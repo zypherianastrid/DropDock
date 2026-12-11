@@ -225,6 +225,14 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
     expect(body.className).toContain("overflow-hidden");
     expect(body.className).not.toContain("overflow-auto");
     expect(body.className).toContain("pb-gutter-xl");
+
+    const segSection = screen.getByLabelText("Segment Connections");
+    expect(segSection.className).not.toContain("flex-1");
+    expect(segSection.className).toContain("flex-initial");
+    expect(segSection.className).toContain("pb-2");
+
+    const brandCluster = screen.getByTestId("mini-header-brand");
+    expect(brandCluster.className).toContain("pointer-events-none");
   });
 
   it("resets closing phase back to open immediately when window becomes visible again", async () => {

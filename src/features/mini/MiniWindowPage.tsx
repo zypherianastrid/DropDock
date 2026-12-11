@@ -586,9 +586,13 @@ export function MiniWindowPage() {
         data-tauri-drag-region
         className="h-9 pl-gutter-lg pr-0 bg-dd-surface-low border-b border-dd-border flex items-center justify-between shrink-0"
       >
-        <div data-tauri-drag-region className="flex items-center gap-gutter-sm">
+        <div
+          data-tauri-drag-region
+          data-testid="mini-header-brand"
+          className="flex-1 min-w-0 h-full flex items-center gap-gutter-sm pointer-events-none select-none"
+        >
           <DropDockMark className="w-4 h-4 shrink-0" />
-          <span className="font-title text-title-sm text-dd-text">
+          <span className="font-title text-title-sm text-dd-text truncate">
             {headerTitle}
           </span>
         </div>
@@ -776,7 +780,7 @@ export function MiniWindowPage() {
             </div>
 
             {/* Action Footer */}
-            <footer className="flex items-center justify-between gap-gutter-sm pt-gutter-xs">
+            <footer className="flex items-center justify-between gap-gutter-sm pt-gutter-xs pb-1">
               <Button
                 variant="secondary"
                 size="sm"
@@ -959,9 +963,9 @@ function MiniProgressView({
 
       <section
         aria-label={t("downloads.detail.segmentConnections")}
-        className="flex-1 min-h-0 flex flex-col rounded-lg bg-dd-surface-low border border-dd-border overflow-hidden"
+        className="flex-initial min-h-0 flex flex-col rounded-lg bg-dd-surface-low border border-dd-border overflow-hidden pb-2"
       >
-        <div className="flex items-center justify-between gap-gutter-sm px-gutter-md py-1.5 border-b border-dd-border">
+        <div className="shrink-0 flex items-center justify-between gap-gutter-sm px-gutter-md py-1.5 border-b border-dd-border">
           <span className="font-label text-label-sm text-dd-text">
             {t("downloads.detail.segmentConnections")}
           </span>
@@ -972,7 +976,7 @@ function MiniProgressView({
 
         {segments.length > 0 ? (
           <>
-            <div className="px-gutter-md py-1.5 border-b border-dd-border/70">
+            <div className="shrink-0 px-gutter-md py-1.5 border-b border-dd-border/70">
               <SegmentBar
                 segments={segmentSlices}
                 aria-label={t("downloads.detail.segmentConnections")}
@@ -1061,7 +1065,7 @@ function MiniProgressView({
         </p>
       ) : null}
 
-      <footer className="shrink-0 mt-auto flex items-center justify-between gap-gutter-sm pt-gutter-xs">
+      <footer className="shrink-0 flex items-center justify-between gap-gutter-sm pt-gutter-xs pb-1">
         <div className="flex items-center gap-gutter-xs">
           <Button
             variant="secondary"
@@ -1204,7 +1208,7 @@ function MiniCompletedView({
         value={download.savePath}
       />
 
-      <footer className="shrink-0 mt-auto flex items-center justify-between gap-gutter-sm pt-gutter-xs">
+      <footer className="shrink-0 flex items-center justify-between gap-gutter-sm pt-gutter-xs pb-1">
         <Button
           variant="secondary"
           size="sm"

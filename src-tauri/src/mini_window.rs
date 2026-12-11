@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -22,10 +22,88 @@ const MINI_CLOSE_DURATION_MS: u64 = 145;
 const MINI_RESIZE_DURATION_MS: u64 = 170;
 const MINI_FIRST_PAINT_TIMEOUT_MS: u64 = 220;
 const MINI_FRAME_INTERVAL_MS: u64 = 12;
+const MINI_BLUR_GRACE_MS: u64 = 320;
+const MINI_BLUR_DEBOUNCE_MS: u64 = 65;
 
 static MINI_GATE: LazyLock<MiniLifecycleGate> = LazyLock::new(MiniLifecycleGate::new);
 static MINI_DESIRED: LazyLock<Mutex<MiniDesiredPresentation>> =
     LazyLock::new(|| Mutex::new(MiniDesiredPresentation::default()));
+static MINI_OPENED_AT: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
+static MINI_BLUR_SUPPRESS_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// RAII guard suppressing outside-click auto-close while a modal OS dialog is open.
+pub struct MiniBlurSuppressionGuard;
+
+impl Drop for MiniBlurSuppressionGuard {
+    fn drop(&mut self) {
+        MINI_BLUR_SUPPRESS_COUNT.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Suppresses blur-triggered auto-close while an OS file/folder dialog owns focus.
+pub fn suppress_mini_blur_guard() -> MiniBlurSuppressionGuard {
+    MINI_BLUR_SUPPRESS_COUNT.fetch_add(1, Ordering::AcqRel);
+    MiniBlurSuppressionGuard
+}
+
+fn record_mini_opened_now() {
+    if let Ok(mut opened_at) = MINI_OPENED_AT.lock() {
+        *opened_at = Some(Instant::now());
+    }
+}
+
+pub fn should_auto_close_on_blur(
+    should_be_visible: bool,
+    is_visible: bool,
+    is_minimized: bool,
+    is_focused: bool,
+    blur_suppressed: bool,
+    opened_at: Option<Instant>,
+    now: Instant,
+) -> bool {
+    if !should_be_visible || !is_visible || is_minimized || is_focused || blur_suppressed {
+        return false;
+    }
+    if let Some(opened) = opened_at
+        && now.saturating_duration_since(opened) < Duration::from_millis(MINI_BLUR_GRACE_MS)
+    {
+        return false;
+    }
+    true
+}
+
+/// Auto-closes the mini window when clicking outside it, ignoring minimizes, dialogs, and initial focus settle.
+pub fn handle_mini_window_blur(app: &AppHandle) {
+    if !MINI_GATE.should_commit_show() || MINI_BLUR_SUPPRESS_COUNT.load(Ordering::Acquire) > 0 {
+        return;
+    }
+    let app_for_blur = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(MINI_BLUR_DEBOUNCE_MS));
+        if !MINI_GATE.should_commit_show() {
+            return;
+        }
+        let app_for_main = app_for_blur.clone();
+        let _ = app_for_blur.run_on_main_thread(move || {
+            let Some(win) = app_for_main.get_webview_window(MINI_WINDOW_LABEL) else {
+                return;
+            };
+            let opened_at = MINI_OPENED_AT.lock().ok().and_then(|guard| *guard);
+            let should_close = should_auto_close_on_blur(
+                MINI_GATE.should_commit_show(),
+                win.is_visible().unwrap_or(false),
+                win.is_minimized().unwrap_or(false),
+                win.is_focused().unwrap_or(false),
+                MINI_BLUR_SUPPRESS_COUNT.load(Ordering::Acquire) > 0,
+                opened_at,
+                Instant::now(),
+            );
+            if should_close {
+                let _ = hide_mini_window_smooth(&app_for_main);
+            }
+        });
+    });
+}
 
 /// Coordinates open/close/resize epochs so rapid calls never cancel a show into invisibility
 /// and a stale close timer can never hide a newly reopened mini window.
@@ -175,7 +253,7 @@ pub fn interpolate_rect(from: MiniRect, to: MiniRect, progress: f64) -> MiniRect
 fn mini_dimensions_for_mode(mode: MiniWindowMode) -> (f64, f64) {
     match mode {
         MiniWindowMode::Detected => (468.0, 424.0),
-        MiniWindowMode::Progress => (468.0, 540.0),
+        MiniWindowMode::Progress => (468.0, 520.0),
         MiniWindowMode::Completed => (448.0, 288.0),
     }
 }
@@ -343,6 +421,7 @@ fn present_mini_window_on_main_thread(app: &AppHandle) {
     let _ = win.set_always_on_top(true);
     let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
     let _ = win.show();
+    record_mini_opened_now();
     if desired.focus {
         let _ = win.set_focus();
     }
@@ -411,6 +490,7 @@ fn spawn_resize_animation(
             let _ = w.set_always_on_top(true);
             let _ = w.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
             let _ = w.show();
+            record_mini_opened_now();
             if desired.focus {
                 let _ = w.set_focus();
             }
@@ -705,7 +785,7 @@ pub fn open_mini_window_for_download(app: &AppHandle, download_id: String) -> Re
         app,
         "DropDock — Downloading",
         MiniWindowMode::Progress,
-        false,
+        true,
     )?;
     publish_mini_state(app, &next_state);
     Ok(())
@@ -1060,5 +1140,78 @@ mod tests {
         // 4. Starting a fresh close after open3 succeeds when matching its own epoch
         let close2 = gate.begin_close();
         assert!(gate.should_commit_hide(close2));
+    }
+
+    #[test]
+    fn auto_close_on_blur_triggers_only_for_genuine_outside_click() {
+        let now = Instant::now();
+        let long_ago = now.checked_sub(Duration::from_millis(600));
+        let just_now = Some(now);
+
+        // Genuine outside click on an open, visible, non-minimized mini window
+        assert!(should_auto_close_on_blur(
+            true,
+            true,
+            false,
+            false,
+            false,
+            long_ago,
+            now
+        ));
+
+        // Do NOT auto-close when minimized to taskbar
+        assert!(!should_auto_close_on_blur(
+            true,
+            true,
+            true,
+            false,
+            false,
+            long_ago,
+            now
+        ));
+
+        // Do NOT auto-close when OS file/folder dialog is open
+        assert!(!should_auto_close_on_blur(
+            true,
+            true,
+            false,
+            false,
+            true,
+            long_ago,
+            now
+        ));
+
+        // Do NOT auto-close if window regained focus before check ran
+        assert!(!should_auto_close_on_blur(
+            true,
+            true,
+            false,
+            true,
+            false,
+            long_ago,
+            now
+        ));
+
+        // Do NOT auto-close during initial 300ms open grace period
+        assert!(!should_auto_close_on_blur(
+            true,
+            true,
+            false,
+            false,
+            false,
+            just_now,
+            now
+        ));
+
+        // Do NOT auto-close if already hidden / closing
+        assert!(!should_auto_close_on_blur(
+            false,
+            false,
+            false,
+            false,
+            false,
+            long_ago,
+            now
+        ));
     }
 }
