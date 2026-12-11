@@ -95,15 +95,12 @@ export function MiniWindowPage() {
   const [editingPathInline, setEditingPathInline] = useState(false);
   const [rememberExtension, setRememberExtension] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [windowPhase, setWindowPhase] = useState<
-    "entering" | "open" | "closing"
-  >("open");
+  const [windowPhase, setWindowPhase] = useState<"open" | "closing">("open");
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const customDirEditedRef = useRef(false);
   const lastDetectedAtRef = useRef<number | null>(null);
   const closingRef = useRef(false);
-  const enterRafRef = useRef<number | null>(null);
 
   const activeLibrary = useMemo(
     () => libraries.find((l) => l.id === activeLibraryId) ?? libraries[0],
@@ -112,17 +109,13 @@ export function MiniWindowPage() {
 
   const replayOpenTransition = useCallback(() => {
     closingRef.current = false;
-    if (enterRafRef.current !== null) {
-      window.cancelAnimationFrame(enterRafRef.current);
-      enterRafRef.current = null;
+    setWindowPhase("open");
+    const el = shellRef.current;
+    if (el) {
+      el.classList.remove("dd-mini-shell--animate-enter");
+      void el.offsetWidth;
+      el.classList.add("dd-mini-shell--animate-enter");
     }
-    setWindowPhase("entering");
-    enterRafRef.current = window.requestAnimationFrame(() => {
-      enterRafRef.current = window.requestAnimationFrame(() => {
-        enterRafRef.current = null;
-        setWindowPhase("open");
-      });
-    });
   }, []);
 
   // Notify native backend after first paint so the initial mini window opens flash-free
@@ -133,14 +126,6 @@ export function MiniWindowPage() {
     });
     return () => {
       window.cancelAnimationFrame(rafId);
-    };
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (enterRafRef.current !== null) {
-        window.cancelAnimationFrame(enterRafRef.current);
-      }
     };
   }, []);
 
@@ -316,6 +301,39 @@ export function MiniWindowPage() {
     getPendingDetectedDownload,
     replayOpenTransition,
   ]);
+
+  // Recover immediately if WebView visibility/focus returns while a stale closing state was active
+  useEffect(() => {
+    const ensureVisibleState = () => {
+      if (document.hidden) return;
+      if (closingRef.current) {
+        closingRef.current = false;
+        setWindowPhase("open");
+      }
+      if (isTauriRuntime()) {
+        void ipcGetMiniWindowState().then((fresh) => {
+          if (!fresh) return;
+          setMiniState(fresh);
+          if (fresh.mode === "detected" && fresh.detected) {
+            setPayload(fresh.detected);
+            setCategory(fresh.detected.category);
+            if (!customDirEditedRef.current) {
+              setSaveDir(fresh.detected.saveDir);
+            }
+          } else {
+            setPayload(null);
+          }
+        });
+      }
+    };
+
+    document.addEventListener("visibilitychange", ensureVisibleState);
+    window.addEventListener("focus", ensureVisibleState);
+    return () => {
+      document.removeEventListener("visibilitychange", ensureVisibleState);
+      window.removeEventListener("focus", ensureVisibleState);
+    };
+  }, []);
 
   const trackedDownload: DownloadItem_Serialize | null = useMemo(() => {
     if (!miniState || miniState.mode === "detected") return null;
@@ -562,7 +580,7 @@ export function MiniWindowPage() {
       ref={shellRef}
       data-testid="mini-window-shell"
       data-mini-phase={windowPhase}
-      className="dd-mini-shell h-screen w-screen bg-dd-surface text-dd-text flex flex-col overflow-hidden"
+      className={`dd-mini-shell ${windowPhase === "open" ? "dd-mini-shell--animate-enter" : ""} h-screen w-screen bg-dd-surface text-dd-text flex flex-col overflow-hidden`}
     >
       <header
         data-tauri-drag-region

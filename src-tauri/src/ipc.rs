@@ -1107,7 +1107,7 @@ fn spawn_explorer_select(file_path: &Path) -> Result<(), String> {
             .raw_arg(raw_arg)
             .spawn()
             .map_err(|err| format!("Failed to reveal '{}': {err}", file_path.display()))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(windows))]
     {
@@ -1364,6 +1364,27 @@ pub fn build_specta_builder() -> Builder<tauri::Wry> {
         ])
 }
 
+/// Combines active HTTP segment count from SQLite with live BitTorrent peer connections
+/// in the currently selected library.
+pub fn compute_enriched_active_connections(snap: &EngineSnapshot) -> u32 {
+    let torrent_peers: u32 = snap
+        .downloads
+        .iter()
+        .filter(|dl| {
+            dl.library_id == snap.active_library_id
+                && dl.source_kind == engine::TransferSourceKind::Torrent
+                && dl.status == DownloadStatus::Downloading
+        })
+        .map(|dl| {
+            snap.torrent_stats
+                .get(&dl.id)
+                .map(|stats| stats.peers_connected)
+                .unwrap_or(0)
+        })
+        .sum();
+    snap.active_connections.saturating_add(torrent_peers)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1453,25 +1474,4 @@ mod tests {
         };
         assert_eq!(compute_enriched_active_connections(&snap), 31);
     }
-}
-
-/// Combines active HTTP segment count from SQLite with live BitTorrent peer connections
-/// in the currently selected library.
-pub fn compute_enriched_active_connections(snap: &EngineSnapshot) -> u32 {
-    let torrent_peers: u32 = snap
-        .downloads
-        .iter()
-        .filter(|dl| {
-            dl.library_id == snap.active_library_id
-                && dl.source_kind == engine::TransferSourceKind::Torrent
-                && dl.status == DownloadStatus::Downloading
-        })
-        .map(|dl| {
-            snap.torrent_stats
-                .get(&dl.id)
-                .map(|stats| stats.peers_connected)
-                .unwrap_or(0)
-        })
-        .sum();
-    snap.active_connections.saturating_add(torrent_peers)
 }

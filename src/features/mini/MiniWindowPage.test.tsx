@@ -226,4 +226,33 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
     expect(body.className).not.toContain("overflow-auto");
     expect(body.className).toContain("pb-gutter-xl");
   });
+
+  it("resets closing phase back to open immediately when window becomes visible again", async () => {
+    const dismissMiniWindow = vi
+      .fn()
+      .mockImplementation(() => new Promise<void>(() => {}));
+    renderCompletedMiniWindow({ dismissMiniWindow });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    const shell = screen.getByTestId("mini-window-shell");
+    expect(shell.getAttribute("data-mini-phase")).toBe("closing");
+
+    // Simulate OS window becoming visible/focused again while dismissMiniWindow is still pending
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      get: () => false,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    await waitFor(
+      () => {
+        expect(shell.getAttribute("data-mini-phase")).toBe("open");
+      },
+      { timeout: 250 },
+    );
+  });
 });

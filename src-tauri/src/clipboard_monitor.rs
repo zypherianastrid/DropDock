@@ -92,21 +92,25 @@ pub fn spawn_clipboard_listener(app: AppHandle) {
                     prev == &first_url && at.elapsed() < Duration::from_secs(10)
                 });
                 if !recently_seen {
-                    let state = ctx.app.state::<AppState>();
-                    let monitoring_enabled = state
-                        .db
-                        .get_settings()
-                        .map(|s| s.clipboard_monitoring)
-                        .unwrap_or(false);
+                    let monitoring_enabled = {
+                        let state = ctx.app.state::<AppState>();
+                        state
+                            .db
+                            .get_settings()
+                            .map(|s| s.clipboard_monitoring)
+                            .unwrap_or(false)
+                    };
                     if monitoring_enabled {
                         ctx.last_seen = Some((first_url.clone(), Instant::now()));
                         let app_clone = ctx.app.clone();
                         debug!(url = %first_url, "Detected downloadable URL via WM_CLIPBOARDUPDATE");
-                        if let Err(err) =
-                            open_mini_window_for_url(&app_clone, first_url, "clipboard")
-                        {
-                            warn!(error = %err, "Failed opening mini window from clipboard event");
-                        }
+                        app_clone.state::<AppState>().runtime_handle().spawn(async move {
+                            if let Err(err) =
+                                open_mini_window_for_url(&app_clone, first_url, "clipboard")
+                            {
+                                warn!(error = %err, "Failed opening mini window from clipboard event");
+                            }
+                        });
                     }
                 }
             }

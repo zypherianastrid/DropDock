@@ -318,35 +318,38 @@
 }
 
 /* Mini window compositor-only open/close/mode transitions */
+@keyframes dd-mini-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 .dd-mini-shell {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
   transform-origin: center top;
   transition:
-    opacity 200ms var(--ease-surface-enter),
-    transform 200ms var(--ease-surface-enter);
+    opacity 180ms var(--ease-surface-enter),
+    transform 180ms var(--ease-surface-enter);
   will-change: opacity, transform;
 }
 
-@starting-style {
-  .dd-mini-shell {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.985);
-  }
-}
-
-.dd-mini-shell[data-mini-phase="entering"] {
-  opacity: 0;
-  transform: translate3d(0, 8px, 0) scale(0.985);
-  transition: none;
+.dd-mini-shell--animate-enter {
+  animation: dd-mini-enter 200ms var(--ease-surface-enter) both;
 }
 
 .dd-mini-shell[data-mini-phase="closing"] {
+  animation: none;
   opacity: 0;
   transform: translate3d(0, 8px, 0) scale(0.985);
   transition:
-    opacity 150ms var(--ease-surface-exit),
-    transform 150ms var(--ease-surface-exit);
+    opacity 145ms var(--ease-surface-exit),
+    transform 145ms var(--ease-surface-exit);
   pointer-events: none;
 }
 
@@ -372,15 +375,17 @@
     transition: opacity 100ms var(--ease-surface-enter);
   }
 
+  .dd-mini-shell--animate-enter {
+    animation: none;
+  }
+
   @starting-style {
-    .dd-mini-shell,
     .dd-mini-stage {
       opacity: 0;
       transform: none;
     }
   }
 
-  .dd-mini-shell[data-mini-phase="entering"],
   .dd-mini-shell[data-mini-phase="closing"] {
     transform: none;
     transition: opacity 100ms var(--ease-surface-exit);

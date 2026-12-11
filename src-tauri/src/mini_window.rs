@@ -1,6 +1,6 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use engine::{
@@ -18,26 +18,85 @@ use tracing::warn;
 use crate::ipc::AppState;
 
 pub const MINI_WINDOW_LABEL: &str = "mini";
-const MINI_OPEN_DURATION_MS: u64 = 200;
-const MINI_CLOSE_DURATION_MS: u64 = 150;
-const MINI_RESIZE_DURATION_MS: u64 = 180;
-const MINI_FIRST_PAINT_TIMEOUT_MS: u64 = 280;
-const MINI_FRAME_INTERVAL_MS: u64 = 8;
-const MINI_OPEN_SLIDE_LOGICAL_PX: f64 = 10.0;
-const MINI_CLOSE_SLIDE_LOGICAL_PX: f64 = 8.0;
+const MINI_CLOSE_DURATION_MS: u64 = 145;
+const MINI_RESIZE_DURATION_MS: u64 = 170;
+const MINI_FIRST_PAINT_TIMEOUT_MS: u64 = 220;
+const MINI_FRAME_INTERVAL_MS: u64 = 12;
 
-static MINI_ANIM_SEQ: AtomicU64 = AtomicU64::new(0);
+static MINI_GATE: LazyLock<MiniLifecycleGate> = LazyLock::new(MiniLifecycleGate::new);
+static MINI_DESIRED: LazyLock<Mutex<MiniDesiredPresentation>> =
+    LazyLock::new(|| Mutex::new(MiniDesiredPresentation::default()));
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MiniTransitionKind {
-    Open,
-    Close,
+/// Coordinates open/close/resize epochs so rapid calls never cancel a show into invisibility
+/// and a stale close timer can never hide a newly reopened mini window.
+#[derive(Debug)]
+pub struct MiniLifecycleGate {
+    epoch: AtomicU64,
+    should_be_visible: AtomicBool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MiniTransitionFrame {
-    pub alpha: u8,
-    pub y: i32,
+impl MiniLifecycleGate {
+    pub const fn new() -> Self {
+        Self {
+            epoch: AtomicU64::new(0),
+            should_be_visible: AtomicBool::new(false),
+        }
+    }
+
+    pub fn begin_open(&self) -> u64 {
+        self.should_be_visible.store(true, Ordering::Release);
+        self.epoch.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn begin_close(&self) -> u64 {
+        self.should_be_visible.store(false, Ordering::Release);
+        self.epoch.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn current_epoch(&self) -> u64 {
+        self.epoch.load(Ordering::Acquire)
+    }
+
+    pub fn should_commit_show(&self) -> bool {
+        self.should_be_visible.load(Ordering::Acquire)
+    }
+
+    pub fn should_commit_hide(&self, close_epoch: u64) -> bool {
+        !self.should_be_visible.load(Ordering::Acquire)
+            && self.epoch.load(Ordering::Acquire) == close_epoch
+    }
+}
+
+#[derive(Debug, Clone)]
+struct MiniDesiredPresentation {
+    title: String,
+    mode: MiniWindowMode,
+    focus: bool,
+}
+
+impl Default for MiniDesiredPresentation {
+    fn default() -> Self {
+        Self {
+            title: "DropDock — Mini".to_owned(),
+            mode: MiniWindowMode::Detected,
+            focus: true,
+        }
+    }
+}
+
+fn update_desired_presentation(title: &str, mode: MiniWindowMode, focus: bool) {
+    if let Ok(mut guard) = MINI_DESIRED.lock() {
+        guard.title = title.to_owned();
+        guard.mode = mode;
+        guard.focus = focus;
+    }
+}
+
+fn read_desired_presentation() -> MiniDesiredPresentation {
+    MINI_DESIRED
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,14 +105,6 @@ pub struct MiniRect {
     pub y: i32,
     pub width: i32,
     pub height: i32,
-}
-
-fn begin_mini_animation(seq: &AtomicU64) -> u64 {
-    seq.fetch_add(1, Ordering::AcqRel) + 1
-}
-
-fn is_mini_animation_current(seq: &AtomicU64, token: u64) -> bool {
-    seq.load(Ordering::Acquire) == token
 }
 
 /// Returns whether the mini window should be omitted from the Windows taskbar.
@@ -108,34 +159,6 @@ pub fn ease_surface_cubic_bezier(progress: f64) -> f64 {
         u = (u - err / dx).clamp(0.0, 1.0);
     }
     sample_y(u).clamp(0.0, 1.0)
-}
-
-pub fn compute_transition_frame(
-    kind: MiniTransitionKind,
-    progress: f64,
-    anchor_y: i32,
-    scale: f64,
-) -> MiniTransitionFrame {
-    let eased = ease_surface_cubic_bezier(progress);
-    let safe_scale = scale.max(0.5);
-    match kind {
-        MiniTransitionKind::Open => {
-            let alpha = (eased * 255.0).round().clamp(0.0, 255.0) as u8;
-            let offset = ((1.0 - eased) * MINI_OPEN_SLIDE_LOGICAL_PX * safe_scale).round() as i32;
-            MiniTransitionFrame {
-                alpha,
-                y: anchor_y + offset,
-            }
-        }
-        MiniTransitionKind::Close => {
-            let alpha = ((1.0 - eased) * 255.0).round().clamp(0.0, 255.0) as u8;
-            let offset = (eased * MINI_CLOSE_SLIDE_LOGICAL_PX * safe_scale).round() as i32;
-            MiniTransitionFrame {
-                alpha,
-                y: anchor_y + offset,
-            }
-        }
-    }
 }
 
 pub fn interpolate_rect(from: MiniRect, to: MiniRect, progress: f64) -> MiniRect {
@@ -300,229 +323,55 @@ fn position_center(app: &AppHandle, win: &tauri::WebviewWindow, width: f64, heig
     }
 }
 
-#[cfg(windows)]
-mod win32_anim {
-    use std::ffi::c_void;
-
-    use windows::Win32::Foundation::{COLORREF, HWND, RECT};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongW, GetWindowRect, IsWindow, LWA_ALPHA, SPI_GETCLIENTAREAANIMATION,
-        SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetLayeredWindowAttributes, SetWindowLongW,
-        SetWindowPos, SystemParametersInfoW, WS_EX_LAYERED,
+fn present_mini_window_on_main_thread(app: &AppHandle) {
+    if !MINI_GATE.should_commit_show() {
+        return;
+    }
+    let Some(win) = app.get_webview_window(MINI_WINDOW_LABEL) else {
+        return;
     };
+    let desired = read_desired_presentation();
+    let (width, height) = mini_dimensions_for_mode(desired.mode);
 
-    use super::MiniRect;
-
-    pub fn raw_hwnd(win: &tauri::WebviewWindow) -> Option<isize> {
-        win.hwnd().ok().map(|h| h.0 as isize)
+    let _ = win.set_title(&desired.title);
+    // Always unminimize BEFORE sizing/positioning so Win32 never ignores geometry on an iconic HWND.
+    if win.is_minimized().unwrap_or(false) {
+        let _ = win.unminimize();
     }
-
-    pub fn animations_enabled() -> bool {
-        let mut enabled: i32 = 1;
-        let ok = unsafe {
-            SystemParametersInfoW(
-                SPI_GETCLIENTAREAANIMATION,
-                0,
-                Some((&mut enabled as *mut i32).cast::<c_void>()),
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-            )
-            .is_ok()
-        };
-        !ok || enabled != 0
+    let _ = win.set_size(Size::Logical(LogicalSize::new(width, height)));
+    position_center(app, &win, width, height);
+    let _ = win.set_always_on_top(true);
+    let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
+    let _ = win.show();
+    if desired.focus {
+        let _ = win.set_focus();
     }
-
-    pub fn is_valid(raw: isize) -> bool {
-        unsafe { IsWindow(Some(HWND(raw as *mut c_void))).as_bool() }
-    }
-
-    pub fn get_rect(raw: isize) -> Option<MiniRect> {
-        let mut rect = RECT::default();
-        let ok = unsafe { GetWindowRect(HWND(raw as *mut c_void), &mut rect).is_ok() };
-        if ok {
-            Some(MiniRect {
-                x: rect.left,
-                y: rect.top,
-                width: (rect.right - rect.left).max(1),
-                height: (rect.bottom - rect.top).max(1),
-            })
-        } else {
-            None
-        }
-    }
-
-    pub fn enable_layered_alpha(raw: isize, alpha: u8) -> bool {
-        let hwnd = HWND(raw as *mut c_void);
-        unsafe {
-            if !IsWindow(Some(hwnd)).as_bool() {
-                return false;
-            }
-            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-            let layered_bit = WS_EX_LAYERED.0 as i32;
-            if (ex & layered_bit) == 0 {
-                SetWindowLongW(hwnd, GWL_EXSTYLE, ex | layered_bit);
-            }
-            SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA).is_ok()
-        }
-    }
-
-    pub fn set_alpha(raw: isize, alpha: u8) -> bool {
-        let hwnd = HWND(raw as *mut c_void);
-        unsafe {
-            if !IsWindow(Some(hwnd)).as_bool() {
-                return false;
-            }
-            SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA).is_ok()
-        }
-    }
-
-    pub fn clear_layered_style(raw: isize) {
-        let hwnd = HWND(raw as *mut c_void);
-        unsafe {
-            if !IsWindow(Some(hwnd)).as_bool() {
-                return;
-            }
-            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
-            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-            let layered_bit = WS_EX_LAYERED.0 as i32;
-            if (ex & layered_bit) != 0 {
-                SetWindowLongW(hwnd, GWL_EXSTYLE, ex & !layered_bit);
-            }
-        }
-    }
-
-    pub fn move_window_no_activate(raw: isize, x: i32, y: i32) {
-        let hwnd = HWND(raw as *mut c_void);
-        unsafe {
-            if !IsWindow(Some(hwnd)).as_bool() {
-                return;
-            }
-            let _ = SetWindowPos(
-                hwnd,
-                None,
-                x,
-                y,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-            );
-        }
-    }
-
-    pub fn set_rect_no_activate(raw: isize, rect: MiniRect) {
-        let hwnd = HWND(raw as *mut c_void);
-        unsafe {
-            if !IsWindow(Some(hwnd)).as_bool() {
-                return;
-            }
-            let _ = SetWindowPos(
-                hwnd,
-                None,
-                rect.x,
-                rect.y,
-                rect.width,
-                rect.height,
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-            );
-        }
-    }
+    let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "opening");
 }
 
-fn spawn_open_animation(
+fn spawn_wait_ready_and_show(
     app: AppHandle,
-    win: tauri::WebviewWindow,
-    target_rect: MiniRect,
-    scale: f64,
-    focus: bool,
-    wait_ready: Option<Arc<(Mutex<bool>, Condvar)>>,
+    wait_ready: Arc<(Mutex<bool>, Condvar)>,
 ) {
-    let token = begin_mini_animation(&MINI_ANIM_SEQ);
     std::thread::spawn(move || {
-        if let Some(ready_pair) = wait_ready {
-            let (lock, cvar) = &*ready_pair;
-            if let Ok(guard) = lock.lock()
-                && !*guard
-            {
-                let _ = cvar.wait_timeout_while(
-                    guard,
-                    Duration::from_millis(MINI_FIRST_PAINT_TIMEOUT_MS),
-                    |ready| !*ready,
-                );
-            }
+        let (lock, cvar) = &*wait_ready;
+        if let Ok(guard) = lock.lock()
+            && !*guard
+        {
+            let _ = cvar.wait_timeout_while(
+                guard,
+                Duration::from_millis(MINI_FIRST_PAINT_TIMEOUT_MS),
+                |ready| !*ready,
+            );
         }
 
-        if !is_mini_animation_current(&MINI_ANIM_SEQ, token) {
+        if !MINI_GATE.should_commit_show() {
             return;
         }
-
-        #[cfg(windows)]
-        {
-            if let Some(raw) = win32_anim::raw_hwnd(&win) {
-                if !win32_anim::animations_enabled() {
-                    win32_anim::clear_layered_style(raw);
-                    let _ = win.unminimize();
-                    win32_anim::move_window_no_activate(raw, target_rect.x, target_rect.y);
-                    let _ = win.show();
-                    let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
-                    if focus {
-                        let _ = win.set_focus();
-                    }
-                    let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "opening");
-                    return;
-                }
-
-                let start_frame =
-                    compute_transition_frame(MiniTransitionKind::Open, 0.0, target_rect.y, scale);
-                let _ = win32_anim::enable_layered_alpha(raw, start_frame.alpha);
-                let _ = win.unminimize();
-                win32_anim::move_window_no_activate(raw, target_rect.x, start_frame.y);
-                let _ = win.show();
-                let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
-                if focus {
-                    let _ = win.set_focus();
-                }
-                let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "opening");
-
-                let started = Instant::now();
-                let duration = Duration::from_millis(MINI_OPEN_DURATION_MS);
-                loop {
-                    if !is_mini_animation_current(&MINI_ANIM_SEQ, token)
-                        || !win32_anim::is_valid(raw)
-                    {
-                        return;
-                    }
-                    let elapsed = started.elapsed();
-                    let progress =
-                        (elapsed.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
-                    let frame = compute_transition_frame(
-                        MiniTransitionKind::Open,
-                        progress,
-                        target_rect.y,
-                        scale,
-                    );
-                    let _ = win32_anim::set_alpha(raw, frame.alpha);
-                    win32_anim::move_window_no_activate(raw, target_rect.x, frame.y);
-                    if progress >= 1.0 {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(MINI_FRAME_INTERVAL_MS));
-                }
-
-                if is_mini_animation_current(&MINI_ANIM_SEQ, token) && win32_anim::is_valid(raw) {
-                    win32_anim::move_window_no_activate(raw, target_rect.x, target_rect.y);
-                    win32_anim::clear_layered_style(raw);
-                }
-                return;
-            }
-        }
-
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
-        if focus {
-            let _ = win.set_focus();
-        }
-        let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "opening");
+        let app_for_main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            present_mini_window_on_main_thread(&app_for_main);
+        });
     });
 }
 
@@ -530,56 +379,86 @@ fn spawn_resize_animation(
     app: AppHandle,
     win: tauri::WebviewWindow,
     target_rect: MiniRect,
-    width: f64,
-    height: f64,
-    focus: bool,
+    epoch: u64,
 ) {
-    let token = begin_mini_animation(&MINI_ANIM_SEQ);
-    std::thread::spawn(move || {
-        #[cfg(windows)]
-        {
-            if let Some(raw) = win32_anim::raw_hwnd(&win) {
-                win32_anim::clear_layered_style(raw);
-                if win32_anim::animations_enabled()
-                    && let Some(from_rect) = win32_anim::get_rect(raw)
-                    && from_rect != target_rect
-                {
-                    let started = Instant::now();
-                    let duration = Duration::from_millis(MINI_RESIZE_DURATION_MS);
-                    loop {
-                        if !is_mini_animation_current(&MINI_ANIM_SEQ, token)
-                            || !win32_anim::is_valid(raw)
-                        {
-                            return;
-                        }
-                        let progress = (started.elapsed().as_secs_f64() / duration.as_secs_f64())
-                            .clamp(0.0, 1.0);
-                        let step = interpolate_rect(from_rect, target_rect, progress);
-                        win32_anim::set_rect_no_activate(raw, step);
-                        if progress >= 1.0 {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(MINI_FRAME_INTERVAL_MS));
-                    }
-                }
-            }
-        }
+    let from_rect = win
+        .outer_position()
+        .ok()
+        .zip(win.outer_size().ok())
+        .map(|(pos, sz)| MiniRect {
+            x: pos.x,
+            y: pos.y,
+            width: i32::try_from(sz.width).unwrap_or(target_rect.width).max(1),
+            height: i32::try_from(sz.height).unwrap_or(target_rect.height).max(1),
+        });
 
-        if !is_mini_animation_current(&MINI_ANIM_SEQ, token) {
+    let Some(from_rect) = from_rect.filter(|r| *r != target_rect) else {
+        let app_for_main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            present_mini_window_on_main_thread(&app_for_main);
+        });
+        return;
+    };
+
+    let app_for_open = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if !MINI_GATE.should_commit_show() {
             return;
         }
-        let _ = win.set_size(Size::Logical(LogicalSize::new(width, height)));
-        position_center(&app, &win, width, height);
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
-        if focus {
-            let _ = win.set_focus();
+        if let Some(w) = app_for_open.get_webview_window(MINI_WINDOW_LABEL) {
+            let desired = read_desired_presentation();
+            let _ = w.set_title(&desired.title);
+            let _ = w.set_always_on_top(true);
+            let _ = w.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
+            let _ = w.show();
+            if desired.focus {
+                let _ = w.set_focus();
+            }
+        }
+        let _ = app_for_open.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "opening");
+    });
+
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let duration = Duration::from_millis(MINI_RESIZE_DURATION_MS);
+        loop {
+            if !MINI_GATE.should_commit_show() || MINI_GATE.current_epoch() != epoch {
+                return;
+            }
+            let progress =
+                (started.elapsed().as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
+            let step = interpolate_rect(from_rect, target_rect, progress);
+            let app_step = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if !MINI_GATE.should_commit_show() || MINI_GATE.current_epoch() != epoch {
+                    return;
+                }
+                if let Some(w) = app_step.get_webview_window(MINI_WINDOW_LABEL) {
+                    let _ = w.set_position(Position::Physical(PhysicalPosition::new(
+                        step.x, step.y,
+                    )));
+                    let _ = w.set_size(Size::Physical(tauri::PhysicalSize::new(
+                        u32::try_from(step.width).unwrap_or(468),
+                        u32::try_from(step.height).unwrap_or(424),
+                    )));
+                }
+            });
+            if progress >= 1.0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(MINI_FRAME_INTERVAL_MS));
+        }
+
+        if MINI_GATE.should_commit_show() && MINI_GATE.current_epoch() == epoch {
+            let app_final = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                present_mini_window_on_main_thread(&app_final);
+            });
         }
     });
 }
 
-/// Smoothly fades and glides the floating mini window out, then hides it for instant flash-free reuse.
+/// Smoothly fades out the floating mini window via CSS compositor and hides it on the main thread.
 pub fn hide_mini_window_smooth(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     if let Ok(mut pending) = state.pending_detected.lock() {
@@ -589,6 +468,7 @@ pub fn hide_mini_window_smooth(app: &AppHandle) -> Result<(), String> {
         *mini = None;
     }
 
+    let close_epoch = MINI_GATE.begin_close();
     let Some(win) = app.get_webview_window(MINI_WINDOW_LABEL) else {
         return Ok(());
     };
@@ -596,70 +476,34 @@ pub fn hide_mini_window_smooth(app: &AppHandle) -> Result<(), String> {
     let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "closing");
     let is_visible = win.is_visible().unwrap_or(false);
     let is_minimized = win.is_minimized().unwrap_or(false);
-    if !is_visible {
-        let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(false));
-        return Ok(());
-    }
-
-    let token = begin_mini_animation(&MINI_ANIM_SEQ);
     if !should_animate_mini_close(is_visible, is_minimized) {
-        let _ = win.hide();
-        let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(false));
+        let app_for_main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if MINI_GATE.should_commit_hide(close_epoch)
+                && let Some(w) = app_for_main.get_webview_window(MINI_WINDOW_LABEL)
+            {
+                let _ = w.hide();
+                let _ = w.set_skip_taskbar(mini_skip_taskbar_for_visibility(false));
+            }
+        });
         return Ok(());
     }
 
-    let scale = app
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .map_or(1.0, |m| m.scale_factor());
-
+    let app_clone = app.clone();
     std::thread::spawn(move || {
-        #[cfg(windows)]
-        {
-            if let Some(raw) = win32_anim::raw_hwnd(&win)
-                && win32_anim::animations_enabled()
-                && let Some(start_rect) = win32_anim::get_rect(raw)
+        std::thread::sleep(Duration::from_millis(MINI_CLOSE_DURATION_MS));
+        if !MINI_GATE.should_commit_hide(close_epoch) {
+            return;
+        }
+        let app_for_main = app_clone.clone();
+        let _ = app_clone.run_on_main_thread(move || {
+            if MINI_GATE.should_commit_hide(close_epoch)
+                && let Some(w) = app_for_main.get_webview_window(MINI_WINDOW_LABEL)
             {
-                let _ = win32_anim::enable_layered_alpha(raw, 255);
-                let started = Instant::now();
-                let duration = Duration::from_millis(MINI_CLOSE_DURATION_MS);
-                loop {
-                    if !is_mini_animation_current(&MINI_ANIM_SEQ, token)
-                        || !win32_anim::is_valid(raw)
-                    {
-                        return;
-                    }
-                    let progress =
-                        (started.elapsed().as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0);
-                    let frame = compute_transition_frame(
-                        MiniTransitionKind::Close,
-                        progress,
-                        start_rect.y,
-                        scale,
-                    );
-                    let _ = win32_anim::set_alpha(raw, frame.alpha);
-                    win32_anim::move_window_no_activate(raw, start_rect.x, frame.y);
-                    if progress >= 1.0 {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(MINI_FRAME_INTERVAL_MS));
-                }
-
-                if is_mini_animation_current(&MINI_ANIM_SEQ, token) && win32_anim::is_valid(raw) {
-                    let _ = win.hide();
-                    let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(false));
-                    win32_anim::move_window_no_activate(raw, start_rect.x, start_rect.y);
-                    win32_anim::clear_layered_style(raw);
-                }
-                return;
+                let _ = w.hide();
+                let _ = w.set_skip_taskbar(mini_skip_taskbar_for_visibility(false));
             }
-        }
-
-        if is_mini_animation_current(&MINI_ANIM_SEQ, token) {
-            let _ = win.hide();
-            let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(false));
-        }
+        });
     });
 
     Ok(())
@@ -671,19 +515,22 @@ fn ensure_and_show_mini_window(
     mode: MiniWindowMode,
     focus: bool,
 ) -> Result<(), String> {
+    let epoch = MINI_GATE.begin_open();
+    update_desired_presentation(title, mode, focus);
+
     let (width, height) = mini_dimensions_for_mode(mode);
-    let (target_rect, scale) = compute_centered_rect(app, width, height);
+    let (target_rect, _) = compute_centered_rect(app, width, height);
 
     if let Some(existing) = app.get_webview_window(MINI_WINDOW_LABEL) {
-        let _ = existing.set_title(title);
         let was_visible =
             existing.is_visible().unwrap_or(false) && !existing.is_minimized().unwrap_or(false);
         if was_visible {
-            spawn_resize_animation(app.clone(), existing, target_rect, width, height, focus);
+            spawn_resize_animation(app.clone(), existing, target_rect, epoch);
         } else {
-            let _ = existing.set_size(Size::Logical(LogicalSize::new(width, height)));
-            position_center(app, &existing, width, height);
-            spawn_open_animation(app.clone(), existing, target_rect, scale, focus, None);
+            let app_for_main = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                present_mini_window_on_main_thread(&app_for_main);
+            });
         }
         return Ok(());
     }
@@ -715,14 +562,7 @@ fn ensure_and_show_mini_window(
     .build()
     .map_err(|err| format!("failed to spawn mini window: {err}"))?;
     position_center(app, &win, width, height);
-    spawn_open_animation(
-        app.clone(),
-        win,
-        target_rect,
-        scale,
-        focus,
-        Some(ready_pair),
-    );
+    spawn_wait_ready_and_show(app.clone(), ready_pair);
     Ok(())
 }
 
@@ -772,25 +612,22 @@ pub fn restore_or_open_mini_window(app: &AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(MINI_WINDOW_LABEL)
         && existing.is_visible().unwrap_or(false)
     {
-        if existing.is_minimized().unwrap_or(false) {
-            let scale = app
-                .primary_monitor()
-                .ok()
-                .flatten()
-                .map_or(1.0, |m| m.scale_factor());
-            let (width, height) = mini_dimensions_for_mode(
-                app.state::<AppState>()
-                    .mini_state
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.as_ref().map(|s| s.mode))
-                    .unwrap_or(MiniWindowMode::Progress),
-            );
-            let (rect, _) = compute_centered_rect(app, width, height);
-            spawn_open_animation(app.clone(), existing, rect, scale, true, None);
-        } else {
-            let _ = existing.set_focus();
-        }
+        let _open_epoch = MINI_GATE.begin_open();
+        let current_mode = app
+            .state::<AppState>()
+            .mini_state
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.mode))
+            .unwrap_or(MiniWindowMode::Progress);
+        let current_title = existing
+            .title()
+            .unwrap_or_else(|_| "DropDock — Mini".to_owned());
+        update_desired_presentation(&current_title, current_mode, true);
+        let app_for_main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            present_mini_window_on_main_thread(&app_for_main);
+        });
         return Ok(());
     }
 
@@ -863,6 +700,7 @@ pub fn open_mini_window_for_download(app: &AppHandle, download_id: String) -> Re
         download: item,
         segments,
     };
+    publish_mini_state(app, &next_state);
     ensure_and_show_mini_window(
         app,
         "DropDock — Downloading",
@@ -884,6 +722,7 @@ pub fn open_mini_window_for_completion(app: &AppHandle, item: DownloadItem) {
         download: Some(item),
         segments,
     };
+    publish_mini_state(app, &next_state);
     if let Err(err) = ensure_and_show_mini_window(
         app,
         "DropDock — Download Complete",
@@ -901,7 +740,7 @@ pub fn sync_mini_window_progress(app: &AppHandle, downloads: &[DownloadItem]) {
     let Some(win) = app.get_webview_window(MINI_WINDOW_LABEL) else {
         return;
     };
-    if !win.is_visible().unwrap_or(false) {
+    if !win.is_visible().unwrap_or(false) && !MINI_GATE.should_commit_show() {
         return;
     }
     let state = app.state::<AppState>();
@@ -966,12 +805,6 @@ pub fn open_mini_window_for_url_with_hint(
         }
     }
 
-    ensure_and_show_mini_window(
-        app,
-        "DropDock — File Detected",
-        MiniWindowMode::Detected,
-        true,
-    )?;
     let initial_mini = MiniWindowState {
         mode: MiniWindowMode::Detected,
         detected: Some(initial.clone()),
@@ -979,6 +812,13 @@ pub fn open_mini_window_for_url_with_hint(
         download: None,
         segments: Vec::new(),
     };
+    publish_mini_state(app, &initial_mini);
+    ensure_and_show_mini_window(
+        app,
+        "DropDock — File Detected",
+        MiniWindowMode::Detected,
+        true,
+    )?;
     publish_mini_state(app, &initial_mini);
     if app.get_webview_window(MINI_WINDOW_LABEL).is_some() {
         let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://detected-download", &initial);
@@ -1167,27 +1007,6 @@ mod tests {
     }
 
     #[test]
-    fn open_and_close_transition_frames_glide_and_fade_smoothly() {
-        let open_start = compute_transition_frame(MiniTransitionKind::Open, 0.0, 200, 1.5);
-        let open_mid = compute_transition_frame(MiniTransitionKind::Open, 0.5, 200, 1.5);
-        let open_end = compute_transition_frame(MiniTransitionKind::Open, 1.0, 200, 1.5);
-
-        assert_eq!(open_start.alpha, 0);
-        assert_eq!(open_start.y, 215);
-        assert!(open_mid.alpha > 200 && open_mid.alpha < 255);
-        assert!(open_mid.y >= 200 && open_mid.y < 215);
-        assert_eq!(open_end.alpha, 255);
-        assert_eq!(open_end.y, 200);
-
-        let close_start = compute_transition_frame(MiniTransitionKind::Close, 0.0, 200, 1.0);
-        let close_end = compute_transition_frame(MiniTransitionKind::Close, 1.0, 200, 1.0);
-        assert_eq!(close_start.alpha, 255);
-        assert_eq!(close_start.y, 200);
-        assert_eq!(close_end.alpha, 0);
-        assert_eq!(close_end.y, 208);
-    }
-
-    #[test]
     fn resize_interpolation_and_animation_cancellation_work() {
         let from = MiniRect {
             x: 100,
@@ -1206,13 +1025,6 @@ mod tests {
         let mid = interpolate_rect(from, to, 0.5);
         assert!(mid.x > from.x && mid.x <= to.x);
         assert!(mid.height < from.height && mid.height >= to.height);
-
-        let seq = AtomicU64::new(0);
-        let tok1 = begin_mini_animation(&seq);
-        assert!(is_mini_animation_current(&seq, tok1));
-        let tok2 = begin_mini_animation(&seq);
-        assert!(!is_mini_animation_current(&seq, tok1));
-        assert!(is_mini_animation_current(&seq, tok2));
     }
 
     #[test]
@@ -1222,5 +1034,31 @@ mod tests {
         assert!(should_animate_mini_close(true, false));
         assert!(!should_animate_mini_close(true, true));
         assert!(!should_animate_mini_close(false, false));
+    }
+
+    #[test]
+    fn lifecycle_gate_never_drops_show_on_rapid_open_and_cancels_stale_hide() {
+        let gate = MiniLifecycleGate::new();
+
+        // 1. Opening sets should_be_visible=true; rapid second open bumps epoch without cancelling first show!
+        let open1 = gate.begin_open();
+        assert!(gate.should_commit_show());
+        let open2 = gate.begin_open();
+        assert!(open2 > open1);
+        assert!(gate.should_commit_show());
+
+        // 2. Closing sets should_be_visible=false and creates a close epoch
+        let close1 = gate.begin_close();
+        assert!(!gate.should_commit_show());
+        assert!(gate.should_commit_hide(close1));
+
+        // 3. Re-opening during the close transition immediately invalidates the pending hide!
+        let _open3 = gate.begin_open();
+        assert!(gate.should_commit_show());
+        assert!(!gate.should_commit_hide(close1));
+
+        // 4. Starting a fresh close after open3 succeeds when matching its own epoch
+        let close2 = gate.begin_close();
+        assert!(gate.should_commit_hide(close2));
     }
 }
