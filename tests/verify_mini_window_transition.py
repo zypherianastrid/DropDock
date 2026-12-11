@@ -142,6 +142,10 @@ def main() -> int:
 
             page.screenshot(path=str(SHOT_DIR / "mini-completed-open.png"))
             page.get_by_test_id("mini-enter-main-btn").wait_for()
+            footer_heights = page.evaluate(
+                """() => Array.from(document.querySelectorAll("footer button")).map((b) => Math.round(b.getBoundingClientRect().height))"""
+            )
+            assert footer_heights == [32, 32, 32, 32], f"Expected uniform 32px footer buttons, got {footer_heights}"
 
             # 2) Click "Open Folder" (opens in File Explorer) -> mini window auto-closes smoothly
             page.get_by_role("button", name="Open Folder").click()
@@ -301,11 +305,11 @@ def main() -> int:
             assert layout_metrics["hasEnterBtn"] is True, layout_metrics
             page.screenshot(path=str(SHOT_DIR / "mini-progress-clean.png"))
 
-            # 6) Verify Settings tab displays updated v1.2.0 in Updates & About cards
+            # 6) Verify Settings tab displays updated v1.2.1 in Updates & About cards
             page.set_viewport_size({"width": 1200, "height": 820})
             page.goto(f"{BASE_URL}/#/settings", wait_until="domcontentloaded")
             page.get_by_role("heading", name="Settings").wait_for()
-            page.get_by_text("v1.2.0").first.wait_for()
+            page.get_by_text("v1.2.1").first.wait_for()
 
             assert not console_errors, f"Console errors: {console_errors}"
             assert not page_errors, f"Page errors: {page_errors}"

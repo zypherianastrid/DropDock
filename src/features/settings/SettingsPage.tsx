@@ -174,7 +174,7 @@ export function SettingsPage() {
   ];
 
   return (
-    <div className="px-gutter-xs pt-gutter-xs pb-12 max-w-5xl flex flex-col gap-gutter-xl">
+    <div className="px-gutter-xs pt-gutter-xs pb-gutter-xs max-w-5xl flex flex-col gap-gutter-xl">
       <header className="flex flex-wrap items-center justify-between gap-gutter-md">
         <div>
           <h1 className="font-heading text-heading-lg text-dd-text">

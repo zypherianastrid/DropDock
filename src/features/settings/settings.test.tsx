@@ -249,4 +249,13 @@ describe("Settings & Rules (6-Tab Configuration)", () => {
       expect(useAppStore.getState().settings.autoScanDefender).toBe(true);
     });
   });
+
+  it("avoids oversized pb-12 bottom padding on Settings shell and page", async () => {
+    const { hook } = memoryLocation({ path: "/settings", record: true });
+    const { container } = render(<App locationHook={hook} />);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+    });
+    expect(container.querySelector(".pb-12")).toBeNull();
+  });
 });

@@ -672,7 +672,7 @@ export function ShellLayout({
 
         {/* Main Content with Route Transition & ErrorBoundary */}
         <ScrollArea className="flex-1 bg-dd-bg min-w-0 overflow-x-hidden">
-          <div className="p-gutter-md lg:p-gutter-xl pb-12 min-h-full min-w-0 w-full flex flex-col">
+          <div className="p-gutter-md lg:p-gutter-xl min-h-full min-w-0 w-full flex flex-col">
             <ErrorBoundary onReset={() => navigate("/active")}>
               <AnimatePresence mode="wait" initial={false}>
                 <m.main

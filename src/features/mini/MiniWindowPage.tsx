@@ -1389,8 +1389,11 @@ function MiniCompletedView({
             ) : null}
           </div>
         </div>
-        <Badge variant="success">
-          <IconCheckCircleOutline aria-hidden="true" className="w-3.5 h-3.5" />
+        <Badge variant="success" className="py-1.5 px-2.5">
+          <IconCheckCircleOutline
+            aria-hidden="true"
+            className="w-3.5 h-3.5 shrink-0"
+          />
           <span>{t(`downloads.integrity.${download.integrityStatus}`)}</span>
         </Badge>
       </div>
@@ -1406,6 +1409,7 @@ function MiniCompletedView({
         <Button
           variant="secondary"
           size="sm"
+          className="h-8 px-3 py-0 whitespace-nowrap"
           isDisabled={isClosing}
           onPress={onClose}
         >
@@ -1429,6 +1433,7 @@ function MiniCompletedView({
           <Button
             variant="secondary"
             size="sm"
+            className="h-8 px-3 py-0 whitespace-nowrap"
             isDisabled={isClosing}
             onPress={onOpenFolder}
           >
@@ -1438,6 +1443,7 @@ function MiniCompletedView({
           <Button
             variant="primary"
             size="sm"
+            className="h-8 px-3 py-0 whitespace-nowrap"
             isDisabled={isClosing}
             onPress={onOpenFile}
           >

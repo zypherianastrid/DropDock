@@ -3,7 +3,7 @@ import type { VariantProps } from "tailwind-variants";
 import { tv } from "./tv";
 
 const badgeStyles = tv({
-  base: "inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-sm font-label tabular-nums",
+  base: "inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-sm font-label tabular-nums whitespace-nowrap shrink-0",
   variants: {
     variant: {
       neutral: "bg-dd-surface-container text-dd-text-muted text-label-sm",

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "DropDock Download Manager",
   "short_name": "DropDock",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Hand off browser downloads, cookies, headers, and context menu links directly to DropDock.",
   "browser_specific_settings": {
     "gecko": {

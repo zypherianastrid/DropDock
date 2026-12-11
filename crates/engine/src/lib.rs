@@ -106,7 +106,7 @@ mod tests {
     fn engine_info_reports_workspace_version() {
         let info = engine_info();
         assert_eq!(info.name, "DropDock Engine");
-        assert_eq!(info.version, "1.2.0");
+        assert_eq!(info.version, "1.2.1");
     }
 
     #[test]

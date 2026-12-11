@@ -386,8 +386,19 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
     });
 
     const enterBtn = screen.getByTestId("mini-enter-main-btn");
+    const doneBtn = screen.getByRole("button", { name: "Done" });
     const openFolderBtn = screen.getByRole("button", { name: "Open Folder" });
+    const openFileBtn = screen.getByRole("button", { name: "Open File" });
+    const integrityBadge = screen
+      .getByText("SHA-256 Verified")
+      .closest("span.inline-flex");
+    expect(integrityBadge?.className).toContain("whitespace-nowrap");
+    expect(integrityBadge?.className).toContain("py-1.5");
+    expect(doneBtn.className).toContain("h-8");
+    expect(enterBtn.className).toContain("h-8");
     expect(enterBtn.className).toContain("w-9");
+    expect(openFolderBtn.className).toContain("h-8");
+    expect(openFileBtn.className).toContain("h-8");
     expect(enterBtn.querySelector("svg")?.getAttribute("class")).toContain(
       "w-5 h-5",
     );
