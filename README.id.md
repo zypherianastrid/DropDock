@@ -32,24 +32,82 @@
 
 ---
 
-## Daftar Isi
+## Navigasi &amp; Daftar Isi
 
-- [Apa itu DropDock?](#apa-itu-dropdock)
-- [Kelebihan DropDock Dibandingkan Aplikasi Lain](#kelebihan-dropdock-dibandingkan-aplikasi-lain)
-- [Penjelasan Lengkap Seluruh Fitur Beserta Screenshot](#penjelasan-lengkap-seluruh-fitur-beserta-screenshot)
-  - [1. Mesin Transfer HTTP Multi-Segmen Berbasis Rust](#1-mesin-transfer-http-multi-segmen-berbasis-rust)
-  - [2. Dukungan BitTorrent & Magnet Bawaan](#2-dukungan-bittorrent--magnet-bawaan)
-  - [3. Input URL Pintar, Batch Wildcard & Pustaka Terpisah](#3-input-url-pintar-batch-wildcard--pustaka-terpisah)
-  - [4. Kontrol Kecepatan, Throttle Panggilan Suara & Proxy](#4-kontrol-kecepatan-throttle-panggilan-suara--proxy)
-  - [5. Penjadwalan Otomatis, Proteksi Baterai & Aksi Daya Windows](#5-penjadwalan-otomatis-proteksi-baterai--aksi-daya-windows)
-  - [6. Rute File Otomatis & 140+ Ekstensi File](#6-rute-file-otomatis--140-ekstensi-file)
-  - [7. Keamanan, Verifikasi Checksum & Otomasi Pasca-Unduhan](#7-keamanan-verifikasi-checksum--otomasi-pasca-unduhan)
-  - [8. Mini Window Mengambang, System Tray & Nada Notifikasi](#8-mini-window-mengambang-system-tray--nada-notifikasi)
-  - [9. Integrasi Ekstensi Browser (MV3 & Native Messaging)](#9-integrasi-ekstensi-browser-mv3--native-messaging)
-  - [10. Antarmuka Modern, Tampilan Detail & Pintasan Keyboard](#10-antarmuka-modern-tampilan-detail--pintasan-keyboard)
-- [Arsitektur & Stack Teknologi](#arsitektur--stack-teknologi)
-- [Instalasi & Mulai Cepat](#instalasi--mulai-cepat)
-- [Pintasan Keyboard](#pintasan-keyboard)
+<p align="center">
+  <a href="#apa-itu-dropdock"><strong>Apa itu DropDock</strong></a> &nbsp;·&nbsp;
+  <a href="#kelebihan-dropdock-dibandingkan-aplikasi-lain"><strong>Perbandingan</strong></a> &nbsp;·&nbsp;
+  <a href="#penjelasan-lengkap-seluruh-fitur-beserta-screenshot"><strong>Fitur</strong></a> &nbsp;·&nbsp;
+  <a href="#arsitektur--stack-teknologi"><strong>Arsitektur</strong></a> &nbsp;·&nbsp;
+  <a href="#instalasi--mulai-cepat"><strong>Mulai Cepat</strong></a> &nbsp;·&nbsp;
+  <a href="#pintasan-keyboard"><strong>Pintasan</strong></a>
+</p>
+
+<details open>
+<summary><strong>Direktori Fitur Lengkap (01–10)</strong></summary>
+
+<table>
+  <thead>
+    <tr>
+      <th width="50%">Mesin Transfer &amp; Penangkapan Tautan (01–05)</th>
+      <th width="50%">Routing, Keamanan &amp; Antarmuka (06–10)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>
+        <code>01</code> <a href="#1-mesin-transfer-http-multi-segmen-berbasis-rust"><strong>Mesin HTTP Multi-Segmen Rust</strong></a><br />
+        <sub>32 thread, penulisan paralel, curi segmen &amp; refresh URL</sub>
+      </td>
+      <td>
+        <code>06</code> <a href="#6-rute-file-otomatis--140-ekstensi-file"><strong>Rute File Otomatis &amp; 140+ Ekstensi</strong></a><br />
+        <sub>Aturan prioritas, folder khusus &amp; Remember this path</sub>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <code>02</code> <a href="#2-dukungan-bittorrent--magnet-bawaan"><strong>BitTorrent &amp; Magnet Bawaan</strong></a><br />
+        <sub>Checklist file selektif, telemetri swarm &amp; batas upload</sub>
+      </td>
+      <td>
+        <code>07</code> <a href="#7-keamanan-verifikasi-checksum--otomasi-pasca-unduhan"><strong>Keamanan, Checksum &amp; Pasca-Unduh</strong></a><br />
+        <sub>SHA-256/MD5, uji ZIP, Windows Defender &amp; NTFS MOTW</sub>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <code>03</code> <a href="#3-link-grabber-bergaya-idm-input-url-pintar-batch-wildcard--pustaka-terpisah"><strong>Link Grabber, Wildcard &amp; Pustaka</strong></a><br />
+        <sub>Pemindai halaman, rentang batch, konfirmasi &amp; pustaka</sub>
+      </td>
+      <td>
+        <code>08</code> <a href="#8-mini-window-mengambang-system-tray--nada-notifikasi"><strong>Mini Window, Tray &amp; Notifikasi</strong></a><br />
+        <sub>Dialog Konfirmasi / Progres / Selesai &amp; pulih dari tray</sub>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <code>04</code> <a href="#4-kontrol-kecepatan-throttle-panggilan-suara--proxy"><strong>Kecepatan, Throttle Panggilan &amp; Proxy</strong></a><br />
+        <sub>Batas langsung, deteksi mikrofon WASAPI &amp; HTTP/SOCKS5</sub>
+      </td>
+      <td>
+        <code>09</code> <a href="#9-integrasi-ekstensi-browser-mv3--native-messaging"><strong>Ekstensi Browser (MV3)</strong></a><br />
+        <sub>Deteksi otomatis 7 browser melalui Native Messaging host</sub>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <code>05</code> <a href="#5-penjadwalan-otomatis-proteksi-baterai--aksi-daya-windows"><strong>Penjadwalan, Baterai &amp; Daya PC</strong></a><br />
+        <sub>Jadwal jam sepi, proteksi baterai &amp; aksi mati otomatis</sub>
+      </td>
+      <td>
+        <code>10</code> <a href="#10-antarmuka-modern-tampilan-detail--pintasan-keyboard"><strong>UI Desktop, Detail &amp; Auto-Update</strong></a><br />
+        <sub>Grafik kecepatan, tabel 5rb+ baris &amp; update Ed25519</sub>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+</details>
 
 ---
 

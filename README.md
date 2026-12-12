@@ -32,24 +32,82 @@
 
 ---
 
-## Table of Contents
+## Navigation & Table of Contents
 
-- [What is DropDock?](#what-is-dropdock)
-- [Why DropDock vs. Alternatives](#why-dropdock-vs-alternatives)
-- [Complete Feature Breakdown (with Screenshots)](#complete-feature-breakdown-with-screenshots)
-  - [1. Multi-Segment HTTP Transfer Engine](#1-multi-segment-http-transfer-engine)
-  - [2. Native BitTorrent & Magnet Support](#2-native-bittorrent--magnet-support)
-  - [3. Smart URL Input, Batch Wildcards & Libraries](#3-smart-url-input-batch-wildcards--libraries)
-  - [4. Bandwidth Control, Call Throttling & Proxies](#4-bandwidth-control-call-throttling--proxies)
-  - [5. Automated Scheduler, Battery & Power Actions](#5-automated-scheduler-battery--power-actions)
-  - [6. Rule-Based File Routing & 140+ File Types](#6-rule-based-file-routing--140-file-types)
-  - [7. Security, Checksums & Post-Download Automation](#7-security-checksums--post-download-automation)
-  - [8. Floating Mini Window, Tray & Audio Chimes](#8-floating-mini-window-tray--audio-chimes)
-  - [9. Browser Companion Extensions (MV3)](#9-browser-companion-extensions-mv3)
-  - [10. Desktop Interface, Detail Views & Shortcuts](#10-desktop-interface-detail-views--shortcuts)
-- [Architecture & Technology Stack](#architecture--technology-stack)
-- [Installation & Quick Start](#installation--quick-start)
-- [Keyboard Shortcuts](#keyboard-shortcuts)
+<p align="center">
+  <a href="#what-is-dropdock"><strong>What is DropDock</strong></a> &nbsp;·&nbsp;
+  <a href="#why-dropdock-vs-alternatives"><strong>Comparison</strong></a> &nbsp;·&nbsp;
+  <a href="#complete-feature-breakdown-with-screenshots"><strong>Features</strong></a> &nbsp;·&nbsp;
+  <a href="#architecture--technology-stack"><strong>Architecture</strong></a> &nbsp;·&nbsp;
+  <a href="#installation--quick-start"><strong>Quick Start</strong></a> &nbsp;·&nbsp;
+  <a href="#keyboard-shortcuts"><strong>Shortcuts</strong></a>
+</p>
+
+<details open>
+<summary><strong>Feature Directory (01–10)</strong></summary>
+
+<table>
+  <thead>
+    <tr>
+      <th width="50%">Core Engine &amp; Capture (01–05)</th>
+      <th width="50%">Routing, Security &amp; Shell (06–10)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>
+        <code>01</code> <a href="#1-multi-segment-http-transfer-engine"><strong>Multi-Segment HTTP Engine</strong></a><br />
+        <sub>32 threads, positional I/O, segment stealing &amp; URL refresh</sub>
+      </td>
+      <td>
+        <code>06</code> <a href="#6-rule-based-file-routing--140-file-types"><strong>Rule-Based Routing &amp; 140+ Types</strong></a><br />
+        <sub>Priority rules, custom folders &amp; Remember this path</sub>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <code>02</code> <a href="#2-native-bittorrent--magnet-support"><strong>Native BitTorrent &amp; Magnet</strong></a><br />
+        <sub>Selective file checklist, swarm telemetry &amp; upload caps</sub>
+      </td>
+      <td>
+        <code>07</code> <a href="#7-security-checksums--post-download-automation"><strong>Security, Checksums &amp; Post-Actions</strong></a><br />
+        <sub>SHA-256/MD5, ZIP test, Defender scan &amp; NTFS MOTW</sub>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <code>03</code> <a href="#3-idm-style-link-grabber-smart-url-input-batch-wildcards--libraries"><strong>Link Grabber, Wildcards &amp; Libraries</strong></a><br />
+        <sub>Page crawler, batch ranges, confirmation &amp; workspaces</sub>
+      </td>
+      <td>
+        <code>08</code> <a href="#8-floating-mini-window-tray--audio-chimes"><strong>Mini Window, Tray &amp; Chimes</strong></a><br />
+        <sub>Detected / Progress / Completed dialogs &amp; tray restore</sub>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <code>04</code> <a href="#4-bandwidth-control-call-throttling--proxies"><strong>Bandwidth, Call Throttling &amp; Proxies</strong></a><br />
+        <sub>Live caps, WASAPI mic auto-throttle &amp; HTTP/SOCKS5</sub>
+      </td>
+      <td>
+        <code>09</code> <a href="#9-browser-companion-extensions-mv3"><strong>Browser Extensions (MV3)</strong></a><br />
+        <sub>7 browsers auto-detected via Native Messaging host</sub>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <code>05</code> <a href="#5-automated-scheduler-battery--power-actions"><strong>Scheduler, Battery &amp; Power</strong></a><br />
+        <sub>Off-peak windows, AC/battery guard &amp; shutdown timer</sub>
+      </td>
+      <td>
+        <code>10</code> <a href="#10-desktop-interface-detail-views--shortcuts"><strong>Desktop UI, Inspector &amp; Updates</strong></a><br />
+        <sub>Speed chart, 5k+ virtualization &amp; Ed25519 auto-updater</sub>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+</details>
 
 ---
 
