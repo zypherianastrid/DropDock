@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use engine::{AppSettings, DownloadStatus, EngineSnapshot};
+use engine::{AppSettings, DownloadItem, DownloadStatus, EngineSnapshot};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::{ProgressBarState, ProgressBarStatus};
@@ -113,6 +113,27 @@ pub fn compute_taskbar_progress(snapshot: &EngineSnapshot) -> (ProgressBarStatus
     (ProgressBarStatus::None, None)
 }
 
+pub fn should_open_mini_from_tray_click(
+    main_visible: bool,
+    mini_present: bool,
+    downloads: &[DownloadItem],
+) -> bool {
+    if main_visible {
+        return false;
+    }
+    mini_present
+        || downloads.iter().any(|d| {
+            matches!(
+                d.status,
+                DownloadStatus::Queued
+                    | DownloadStatus::Probing
+                    | DownloadStatus::Downloading
+                    | DownloadStatus::Finalizing
+                    | DownloadStatus::Verifying
+            )
+        })
+}
+
 pub fn restore_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
@@ -206,7 +227,44 @@ pub fn init_system_tray(app: &AppHandle) -> tauri::Result<()> {
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_millis(320));
                     if should_commit_single_click(&TRAY_CLICK_SEQ, token) {
-                        restore_main_window(&app);
+                        let app_for_main = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            let main_visible = app_for_main
+                                .get_webview_window("main")
+                                .and_then(|w| w.is_visible().ok())
+                                .unwrap_or(false);
+                            let mini_present = app_for_main
+                                .get_webview_window(crate::mini_window::MINI_WINDOW_LABEL)
+                                .is_some_and(|w| {
+                                    crate::mini_window::is_mini_window_present(
+                                        w.is_visible().unwrap_or(false),
+                                        w.is_minimized().unwrap_or(false),
+                                    )
+                                });
+                            let state = app_for_main.state::<AppState>();
+                            let active_lib = state
+                                .db
+                                .get_settings()
+                                .map(|s| s.active_library_id)
+                                .unwrap_or_else(|_| "default".to_owned());
+                            let downloads = state
+                                .db
+                                .list_downloads(Some(&active_lib), None, None)
+                                .unwrap_or_default();
+                            if should_open_mini_from_tray_click(
+                                main_visible,
+                                mini_present,
+                                &downloads,
+                            ) {
+                                if let Err(err) =
+                                    crate::mini_window::restore_or_open_mini_window(&app_for_main)
+                                {
+                                    warn!(error = %err, "Failed to open mini window from tray click");
+                                }
+                            } else {
+                                restore_main_window(&app_for_main);
+                            }
+                        });
                     }
                 });
             }
@@ -414,5 +472,26 @@ mod tests {
             !should_commit_single_click(&seq, single_token),
             "Double-click must cancel the debounced single-click main-window restore"
         );
+    }
+
+    #[test]
+    fn tray_click_opens_mini_window_while_downloading_after_main_closed() {
+        let active_dl = make_item("dl-active", DownloadStatus::Downloading, 100, Some(1000));
+        let queued_dl = make_item("dl-queued", DownloadStatus::Queued, 0, Some(1000));
+        let completed_dl = make_item("dl-done", DownloadStatus::Completed, 1000, Some(1000));
+
+        // Main closed to tray + active transfer -> opens mini window
+        assert!(should_open_mini_from_tray_click(
+            false,
+            false,
+            std::slice::from_ref(&active_dl)
+        ));
+        assert!(should_open_mini_from_tray_click(false, false, &[queued_dl]));
+        // Main closed to tray + no active transfer and mini hidden -> opens main window
+        assert!(!should_open_mini_from_tray_click(false, false, &[completed_dl]));
+        // Mini window already present (e.g. minimized) -> opens mini window
+        assert!(should_open_mini_from_tray_click(false, true, &[]));
+        // Main window already visible -> opens/focuses main window
+        assert!(!should_open_mini_from_tray_click(true, false, &[active_dl]));
     }
 }

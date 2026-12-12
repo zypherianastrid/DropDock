@@ -6,10 +6,20 @@ echo [DropDock] Running final release NSIS x64 build (fat LTO, single codegen-un
 set CARGO_PROFILE_RELEASE_LTO=fat
 set CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 
+if not defined TAURI_SIGNING_PRIVATE_KEY (
+  if exist "%USERPROFILE%\.tauri\dropdock.key" (
+    set "TAURI_SIGNING_PRIVATE_KEY=%USERPROFILE%\.tauri\dropdock.key"
+  )
+)
+
 call pnpm tauri build
 if errorlevel 1 (
   echo ERROR: Final release build failed.
   exit /b 1
+)
+
+if defined TAURI_SIGNING_PRIVATE_KEY (
+  call node scripts/generate-latest-json.mjs
 )
 
 echo.

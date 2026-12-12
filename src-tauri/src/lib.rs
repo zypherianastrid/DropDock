@@ -213,12 +213,16 @@ pub fn run() -> anyhow::Result<()> {
                     let _ = mini_window::hide_mini_window_smooth(window.app_handle());
                 }
             }
-            WindowEvent::Focused(false) => {
-                let state = window.state::<AppState>();
-                if window.label() == mini_window::MINI_WINDOW_LABEL
-                    && !state.allow_exit.load(Ordering::Relaxed)
-                {
-                    mini_window::handle_mini_window_blur(window.app_handle());
+            WindowEvent::Focused(false) if window.label() == mini_window::MINI_WINDOW_LABEL => {
+                let mode = window
+                    .state::<AppState>()
+                    .mini_state
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|s| s.mode))
+                    .unwrap_or(mini_window::MiniWindowMode::Detected);
+                if mini_window::should_auto_close_mini_on_blur(mode) {
+                    let _ = mini_window::hide_mini_window_smooth(window.app_handle());
                 }
             }
             _ => {}

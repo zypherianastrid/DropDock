@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod db;
 pub mod error;
 pub mod filename;
+pub mod grabber;
 pub mod history_export;
 pub mod integrity;
 pub mod limiter;
@@ -15,6 +16,7 @@ pub mod motw;
 pub mod post_actions;
 pub mod power;
 pub mod probe;
+pub mod release;
 pub mod routing;
 pub mod scheduler;
 pub mod segment;
@@ -25,13 +27,15 @@ pub mod writer;
 
 pub use clipboard::{
     extract_downloadable_urls, infer_filename_from_url, looks_like_direct_file_url,
-    remember_extension_rule,
+    remember_extension_rule, remember_path_rule,
 };
 pub use db::{
     CreateLibraryInput, DbConfig, DbHandle, DbOpenReport, ProgressBatchUpdate,
     SegmentProgressUpdate, UpdateLibraryInput,
 };
 pub use error::EngineError;
+pub use filename::{deduplicate_path, sanitize_windows_filename};
+pub use grabber::{GrabPageResult, GrabbedLinkItem, GrabbedLinkSource, extract_links_from_html};
 pub use history_export::{HistoryExportFormat, export_history_items};
 pub use integrity::{
     ArchiveVerifyReport, ChecksumAlgorithm, ChecksumReport, verify_file_checksum,
@@ -50,6 +54,9 @@ pub use post_actions::{
     extract_zip_safely, parse_defender_exit_code,
 };
 pub use power::{PowerCountdownState, is_microphone_in_use, is_on_battery_power};
+pub use release::{
+    GithubReleaseInfo, fetch_latest_github_release, is_newer_semver, parse_github_release_json,
+};
 pub use probe::{ProbeMetadata, RequestHeaders};
 pub use routing::{
     RoutingDecision, category_subfolder_name, default_builtin_routing_rules, default_category_for,
@@ -106,7 +113,7 @@ mod tests {
     fn engine_info_reports_workspace_version() {
         let info = engine_info();
         assert_eq!(info.name, "DropDock Engine");
-        assert_eq!(info.version, "1.2.1");
+        assert_eq!(info.version, "1.3.0");
     }
 
     #[test]

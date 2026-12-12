@@ -24,6 +24,7 @@ import {
   type EngineSnapshot_Serialize,
   type EnqueueDownloadInput_Deserialize,
   type EnqueueTorrentInput_Deserialize,
+  type GrabPageResult_Serialize,
   type HistoryExportFormat,
   type InstallBrowserExtensionResult_Serialize,
   type Library,
@@ -240,7 +241,7 @@ function baseDefaultPreviewSettings(): AppSettings_Serialize {
     runInBackground: true,
     automaticUpdates: true,
     clipboardMonitoring: true,
-    defaultDownloadBehavior: "startImmediately",
+    defaultDownloadBehavior: "askEachTime",
     askWhereToSave: false,
     desktopNotifications: true,
     playSoundOnComplete: true,
@@ -713,6 +714,93 @@ export async function ipcResumeDownload(id: string): Promise<void> {
     return;
   }
   await ipcResumeDownloads([id]);
+}
+
+export async function ipcScheduleDownload(
+  id: string,
+  scheduledFor?: number | null,
+): Promise<DownloadItem_Serialize> {
+  if (isTauriRuntime()) {
+    return commands.scheduleDownload(id, scheduledFor ?? null);
+  }
+  const state = readPreviewState();
+  const idx = state.downloads.findIndex((d) => d.id === id);
+  const existing = idx >= 0 ? state.downloads[idx] : undefined;
+  if (!existing) {
+    throw new Error(`Download '${id}' was not found`);
+  }
+  const nextScheduledFor = scheduledFor ?? Date.now() + 3_600_000;
+  const updated: DownloadItem_Serialize = {
+    ...existing,
+    status: "scheduled",
+    speedBytesPerSec: 0,
+    scheduledFor: nextScheduledFor,
+    updatedAt: Date.now(),
+  };
+  state.downloads[idx] = updated;
+  writePreviewState(state);
+  return updated;
+}
+
+export async function ipcGrabPageLinks(
+  url: string,
+  depth = 1,
+  maxPages: number | null = 8,
+): Promise<GrabPageResult_Serialize> {
+  if (isTauriRuntime()) {
+    return commands.grabPageLinks(url, depth, maxPages);
+  }
+  const normalized = /^https?:\/\//i.test(url.trim())
+    ? url.trim()
+    : `https://${url.trim()}`;
+  const parsed = new URL(normalized);
+  return {
+    rootUrl: normalized,
+    pageTitle: `Preview Index — ${parsed.hostname}`,
+    pagesScanned: depth > 1 ? 2 : 1,
+    links: [
+      {
+        url: new URL(
+          "downloads/dropdock-installer-win64.exe",
+          normalized,
+        ).toString(),
+        filename: "dropdock-installer-win64.exe",
+        extension: "exe",
+        category: "applications",
+        sourceKind: "link",
+        label: "Windows x64 Installer",
+        pageUrl: normalized,
+        isDirectFile: true,
+      },
+      {
+        url: new URL(
+          "downloads/release-assets-bundle.zip",
+          normalized,
+        ).toString(),
+        filename: "release-assets-bundle.zip",
+        extension: "zip",
+        category: "compressed",
+        sourceKind: "link",
+        label: "Release Assets Archive",
+        pageUrl: normalized,
+        isDirectFile: true,
+      },
+      {
+        url: new URL(
+          "downloads/walkthrough-demo-1080p.mp4",
+          normalized,
+        ).toString(),
+        filename: "walkthrough-demo-1080p.mp4",
+        extension: "mp4",
+        category: "media",
+        sourceKind: "media",
+        label: "Walkthrough Demo Video",
+        pageUrl: normalized,
+        isDirectFile: true,
+      },
+    ],
+    warnings: [],
+  };
 }
 
 export async function ipcPauseDownloads(ids: string[]): Promise<void> {

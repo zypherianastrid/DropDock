@@ -56,6 +56,8 @@ function makeCompletedDownload(
   };
 }
 
+const initialStoreState = useAppStore.getState();
+
 describe("MiniWindowPage transitions & Explorer auto-close", () => {
   beforeAll(async () => {
     MotionGlobalConfig.skipAnimations = true;
@@ -65,8 +67,9 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
   afterEach(async () => {
     cleanup();
     vi.restoreAllMocks();
+    window.localStorage.clear();
     window.location.hash = "";
-    useAppStore.setState({ downloads: [] });
+    useAppStore.setState(initialStoreState, true);
     await setAppLocale("en-US");
   });
 
@@ -174,7 +177,7 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
 
   it("minimizes to the taskbar without dismissing when clicking the minimize button", async () => {
     const minimizeSpy = vi
-      .spyOn(tauriWindow, "minimizeWindow")
+      .spyOn(tauriWindow, "minimizeMiniWindow")
       .mockResolvedValue(undefined);
     const { dismissMiniWindow } = renderCompletedMiniWindow();
 
@@ -191,6 +194,60 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
     expect(
       screen.getByTestId("mini-window-shell").getAttribute("data-mini-phase"),
     ).toBe("open");
+  });
+
+  it("renders Detected view with reduced bottom padding and no oversized blank area", async () => {
+    const dismissMiniWindow = vi.fn().mockResolvedValue(undefined);
+    const acceptDetectedDownload = vi
+      .fn()
+      .mockResolvedValue(
+        makeCompletedDownload({ id: "dl-pad-1", status: "scheduled" }),
+      );
+    useAppStore.setState({
+      getPendingDetectedDownload: vi.fn().mockResolvedValue({
+        url: "https://cdn.example.org/download/asset",
+        filename: "asset",
+        totalBytes: 1_048_576,
+        resumable: true,
+        contentType: "application/octet-stream",
+        etag: null,
+        headerSha256: null,
+        category: "others",
+        saveDir: "D:\\DropDock\\Downloads",
+        matchedRuleId: null,
+        matchedRuleName: null,
+        probing: false,
+        source: "browserExtension",
+        detectedAt: Date.now(),
+      }),
+      acceptDetectedDownload,
+      dismissMiniWindow,
+    });
+    window.location.hash = "#/mini";
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <MiniWindowPage />
+        <ToastRegion />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("checkbox", { name: /Remember this path/i }),
+      ).toBeTruthy();
+    });
+
+    const detectedBody = screen.getByTestId("mini-detected-body");
+    expect(detectedBody.className).toContain("pb-gutter-md");
+    expect(detectedBody.className).not.toContain("pb-gutter-xl");
+
+    // Footer actions remain fully present (nothing clipped or dropped).
+    expect(screen.getByRole("button", { name: /Cancel/i })).toBeTruthy();
+    expect(screen.getByTestId("mini-schedule-btn")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /Start Download/i }),
+    ).toBeTruthy();
   });
 
   it("hides outer progress scrollbar, keeps inner segment scrollbar, and includes bottom padding", async () => {
@@ -385,6 +442,10 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
       expect(screen.getByTestId("mini-enter-main-btn")).toBeTruthy();
     });
 
+    const completedBody = screen.getByTestId("mini-completed-body");
+    expect(completedBody.className).toContain("pb-gutter-md");
+    expect(completedBody.className).not.toContain("pb-gutter-xl");
+
     const enterBtn = screen.getByTestId("mini-enter-main-btn");
     const doneBtn = screen.getByRole("button", { name: "Done" });
     const openFolderBtn = screen.getByRole("button", { name: "Open Folder" });
@@ -412,6 +473,117 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
     fireEvent.click(enterBtn);
     await waitFor(() => {
       expect(window.location.hash).toBe("#/downloads/dl-completed-1");
+    });
+  });
+
+  it("renders Remember this path checkbox and schedule clock icon in Detected view", async () => {
+    const dismissMiniWindow = vi.fn().mockResolvedValue(undefined);
+    const acceptDetectedDownload = vi.fn().mockResolvedValue(
+      makeCompletedDownload({
+        id: "dl-sched-1",
+        status: "scheduled",
+        scheduledFor: Date.now() + 3_600_000,
+      }),
+    );
+
+    useAppStore.setState({
+      getPendingDetectedDownload: vi.fn().mockResolvedValue({
+        url: "https://cdn.example.org/download/asset",
+        filename: "asset",
+        totalBytes: 1_048_576,
+        resumable: true,
+        contentType: "application/octet-stream",
+        etag: null,
+        headerSha256: null,
+        category: "others",
+        saveDir: "D:\\DropDock\\Downloads",
+        matchedRuleId: null,
+        matchedRuleName: null,
+        probing: false,
+        source: "browserExtension",
+        detectedAt: Date.now(),
+      }),
+      acceptDetectedDownload,
+      dismissMiniWindow,
+    });
+    window.location.hash = "#/mini";
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <MiniWindowPage />
+        <ToastRegion />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("checkbox", { name: /Remember this path/i }),
+      ).toBeTruthy();
+    });
+
+    const rememberCheckbox = screen.getByRole("checkbox", {
+      name: /Remember this path/i,
+    }) as HTMLInputElement;
+    expect(rememberCheckbox.disabled).toBe(false);
+    fireEvent.click(rememberCheckbox);
+
+    const scheduleBtn = screen.getByTestId("mini-schedule-btn");
+    fireEvent.click(scheduleBtn);
+
+    await waitFor(() => {
+      expect(acceptDetectedDownload).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: "https://cdn.example.org/download/asset",
+          saveDir: "D:\\DropDock\\Downloads",
+          scheduleForNextWindow: true,
+        }),
+        true,
+      );
+      expect(
+        screen.queryByRole("checkbox", { name: /Remember this path/i }),
+      ).toBeNull();
+    });
+  });
+
+  it("moves an active download into Scheduled when clicking the clock icon in Progress view", async () => {
+    const activeItem = makeCompletedDownload({
+      id: "dl-progress-sched",
+      status: "downloading",
+      downloadedBytes: 512_000,
+      totalBytes: 2_048_000,
+      integrityStatus: "none",
+      completedAt: null,
+    });
+    const scheduleDownload = vi.fn().mockResolvedValue({
+      ...activeItem,
+      status: "scheduled",
+      scheduledFor: Date.now() + 3_600_000,
+    });
+    const dismissMiniWindow = vi.fn().mockResolvedValue(undefined);
+
+    useAppStore.setState({
+      downloads: [activeItem],
+      scheduleDownload,
+      dismissMiniWindow,
+    });
+    window.location.hash = `#/mini?mode=progress&downloadId=${activeItem.id}`;
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <MiniWindowPage />
+        <ToastRegion />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("mini-schedule-btn")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("mini-schedule-btn"));
+
+    await waitFor(() => {
+      expect(scheduleDownload).toHaveBeenCalledWith(activeItem.id);
+      expect(dismissMiniWindow).toHaveBeenCalledTimes(1);
     });
   });
 });

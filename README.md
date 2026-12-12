@@ -14,7 +14,7 @@
 
 ### Built With Core Stack
 
-[![Release](https://img.shields.io/badge/Release-v1.2.1-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.3.0-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -104,13 +104,16 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
-### 3. Smart URL Input, Batch Wildcards & Libraries
+### 3. IDM-Style Link Grabber, Smart URL Input, Batch Wildcards & Libraries
+
+![DropDock Link Grabber Workspace](docs/screenshots/link-grabber-dark.png)
 
 ![DropDock Batch URL Wildcard Expander](docs/screenshots/add-batch-wildcard-light.png)
 
+- **Built-In IDM-Style Link Grabber (`/grabber`):** Scan any webpage (single page or same-origin depth 2 crawl) to extract downloadable installers, archives, videos, documents, and embedded media — complete with category filter pills, direct-file toggle, live text filter, `Select all` indeterminate checkbox, custom destination picker, and one-click **Download Selected** or **Schedule Selected**.
 - **Single & Advanced Transfer Options:** Override filename, choose save directory/category, attach custom HTTP `Referer`, `User-Agent`, HTTP `Basic Auth` credentials, pre-supply expected `SHA-256` checksum, pick queue priority (`High`, `Normal`, `Low`), or schedule/add paused.
 - **Sequence Wildcard Batch Downloader:** Paste multi-line URLs or compact sequence expressions supporting zero-padded ranges (`[01..20]`), stepped numeric sequences (`[1..10:2]`), and alphabetic ranges (`[a..z]`) with live expanded link preview before queuing.
-- **Drag-and-Drop & Clipboard Capture:** Drag links directly onto DropDock or enable background **Clipboard Monitoring** to automatically catch direct file URLs with duplicate suppression.
+- **Confirmation-First Capture & Drag-and-Drop:** Captured browser and clipboard links open the Confirmation Mini Window first (`Ask each time` default) so you can inspect metadata, pick a path, or schedule before downloading starts.
 - **Multi-Library Workspaces:** Create, rename, relocate, and delete independent **Download Libraries** (each with its own root directory, counts, and instant switching from the sidebar).
 
 ---
@@ -149,7 +152,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
   5. `SizeRange` (min/max byte bounds)
 - **14 Built-in Production Rule Presets:** Preloaded rules covering Disk Images & ISOs, Windows Installers, Mobile Packages, Archives, Documents, Videos, Audio, Images & Design, Fonts & Subtitles, GitHub Releases, Driver Mirrors, Git Tarballs, Media Streams, and Large Files (`> 100 MB`), with reordering, custom folder targets, `Restore Built-in`, and JSON **Export / Import Rules**.
 - **140+ Recognized File Extensions & 5 Clean 1-Word Categories:** Maps over 140 extensions into `Documents`, `Video`, `Applications`, `Compressed`, and `Others` with dedicated per-extension icons, human type labels (`Matroska Video (.mkv)`, `7-Zip Archive (.7z)`, `Android Package (.apk)`, etc.), and recorded download durations.
-- **Remember Path Toggle:** One click inside the Mini Window remembers a custom save folder for `.ext` files as a persistent high-priority SQLite rule.
+- **Remember This Path Checkbox:** One click inside the Detected Mini Window saves a persistent high-priority extension rule (with Domain fallback for extensionless URLs) in SQLite.
 
 ---
 
@@ -172,11 +175,11 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
   <img src="docs/screenshots/mini-window-completed.png" width="31%" alt="DropDock Mini Window Completed Dialog" />
 </div>
 
-- **3-Mode On-Demand Mini Window (`Detected`, `Progress`, `Completed`):** Spawns centered on the primary monitor work area with synchronized native Windows and CSS compositor (`cubic-bezier(0.22, 1, 0.36, 1)`) open, close, and mode-resize transitions, flash-free first paint, reliable click-outside auto-dismiss (while preserving taskbar minimize and Browse dialogs), full-header drag across the DropDock logo and title, and Windows reduced-motion support:
-  - **File Detected:** Shows filename, category, probed file size, Resumable / Single Stream status, inline editable save path, `Remember path for .ext files`, `Download Later`, and `Start Download`.
-  - **Live Progress (6 Visible Scrollable Segments):** Displays aggregate speed, ETA, live active connections (`32 / 32`), an inline **Save to · Browse · Category** destination bar directly beneath the speed monitor, `SegmentBar` + **6-row scrollable `Segment Connections` inspector** (`#01..#32`), and a footer featuring `Cancel`, Speed Cap, the **Enter (`Show DropDock`)** jump button, and `Pause`/`Resume`.
-  - **Completed Dialog & Synthesized WAV Chime:** Displays file metadata, download duration, verified badge (`SHA-256 Verified`), the **Enter (`Show DropDock`)** jump button beside `Open Folder` (`explorer.exe /select,"..."`) and `Open File` — both automatically closing the Mini Window smoothly once opened — plus an in-memory PCM completion chime via `PlaySoundW`.
-- **Windows System Tray & Taskbar Integration:** Displays live aggregate speed on hover tooltip, mirrors active/paused/error progress onto the Windows taskbar button, **single-click restores Main Window**, and **double-click reopens the Mini Window** anytime. Supports silent `--minimized` autostart on Windows sign-in.
+- **3-Mode On-Demand Mini Window (`Detected`, `Progress`, `Completed`):** Spawns centered on the primary monitor work area with synchronized native Windows and CSS compositor (`cubic-bezier(0.22, 1, 0.36, 1)`) open, close, and mode-resize transitions, persistent open state across outside clicks and taskbar switches (minimizes cleanly without auto-closing), full-header drag across the DropDock logo and title, and Windows reduced-motion support:
+  - **File Detected:** Shows filename, category, probed file size, Resumable / Single Stream status, inline editable save path, `Remember this path` checkbox, quick **Schedule Clock** icon, and `Start Download` (`384px` compact height).
+  - **Live Progress (6 Visible Scrollable Segments):** Displays aggregate speed, ETA, live active connections (`32 / 32`), an inline **Save to · Browse · Category** destination bar directly beneath the speed monitor, `SegmentBar` + **6-row scrollable `Segment Connections` inspector** (`#01..#32`), and a footer featuring `Cancel`, Speed Cap, the quick **Schedule Clock** icon, the **Enter (`Show DropDock`)** jump button, and `Pause`/`Resume`.
+  - **Completed Dialog & Synthesized WAV Chime:** Compact `264px` dialog displaying file metadata, download duration, verified badge (`SHA-256 Verified`), the **Enter (`Show DropDock`)** jump button beside `Open Folder` (`explorer.exe /select,"..."`) and `Open File` — both automatically closing the Mini Window smoothly once opened — plus an in-memory PCM completion chime via `PlaySoundW`. When DropDock's main window is actively focused/fullscreen, Mini Window popups stay suppressed so only the completion sound plays.
+- **Windows System Tray & Taskbar Integration:** Displays live aggregate speed on hover tooltip, mirrors active/paused/error progress onto the Windows taskbar button, automatically opens the **Mini Window** when clicked from the tray while downloads are active after closing Main Window (and restores the live window cleanly when minimized). Supports silent `--minimized` autostart on Windows sign-in.
 
 ---
 
@@ -219,7 +222,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.2.1_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.3.0_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 

@@ -105,12 +105,12 @@ describe("Add New URL Modal, Batch Mode, Drag & Drop, and Mini Window", () => {
     });
 
     // Enable Remember path for .exe files switch and trigger Download Later
-    const rememberSwitch = screen.getByRole("switch", {
-      name: /Remember path for \.exe files/i,
+    const rememberSwitch = screen.getByRole("checkbox", {
+      name: /Remember this path/i,
     });
     fireEvent.click(rememberSwitch);
 
-    fireEvent.click(screen.getByRole("button", { name: "Download Later" }));
+    fireEvent.click(screen.getByTestId("mini-schedule-btn"));
 
     await waitFor(() => {
       expect(

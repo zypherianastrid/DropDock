@@ -23,6 +23,7 @@ export const commands = {
 	openDetectedMiniWindow: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_detected_mini_window", { url }, options),
 	openDownloadInMain: (id: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_download_in_main", { id }, options),
 	dismissMiniWindow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_mini_window", undefined, options),
+	minimizeMiniWindow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("minimize_mini_window", undefined, options),
 	acceptDetectedDownload: (input: EnqueueDownloadInput_Deserialize, rememberExtension: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DownloadItem_Serialize>("accept_detected_download", { input, rememberExtension }, options),
 	updateDownloadDestination: (id: string, category: Category, saveDir: string, options?: InvokeOptions) => __TAURI_INVOKE<DownloadItem_Serialize>("update_download_destination", { id, category, saveDir }, options),
 	subscribeEngineSnapshot: (onSnapshot: Channel<EngineSnapshot_Serialize>, options?: InvokeOptions) => __TAURI_INVOKE<EngineSnapshot_Serialize>("subscribe_engine_snapshot", { onSnapshot }, options),
@@ -38,6 +39,7 @@ export const commands = {
 	importSettings: (rawJson: string, options?: InvokeOptions) => __TAURI_INVOKE<AppSettings_Serialize>("import_settings", { rawJson }, options),
 	resetSettings: (options?: InvokeOptions) => __TAURI_INVOKE<AppSettings_Serialize>("reset_settings", undefined, options),
 	probeDownloadUrl: (url: string, headers: RequestHeaders_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<ProbeMetadata_Serialize>("probe_download_url", { url, headers }, options),
+	grabPageLinks: (url: string, depth: number, maxPages: number | null, options?: InvokeOptions) => __TAURI_INVOKE<GrabPageResult_Serialize>("grab_page_links", { url, depth, maxPages }, options),
 	pickTorrentFile: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_torrent_file", undefined, options),
 	probeTorrent: (input: ProbeTorrentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TorrentProbeMetadata>("probe_torrent", { input }, options),
 	isTorrentSourceUrl: (source: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_torrent_source_url", { source }, options),
@@ -46,6 +48,7 @@ export const commands = {
 	startDownload: (input: EnqueueDownloadInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<DownloadItem_Serialize>("start_download", { input }, options),
 	pauseDownload: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("pause_download", { id }, options),
 	resumeDownload: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("resume_download", { id }, options),
+	scheduleDownload: (id: string, scheduledFor: number | null, options?: InvokeOptions) => __TAURI_INVOKE<DownloadItem_Serialize>("schedule_download", { id, scheduledFor }, options),
 	cancelDownload: (id: string, deleteFiles: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_download", { id, deleteFiles }, options),
 	pauseAllDownloads: (options?: InvokeOptions) => __TAURI_INVOKE<null>("pause_all_downloads", undefined, options),
 	resumeAllDownloads: (options?: InvokeOptions) => __TAURI_INVOKE<null>("resume_all_downloads", undefined, options),
@@ -583,6 +586,57 @@ export type EnqueueTorrentInput_Serialize = {
 	priority: number | null,
 	startPaused: boolean,
 };
+
+/**  Crawl summary and deduplicated links extracted by the IDM-style Link Grabber. */
+export type GrabPageResult = GrabPageResult_Serialize | GrabPageResult_Deserialize;
+
+/**  Crawl summary and deduplicated links extracted by the IDM-style Link Grabber. */
+export type GrabPageResult_Deserialize = {
+	rootUrl: string,
+	pageTitle?: string | null,
+	pagesScanned: number,
+	links: GrabbedLinkItem_Deserialize[],
+	warnings: string[],
+};
+
+/**  Crawl summary and deduplicated links extracted by the IDM-style Link Grabber. */
+export type GrabPageResult_Serialize = {
+	rootUrl: string,
+	pageTitle: string | null,
+	pagesScanned: number,
+	links: GrabbedLinkItem_Serialize[],
+	warnings: string[],
+};
+
+/**  Discovered resource extracted from a scanned webpage for interactive batch selection. */
+export type GrabbedLinkItem = GrabbedLinkItem_Serialize | GrabbedLinkItem_Deserialize;
+
+/**  Discovered resource extracted from a scanned webpage for interactive batch selection. */
+export type GrabbedLinkItem_Deserialize = {
+	url: string,
+	filename: string,
+	extension?: string | null,
+	category: Category,
+	sourceKind: GrabbedLinkSource,
+	label?: string | null,
+	pageUrl: string,
+	isDirectFile: boolean,
+};
+
+/**  Discovered resource extracted from a scanned webpage for interactive batch selection. */
+export type GrabbedLinkItem_Serialize = {
+	url: string,
+	filename: string,
+	extension: string | null,
+	category: Category,
+	sourceKind: GrabbedLinkSource,
+	label: string | null,
+	pageUrl: string,
+	isDirectFile: boolean,
+};
+
+/**  Origin HTML attribute category for a grabbed URL. */
+export type GrabbedLinkSource = "link" | "media" | "image";
 
 export type HistoryExportFormat = "csv" | "json";
 

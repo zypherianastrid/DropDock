@@ -95,7 +95,7 @@ def main() -> int:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             context = browser.new_context(
-                viewport={"width": 448, "height": 272},
+                viewport={"width": 448, "height": 264},
                 device_scale_factor=1.5,
             )
             page = context.new_page()
@@ -139,6 +139,36 @@ def main() -> int:
             assert "all" not in style_info["transitionProperty"], style_info
             assert style_info["opacity"] == "1", style_info
             assert "cubic-bezier(0.22, 1, 0.36, 1)" in style_info["transitionTimingFunction"], style_info
+
+            page.get_by_test_id("mini-completed-body").wait_for()
+            completed_metrics = page.get_by_test_id("mini-completed-body").evaluate(
+                """(body) => {
+                  const shell = document.querySelector('[data-testid="mini-window-shell"]');
+                  const footer = body.querySelector("footer");
+                  const sr = shell.getBoundingClientRect();
+                  const fr = footer.getBoundingClientRect();
+                  return {
+                    shellH: Math.round(sr.height),
+                    bottomPaddingPx: Math.round(sr.bottom - fr.bottom),
+                    bodyOverflowY: getComputedStyle(body).overflowY,
+                    bodyScrollHeight: body.scrollHeight,
+                    bodyClientHeight: body.clientHeight,
+                  };
+                }"""
+            )
+            print("MINI_COMPLETED_METRICS:", completed_metrics)
+            assert completed_metrics["shellH"] == 264, completed_metrics
+            assert completed_metrics["bodyOverflowY"] == "hidden", completed_metrics
+            assert (
+                completed_metrics["bodyScrollHeight"]
+                <= completed_metrics["bodyClientHeight"]
+            ), completed_metrics
+            assert 12 <= completed_metrics["bottomPaddingPx"] <= 20, completed_metrics
+
+            # Minimize on Completed view does not dismiss the dialog
+            page.get_by_role("button", name="Minimize window").click()
+            page.wait_for_timeout(120)
+            page.get_by_test_id("mini-completed-body").wait_for()
 
             page.screenshot(path=str(SHOT_DIR / "mini-completed-open.png"))
             page.get_by_test_id("mini-enter-main-btn").wait_for()
@@ -305,11 +335,114 @@ def main() -> int:
             assert layout_metrics["hasEnterBtn"] is True, layout_metrics
             page.screenshot(path=str(SHOT_DIR / "mini-progress-clean.png"))
 
-            # 6) Verify Settings tab displays updated v1.2.1 in Updates & About cards
+            # 6) Verify Detected view has reduced bottom padding (~12 px) and no
+            #    clipped content below the footer (the previous 424 px height left
+            #    ~59 px of blank area below the buttons).
+            page.set_viewport_size({"width": 468, "height": 384})
+            page.evaluate(
+                """() => {
+                  const key = "dropdock-preview-engine-v1";
+                  const cur = JSON.parse(localStorage.getItem(key) || "{}");
+                  const now = Date.now();
+                  cur.pendingDetected = {
+                    url: "https://cdn.example.org/download/asset.rar",
+                    filename: "asset.rar",
+                    totalBytes: 1_048_576,
+                    resumable: true,
+                    contentType: "application/x-rar-compressed",
+                    etag: null,
+                    headerSha256: null,
+                    category: "compressed",
+                    saveDir: "D:\\\\DropDock\\\\Downloads\\\\Compressed",
+                    matchedRuleId: null,
+                    matchedRuleName: null,
+                    probing: false,
+                    source: "browserExtension",
+                    detectedAt: now,
+                  };
+                  cur.miniState = null;
+                  cur.settings = { ...(cur.settings || {}), theme: "dark" };
+                  localStorage.setItem(key, JSON.stringify(cur));
+                }"""
+            )
+            page.goto(f"{BASE_URL}/?det={int(time.time()*1000)}#/mini", wait_until="domcontentloaded")
+            page.get_by_test_id("mini-detected-body").wait_for(timeout=10000)
+            page.get_by_text("asset.rar").wait_for(timeout=10000)
+            page.wait_for_timeout(300)
+            detected_metrics = page.evaluate(
+                """() => {
+                  const shell = document.querySelector('[data-testid="mini-window-shell"]');
+                  const detectedBody = document.querySelector('[data-testid="mini-detected-body"]');
+                  const footer = detectedBody ? detectedBody.querySelector("footer") : shell.querySelector("footer");
+                  const sr = shell.getBoundingClientRect();
+                  const fr = footer.getBoundingClientRect();
+                  const computed = detectedBody ? getComputedStyle(detectedBody) : null;
+                  return {
+                    shellH: Math.round(sr.height),
+                    detectedBodyPresent: Boolean(detectedBody),
+                    footerBottomRelShell: Math.round(fr.bottom - sr.top),
+                    bottomPaddingPx: Math.round(sr.bottom - fr.bottom),
+                    bodyOverflowY: computed ? computed.overflowY : "hidden",
+                    bodyScrollHeight: detectedBody ? detectedBody.scrollHeight : 0,
+                    bodyClientHeight: detectedBody ? detectedBody.clientHeight : 0,
+                    hasScheduleBtn: Boolean(document.querySelector('[data-testid="mini-schedule-btn"]')),
+                    hasStartBtn: Boolean(
+                      Array.from(document.querySelectorAll("button")).some(
+                        (b) => /Start Download/i.test(b.textContent ?? ""),
+                      )
+                    ),
+                  };
+                }"""
+            )
+            print("MINI_DETECTED_METRICS:", detected_metrics)
+            assert detected_metrics["shellH"] == 384, detected_metrics
+            assert detected_metrics["bodyOverflowY"] == "hidden", detected_metrics
+            assert (
+                detected_metrics["bodyScrollHeight"]
+                <= detected_metrics["bodyClientHeight"]
+            ), detected_metrics
+            assert 12 <= detected_metrics["bottomPaddingPx"] <= 20, detected_metrics
+            assert detected_metrics["hasScheduleBtn"] is True, detected_metrics
+            assert detected_metrics["hasStartBtn"] is True, detected_metrics
+            page.screenshot(path=str(SHOT_DIR / "mini-detected-clean.png"))
+
+            # Verify Minimize button on Detected view does not dismiss the dialog
+            page.get_by_role("button", name="Minimize window").click()
+            page.wait_for_timeout(120)
+            page.get_by_test_id("mini-detected-body").wait_for()
+            assert (
+                page.get_by_test_id("mini-window-shell").get_attribute("data-mini-phase")
+                == "open"
+            )
+
+            # 7) Verify Settings tab displays updated v1.3.0 in Updates & About cards
             page.set_viewport_size({"width": 1200, "height": 820})
-            page.goto(f"{BASE_URL}/#/settings", wait_until="domcontentloaded")
+            page.evaluate(
+                """() => {
+                  const key = "dropdock-preview-engine-v1";
+                  const cur = JSON.parse(localStorage.getItem(key) || "{}");
+                  cur.settings = { ...(cur.settings || {}), theme: "light" };
+                  localStorage.setItem(key, JSON.stringify(cur));
+                }"""
+            )
+            page.goto(f"{BASE_URL}/?s={int(time.time()*1000)}#/settings", wait_until="domcontentloaded")
             page.get_by_role("heading", name="Settings").wait_for()
-            page.get_by_text("v1.2.1").first.wait_for()
+            page.get_by_text("v1.3.0").first.wait_for()
+            page.get_by_text("About Application").scroll_into_view_if_needed()
+            page.wait_for_timeout(150)
+            page.screenshot(path=str(SHOT_DIR / "settings-about-clean.png"))
+
+            # 8) Verify Link Grabber workflow (/grabber via sidebar navigation)
+            page.get_by_role("button", name="Link Grabber").first.click()
+            page.get_by_role("heading", name="Link Grabber").wait_for()
+            page.wait_for_timeout(250)
+            url_box = page.get_by_label("Webpage URL")
+            url_box.fill("https://releases.example.org/v1/")
+            assert url_box.input_value() == "https://releases.example.org/v1/"
+            page.get_by_role("button", name="Scan Links").click()
+            page.get_by_text("release-assets-bundle.zip", exact=True).wait_for()
+            page.get_by_text("dropdock-installer-win64.exe", exact=True).wait_for()
+            page.screenshot(path=str(SHOT_DIR / "grabber-page-clean.png"))
 
             assert not console_errors, f"Console errors: {console_errors}"
             assert not page_errors, f"Page errors: {page_errors}"

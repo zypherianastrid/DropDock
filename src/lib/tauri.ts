@@ -13,7 +13,7 @@ export interface StorageInfo {
   totalBytes: number;
 }
 
-export const APP_VERSION = "1.2.1";
+export const APP_VERSION = "1.3.0";
 
 export async function fetchAppMetadata(): Promise<AppMetadata> {
   if (!isTauriRuntime()) {
@@ -39,6 +39,13 @@ export async function showMainWindow(): Promise<void> {
 export async function minimizeWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   await getCurrentWindow().minimize();
+}
+
+/// Minimizes the mini window while recording a minimize intent so the
+/// outside-click blur auto-close never dismisses a minimized confirmation dialog.
+export async function minimizeMiniWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("minimize_mini_window");
 }
 
 export async function toggleMaximizeWindow(): Promise<boolean> {

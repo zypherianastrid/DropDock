@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -22,87 +22,52 @@ const MINI_CLOSE_DURATION_MS: u64 = 145;
 const MINI_RESIZE_DURATION_MS: u64 = 170;
 const MINI_FIRST_PAINT_TIMEOUT_MS: u64 = 220;
 const MINI_FRAME_INTERVAL_MS: u64 = 12;
-const MINI_BLUR_GRACE_MS: u64 = 320;
-const MINI_BLUR_DEBOUNCE_MS: u64 = 65;
 
 static MINI_GATE: LazyLock<MiniLifecycleGate> = LazyLock::new(MiniLifecycleGate::new);
 static MINI_DESIRED: LazyLock<Mutex<MiniDesiredPresentation>> =
     LazyLock::new(|| Mutex::new(MiniDesiredPresentation::default()));
-static MINI_OPENED_AT: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
-static MINI_BLUR_SUPPRESS_COUNT: AtomicUsize = AtomicUsize::new(0);
 
-/// RAII guard suppressing outside-click auto-close while a modal OS dialog is open.
-pub struct MiniBlurSuppressionGuard;
-
-impl Drop for MiniBlurSuppressionGuard {
-    fn drop(&mut self) {
-        MINI_BLUR_SUPPRESS_COUNT.fetch_sub(1, Ordering::AcqRel);
-    }
+/// Outside left-clicks and focus changes never auto-close the mini window
+/// in any mode (Detected, Progress, or Completed).
+pub const fn should_auto_close_mini_on_blur(_mode: MiniWindowMode) -> bool {
+    false
 }
 
-/// Suppresses blur-triggered auto-close while an OS file/folder dialog owns focus.
-pub fn suppress_mini_blur_guard() -> MiniBlurSuppressionGuard {
-    MINI_BLUR_SUPPRESS_COUNT.fetch_add(1, Ordering::AcqRel);
-    MiniBlurSuppressionGuard
-}
-
-fn record_mini_opened_now() {
-    if let Ok(mut opened_at) = MINI_OPENED_AT.lock() {
-        *opened_at = Some(Instant::now());
-    }
-}
-
-pub fn should_auto_close_on_blur(
-    should_be_visible: bool,
-    is_visible: bool,
-    is_minimized: bool,
-    is_focused: bool,
-    blur_suppressed: bool,
-    opened_at: Option<Instant>,
-    now: Instant,
+/// Returns whether automatic Mini Window popups (progress/completion) should be
+/// suppressed because the user is actively viewing or fullscreen in DropDock's main window.
+pub const fn should_suppress_mini_popup_for_main_window(
+    main_visible: bool,
+    main_minimized: bool,
+    main_focused: bool,
+    main_fullscreen: bool,
+    mini_already_visible: bool,
 ) -> bool {
-    if !should_be_visible || !is_visible || is_minimized || is_focused || blur_suppressed {
+    if mini_already_visible {
         return false;
     }
-    if let Some(opened) = opened_at
-        && now.saturating_duration_since(opened) < Duration::from_millis(MINI_BLUR_GRACE_MS)
-    {
-        return false;
-    }
-    true
+    main_visible && !main_minimized && (main_focused || main_fullscreen)
 }
 
-/// Auto-closes the mini window when clicking outside it, ignoring minimizes, dialogs, and initial focus settle.
-pub fn handle_mini_window_blur(app: &AppHandle) {
-    if !MINI_GATE.should_commit_show() || MINI_BLUR_SUPPRESS_COUNT.load(Ordering::Acquire) > 0 {
-        return;
-    }
-    let app_for_blur = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(MINI_BLUR_DEBOUNCE_MS));
-        if !MINI_GATE.should_commit_show() {
-            return;
-        }
-        let app_for_main = app_for_blur.clone();
-        let _ = app_for_blur.run_on_main_thread(move || {
-            let Some(win) = app_for_main.get_webview_window(MINI_WINDOW_LABEL) else {
-                return;
-            };
-            let opened_at = MINI_OPENED_AT.lock().ok().and_then(|guard| *guard);
-            let should_close = should_auto_close_on_blur(
-                MINI_GATE.should_commit_show(),
-                win.is_visible().unwrap_or(false),
-                win.is_minimized().unwrap_or(false),
-                win.is_focused().unwrap_or(false),
-                MINI_BLUR_SUPPRESS_COUNT.load(Ordering::Acquire) > 0,
-                opened_at,
-                Instant::now(),
-            );
-            if should_close {
-                let _ = hide_mini_window_smooth(&app_for_main);
-            }
+pub fn should_suppress_mini_popup(app: &AppHandle) -> bool {
+    let Some(main_win) = app.get_webview_window("main") else {
+        return false;
+    };
+    let main_visible = main_win.is_visible().unwrap_or(false);
+    let main_minimized = main_win.is_minimized().unwrap_or(false);
+    let main_focused = main_win.is_focused().unwrap_or(false);
+    let main_fullscreen = main_win.is_fullscreen().unwrap_or(false);
+    let mini_already_visible = app
+        .get_webview_window(MINI_WINDOW_LABEL)
+        .is_some_and(|mini| {
+            mini.is_visible().unwrap_or(false) && !mini.is_minimized().unwrap_or(false)
         });
-    });
+    should_suppress_mini_popup_for_main_window(
+        main_visible,
+        main_minimized,
+        main_focused,
+        main_fullscreen,
+        mini_already_visible,
+    )
 }
 
 /// Coordinates open/close/resize epochs so rapid calls never cancel a show into invisibility
@@ -192,6 +157,13 @@ pub const fn mini_skip_taskbar_for_visibility(visible: bool) -> bool {
     !visible
 }
 
+/// Returns whether an existing mini window should be treated as present so a
+/// taskbar / tray restore unminimizes the live window instead of reopening a
+/// fresh (possibly empty) mode.
+pub const fn is_mini_window_present(visible: bool, minimized: bool) -> bool {
+    visible || minimized
+}
+
 /// Returns whether closing the mini window should play the on-screen fade/glide exit.
 /// Already-minimized windows sit off-screen (`-32000,-32000`) on Win32 and hide immediately.
 pub const fn should_animate_mini_close(visible: bool, minimized: bool) -> bool {
@@ -252,9 +224,12 @@ pub fn interpolate_rect(from: MiniRect, to: MiniRect, progress: f64) -> MiniRect
 
 fn mini_dimensions_for_mode(mode: MiniWindowMode) -> (f64, f64) {
     match mode {
-        MiniWindowMode::Detected => (468.0, 424.0),
+        // Measured natural Detected content height is ~366 CSS px (footer bottom)
+        // at 468 px width; 384 px leaves a small bottom inset (~12 px padding +
+        // ~6 px safety) instead of the previous ~59 px blank area.
+        MiniWindowMode::Detected => (468.0, 384.0),
         MiniWindowMode::Progress => (468.0, 564.0),
-        MiniWindowMode::Completed => (448.0, 288.0),
+        MiniWindowMode::Completed => (448.0, 264.0),
     }
 }
 
@@ -421,7 +396,6 @@ fn present_mini_window_on_main_thread(app: &AppHandle) {
     let _ = win.set_always_on_top(true);
     let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
     let _ = win.show();
-    record_mini_opened_now();
     if desired.focus {
         let _ = win.set_focus();
     }
@@ -490,7 +464,6 @@ fn spawn_resize_animation(
             let _ = w.set_always_on_top(true);
             let _ = w.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
             let _ = w.show();
-            record_mini_opened_now();
             if desired.focus {
                 let _ = w.set_focus();
             }
@@ -661,6 +634,17 @@ fn publish_mini_state(app: &AppHandle, next: &MiniWindowState) {
     }
 }
 
+const fn is_active_transfer(status: DownloadStatus) -> bool {
+    matches!(
+        status,
+        DownloadStatus::Downloading
+            | DownloadStatus::Probing
+            | DownloadStatus::Finalizing
+            | DownloadStatus::Verifying
+            | DownloadStatus::Queued
+    )
+}
+
 /// Selects the best download to display when the mini window is reopened from the system tray.
 pub fn resolve_tray_mini_target<'a>(
     downloads: &'a [DownloadItem],
@@ -669,7 +653,7 @@ pub fn resolve_tray_mini_target<'a>(
     if let Some(last_id) = last_mini_download_id
         && let Some(item) = downloads
             .iter()
-            .find(|d| d.id == last_id && d.status == DownloadStatus::Downloading)
+            .find(|d| d.id == last_id && is_active_transfer(d.status))
     {
         return Some(item);
     }
@@ -677,6 +661,9 @@ pub fn resolve_tray_mini_target<'a>(
         .iter()
         .find(|d| d.status == DownloadStatus::Downloading)
     {
+        return Some(active);
+    }
+    if let Some(active) = downloads.iter().find(|d| is_active_transfer(d.status)) {
         return Some(active);
     }
     if let Some(last_id) = last_mini_download_id
@@ -690,7 +677,10 @@ pub fn resolve_tray_mini_target<'a>(
 /// Restores the mini window (or opens it with the active / most recent download) when double-clicking the tray icon.
 pub fn restore_or_open_mini_window(app: &AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(MINI_WINDOW_LABEL)
-        && existing.is_visible().unwrap_or(false)
+        && is_mini_window_present(
+            existing.is_visible().unwrap_or(false),
+            existing.is_minimized().unwrap_or(false),
+        )
     {
         let _open_epoch = MINI_GATE.begin_open();
         let current_mode = app
@@ -750,10 +740,10 @@ pub fn restore_or_open_mini_window(app: &AppHandle) -> Result<(), String> {
 
     if let Some(target) = resolve_tray_mini_target(&downloads, last_mini_id.as_deref()) {
         if target.status == DownloadStatus::Completed {
-            open_mini_window_for_completion(app, target.clone());
+            open_mini_window_for_completion_with_policy(app, target.clone(), false);
             return Ok(());
         }
-        return open_mini_window_for_download(app, target.id.clone());
+        return open_mini_window_for_download_with_policy(app, target.id.clone(), false);
     }
 
     let empty_state = MiniWindowState {
@@ -768,8 +758,14 @@ pub fn restore_or_open_mini_window(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens or refreshes the mini window showing live download progress once a transfer begins.
-pub fn open_mini_window_for_download(app: &AppHandle, download_id: String) -> Result<(), String> {
+fn open_mini_window_for_download_with_policy(
+    app: &AppHandle,
+    download_id: String,
+    respect_main_suppression: bool,
+) -> Result<(), String> {
+    if respect_main_suppression && should_suppress_mini_popup(app) {
+        return Ok(());
+    }
     let state = app.state::<AppState>();
     let item = state.db.get_download(&download_id).ok().flatten();
     let segments = state.db.list_segments(&download_id).unwrap_or_default();
@@ -791,8 +787,20 @@ pub fn open_mini_window_for_download(app: &AppHandle, download_id: String) -> Re
     Ok(())
 }
 
-/// Opens or refreshes the mini window showing the completion dialog once a download finishes.
-pub fn open_mini_window_for_completion(app: &AppHandle, item: DownloadItem) {
+/// Opens or refreshes the mini window showing live download progress once a transfer begins,
+/// unless the user is already working inside the main DropDock window.
+pub fn open_mini_window_for_download(app: &AppHandle, download_id: String) -> Result<(), String> {
+    open_mini_window_for_download_with_policy(app, download_id, true)
+}
+
+fn open_mini_window_for_completion_with_policy(
+    app: &AppHandle,
+    item: DownloadItem,
+    respect_main_suppression: bool,
+) {
+    if respect_main_suppression && should_suppress_mini_popup(app) {
+        return;
+    }
     let state = app.state::<AppState>();
     let segments = state.db.list_segments(&item.id).unwrap_or_default();
     let next_state = MiniWindowState {
@@ -813,6 +821,12 @@ pub fn open_mini_window_for_completion(app: &AppHandle, item: DownloadItem) {
         return;
     }
     publish_mini_state(app, &next_state);
+}
+
+/// Opens or refreshes the mini window showing the completion dialog once a download finishes,
+/// unless the user is already inside the main DropDock window.
+pub fn open_mini_window_for_completion(app: &AppHandle, item: DownloadItem) {
+    open_mini_window_for_completion_with_policy(app, item, true);
 }
 
 /// Updates the cached download item inside mini window state immediately after user edits (e.g. category/folder).
@@ -1164,75 +1178,59 @@ mod tests {
     }
 
     #[test]
-    fn auto_close_on_blur_triggers_only_for_genuine_outside_click() {
-        let now = Instant::now();
-        let long_ago = now.checked_sub(Duration::from_millis(600));
-        let just_now = Some(now);
+    fn blur_never_auto_closes_mini_window_in_any_mode() {
+        for mode in [
+            MiniWindowMode::Detected,
+            MiniWindowMode::Progress,
+            MiniWindowMode::Completed,
+        ] {
+            assert!(!should_auto_close_mini_on_blur(mode));
+        }
+    }
 
-        // Genuine outside click on an open, visible, non-minimized mini window
-        assert!(should_auto_close_on_blur(
-            true,
-            true,
-            false,
-            false,
-            false,
-            long_ago,
-            now
-        ));
+    #[test]
+    fn is_mini_window_present_includes_minimized() {
+        assert!(is_mini_window_present(true, false));
+        assert!(is_mini_window_present(false, true));
+        assert!(!is_mini_window_present(false, false));
+    }
 
-        // Do NOT auto-close when minimized to taskbar
-        assert!(!should_auto_close_on_blur(
-            true,
-            true,
-            true,
-            false,
-            false,
-            long_ago,
-            now
-        ));
+    #[test]
+    fn detected_and_completed_heights_fit_tightly() {
+        let (dw, dh) = mini_dimensions_for_mode(MiniWindowMode::Detected);
+        assert_eq!(dw, 468.0);
+        assert!(dh < 424.0, "Detected height should shrink below 424px, got {dh}");
+        assert!(dh >= 366.0, "Detected height must still fit natural content floor, got {dh}");
 
-        // Do NOT auto-close when OS file/folder dialog is open
-        assert!(!should_auto_close_on_blur(
-            true,
-            true,
-            false,
-            false,
-            true,
-            long_ago,
-            now
-        ));
+        let (cw, ch) = mini_dimensions_for_mode(MiniWindowMode::Completed);
+        assert_eq!(cw, 448.0);
+        assert!(ch < 288.0, "Completed height should shrink below 288px, got {ch}");
+        assert!(ch >= 260.0, "Completed height must fit duration line cleanly, got {ch}");
+    }
 
-        // Do NOT auto-close if window regained focus before check ran
-        assert!(!should_auto_close_on_blur(
-            true,
-            true,
-            false,
-            true,
-            false,
-            long_ago,
-            now
-        ));
+    #[test]
+    fn suppress_mini_popup_when_user_is_active_or_fullscreen_in_main_window() {
+        // User actively focused in DropDock main window -> suppress popup
+        assert!(should_suppress_mini_popup_for_main_window(true, false, true, false, false));
+        // User in fullscreen DropDock -> suppress popup
+        assert!(should_suppress_mini_popup_for_main_window(true, false, false, true, false));
+        // Main window closed/hidden to tray -> allow popup
+        assert!(!should_suppress_mini_popup_for_main_window(false, false, false, false, false));
+        // Main window minimized to taskbar -> allow popup
+        assert!(!should_suppress_mini_popup_for_main_window(true, true, false, false, false));
+        // Main window unfocused behind browser -> allow popup
+        assert!(!should_suppress_mini_popup_for_main_window(true, false, false, false, false));
+        // Mini window already open (e.g. Detected -> Progress transition) -> allow transition
+        assert!(!should_suppress_mini_popup_for_main_window(true, false, false, true, true));
+    }
 
-        // Do NOT auto-close during initial 300ms open grace period
-        assert!(!should_auto_close_on_blur(
-            true,
-            true,
-            false,
-            false,
-            false,
-            just_now,
-            now
-        ));
-
-        // Do NOT auto-close if already hidden / closing
-        assert!(!should_auto_close_on_blur(
-            false,
-            false,
-            false,
-            false,
-            false,
-            long_ago,
-            now
-        ));
+    #[test]
+    fn tray_target_prefers_queued_scheduled_download_over_stale_completed() {
+        let downloads = vec![
+            sample_download("dl-old", DownloadStatus::Completed),
+            sample_download("dl-queue", DownloadStatus::Queued),
+        ];
+        let picked = resolve_tray_mini_target(&downloads, Some("dl-old")).unwrap();
+        assert_eq!(picked.id, "dl-queue");
     }
 }

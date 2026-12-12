@@ -171,6 +171,76 @@ pub fn remember_extension_rule(
     Ok(Some(saved))
 }
 
+/// Persists a path routing rule for "Remember this path": uses `.ext` when present,
+/// or falls back to the URL hostname when the file has no extension.
+pub fn remember_path_rule(
+    db: &DbHandle,
+    url: &str,
+    filename: &str,
+    category: Category,
+    target_dir: &str,
+) -> Result<Option<RoutingRule>, EngineError> {
+    if let Some(ext_rule) = remember_extension_rule(db, filename, category, target_dir)? {
+        return Ok(Some(ext_rule));
+    }
+
+    let clean_dir = target_dir.trim();
+    if clean_dir.is_empty() {
+        return Err(EngineError::InvalidInput(
+            "target folder cannot be empty".to_owned(),
+        ));
+    }
+
+    let Ok(parsed) = Url::parse(url.trim()) else {
+        return Ok(None);
+    };
+    let Some(host) = parsed
+        .host_str()
+        .map(str::to_ascii_lowercase)
+        .filter(|h| !h.is_empty())
+    else {
+        return Ok(None);
+    };
+
+    let now = Utc::now().timestamp_millis();
+    let existing = db.list_rules()?;
+    for mut rule in existing {
+        if rule.condition_type == RuleConditionType::Domain {
+            let single_match = rule
+                .pattern
+                .split([',', ';', ' '])
+                .map(|p| p.trim().to_ascii_lowercase())
+                .filter(|p| !p.is_empty())
+                .collect::<Vec<_>>();
+            if single_match.len() == 1 && single_match[0] == host {
+                rule.enabled = true;
+                rule.target_category = category;
+                rule.target_dir = clean_dir.to_owned();
+                rule.updated_at = now;
+                let saved = db.upsert_rule(rule)?;
+                return Ok(Some(saved));
+            }
+        }
+    }
+
+    let created = RoutingRule {
+        id: Uuid::new_v4().to_string(),
+        name: format!("Remember {host}"),
+        enabled: true,
+        priority: 0,
+        condition_type: RuleConditionType::Domain,
+        pattern: host,
+        min_size_bytes: None,
+        max_size_bytes: None,
+        target_category: category,
+        target_dir: clean_dir.to_owned(),
+        created_at: now,
+        updated_at: now,
+    };
+    let saved = db.upsert_rule(created)?;
+    Ok(Some(saved))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +332,34 @@ mod tests {
             db.list_rules().expect("rules count").len(),
             initial_rules_count + 1
         );
+
+        db.shutdown().expect("shutdown");
+    }
+
+    #[test]
+    fn remember_path_rule_falls_back_to_domain_when_filename_has_no_extension() {
+        let tmp = TempDir::new().expect("tempdir");
+        let (db, _) = DbHandle::open(DbConfig {
+            db_path: tmp.path().join("dropdock.db"),
+            default_downloads_dir: tmp.path().join("Downloads"),
+            default_cache_dir: tmp.path().join("Cache"),
+        })
+        .expect("open db");
+
+        let custom_dir = tmp.path().join("NoExtFolder").to_string_lossy().into_owned();
+        let saved = remember_path_rule(
+            &db,
+            "https://cdn.example.org/download?id=99",
+            "download",
+            Category::Others,
+            &custom_dir,
+        )
+        .expect("remember path rule")
+        .expect("rule created");
+
+        assert_eq!(saved.condition_type, RuleConditionType::Domain);
+        assert_eq!(saved.pattern, "cdn.example.org");
+        assert_eq!(saved.target_dir, custom_dir);
 
         db.shutdown().expect("shutdown");
     }

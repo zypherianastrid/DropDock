@@ -13,6 +13,7 @@ import { CategoryPage } from "../features/downloads/CategoryPage";
 import { DetailFilesPage } from "../features/downloads/DetailFilesPage";
 import { DownloadDetailPage } from "../features/downloads/DownloadDetailPage";
 import { DownloadsPage } from "../features/downloads/DownloadsPage";
+import { GrabberPage } from "../features/grabber/GrabberPage";
 import { MiniWindowPage } from "../features/mini/MiniWindowPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { isTauriRuntime } from "../lib/ipc";
@@ -136,6 +137,9 @@ function AppRoutes({ metadata }: { metadata: AppMetadata }) {
             </Route>
             <Route path="/details">
               <DetailFilesPage />
+            </Route>
+            <Route path="/grabber">
+              <GrabberPage />
             </Route>
             <Route path="/categories/documents">
               <CategoryPage category="documents" />

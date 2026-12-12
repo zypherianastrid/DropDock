@@ -14,7 +14,7 @@
 
 ### Stack Teknologi Utama
 
-[![Rilis](https://img.shields.io/badge/Rilis-v1.2.1-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Rilis](https://img.shields.io/badge/Rilis-v1.3.0-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -103,13 +103,16 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 
 ---
 
-### 3. Input URL Pintar, Batch Wildcard & Pustaka Terpisah
+### 3. Link Grabber Bergaya IDM, Input URL Pintar, Batch Wildcard & Pustaka Terpisah
+
+![DropDock Link Grabber Workspace](docs/screenshots/link-grabber-dark.png)
 
 ![DropDock Batch URL Wildcard Expander](docs/screenshots/add-batch-wildcard-light.png)
 
+- **Pengambil Tautan Bergaya IDM (`/grabber`):** Pindai halaman web mana pun (1 halaman atau kedalaman 2 pada origin yang sama) untuk mendeteksi installer, arsip, video, dokumen, dan media tertanam — lengkap dengan filter kategori, filter file langsung, pencarian instan, checkbox `Pilih semua`, pemilih folder tujuan, serta **Unduh Terpilih** dan **Jadwalkan Terpilih**.
 - **Kontrol URL Tunggal Lengkap:** Atur ulang nama file, pilih folder/pustaka tujuan, sisipkan `Referer`, `User-Agent`, kredensial HTTP `Basic Auth`, checksum `SHA-256` target, prioritas (`Tinggi`, `Normal`, `Rendah`), atau mulai langsung / dijeda / terjadwal.
 - **Ekspansi Wildcard Batch URL:** Mendukung banyak URL sekaligus maupun pola rentang berurutan seperti `[01..20]`, langkah lompat `[1..10:2]`, dan urutan alfabet `[a..z]` lengkap dengan pratinjau daftar URL.
-- **Drag-and-Drop & Pemantau Clipboard:** Seret tautan langsung ke jendela DropDock atau aktifkan **Pantau Clipboard** untuk menangkap tautan unduhan secara otomatis tanpa duplikasi.
+- **Konfirmasi Sebelum Unduh & Drag-and-Drop:** Tautan yang ditangkap dari ekstensi browser maupun clipboard terlebih dahulu menampilkan Mini Window konfirmasi agar Anda dapat memeriksa detail, memilih folder, atau menjadwalkan sebelum unduhan dimulai.
 - **Manajemen Multi-Pustaka:** Buat, ubah nama, pindahkan folder root, dan ganti pustaka unduhan kapan saja langsung dari sidebar.
 
 ---
@@ -148,7 +151,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
   5. `Rentang Ukuran` (batas minimum/maksimum byte)
 - **14 Aturan Bawaan Siap Pakai:** Mulai dari Disk Images & ISO, Installer Windows, Paket Mobile, Arsip, Dokumen, Video, Audio, Gambar & Desain, Font & Subtitle, Rilis GitHub, Mirror Driver, Git Tarball, Stream Media, hingga File Besar (`> 100 MB`), lengkap dengan pengurutan prioritas, Ekspor/Impor JSON, dan `Kembalikan Aturan Bawaan`.
 - **140+ Ekstensi File & 5 Kategori 1-Kata:** Mengenali lebih dari 140 ekstensi dengan ikon khusus masing-masing file, label jenis file lengkap (`Matroska Video (.mkv)`, `7-Zip Archive (.7z)`, dll.), durasi unduhan, serta kategori ringkas (`Dokumen`, `Video`, `Aplikasi`, `Arsip`, `Lainnya`).
-- **Ingat Lokasi per Ekstensi:** Dari Mini Window, cukup aktifkan switch untuk menyimpan folder khusus ekstensi file tersebut sebagai aturan SQLite permanen.
+- **Checkbox `Remember this path`:** Satu centang di Mini Window menyimpan folder tujuan file (aturan ekstensi atau fallback domain) secara permanen ke SQLite.
 
 ---
 
@@ -171,11 +174,11 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
   <img src="docs/screenshots/mini-window-completed.png" width="31%" alt="DropDock Mini Window Completed Dialog" />
 </div>
 
-- **Mini Window On-Demand 3 Mode (`Terdeteksi`, `Mengunduh`, `Selesai`):** Muncul di tengah layar dengan transisi buka, tutup, dan ubah ukuran yang halus pada main thread dan kompositor CSS (`cubic-bezier(0.22, 1, 0.36, 1)`), bebas *white flash* saat pembukaan awal, tutup otomatis saat klik area luar jendela (tanpa mengganggu minimize taskbar atau dialog Browse), drag penuh dari logo dan teks judul `DropDock`, serta menghormati *reduced motion* Windows:
-  - **File Terdeteksi:** Menampilkan info hasil probe, pilihan lokasi & kategori yang bisa langsung diedit, `Ingat lokasi untuk file .ext`, `Unduh Nanti`, dan `Mulai Unduh`.
-  - **Progres Langsung (6 Segmen Terlihat + Scrollable):** Menampilkan kecepatan, sisa waktu, koneksi aktif (`32 / 32`), bar **Simpan ke · Telusuri (`Browse`) · Kategori** tepat di bawah monitor kecepatan, `SegmentBar`, daftar **Koneksi Segmen (`#01..#32`)** dengan 6 baris terlihat dan ruang napas bawah, serta tombol footer (`Batalkan`, ikon batas kecepatan, ikon **Enter (`Tampilkan DropDock`)**, dan `Jeda`/`Lanjutkan`).
-  - **Dialog Selesai & Nada WAV:** Menampilkan ringkasan ukuran, durasi unduh, badge `SHA-256 Verified`, ikon **Enter (`Tampilkan DropDock`)** di sebelah kiri `Buka Folder` (langsung menyorot file di File Explorer) dan `Buka File` — keduanya otomatis menutup Mini Window secara halus setelah dijalankan — serta nada notifikasi PCM WAV terpadu.
-- **Integrasi System Tray & Taskbar Windows:** Tooltip kecepatan aktif, progress bar di ikon taskbar, **klik 1× membuka jendela utama**, dan **klik 2× membuka kembali Mini Window**, plus dukungan autostart senyap `--minimized`.
+- **Mini Window On-Demand 3 Mode (`Terdeteksi`, `Mengunduh`, `Selesai`):** Muncul di tengah layar dengan transisi buka, tutup, dan ubah ukuran yang halus pada main thread dan kompositor CSS (`cubic-bezier(0.22, 1, 0.36, 1)`), tetap terbuka saat klik kiri di luar jendela maupun pindah aplikasi di taskbar (minimize ke taskbar berjalan mulus tanpa menutup dialog), drag penuh dari logo dan teks judul `DropDock`, serta menghormati *reduced motion* Windows:
+  - **File Terdeteksi:** Menampilkan info hasil probe, pilihan lokasi & kategori, checkbox `Remember this path`, tombol ikon **Jam (`Unduh Nanti` / Terjadwal)**, dan `Mulai Unduh` dalam tinggi ringkas `384px`.
+  - **Progres Langsung (6 Segmen Terlihat + Scrollable):** Menampilkan kecepatan, sisa waktu, koneksi aktif (`32 / 32`), bar **Simpan ke · Telusuri (`Browse`) · Kategori** tepat di bawah monitor kecepatan, `SegmentBar`, daftar **Koneksi Segmen (`#01..#32`)** dengan 6 baris terlihat dan ruang napas bawah, serta tombol footer (`Batalkan`, batas kecepatan, ikon **Jam Terjadwal**, ikon **Enter (`Tampilkan DropDock`)**, dan `Jeda`/`Lanjutkan`).
+  - **Dialog Selesai & Nada WAV:** Dialog ringkas `264px` menampilkan ukuran, durasi unduh, badge `SHA-256 Verified`, ikon **Enter (`Tampilkan DropDock`)** di sebelah kiri `Buka Folder` (langsung menyorot file di File Explorer) dan `Buka File` — keduanya otomatis menutup Mini Window secara halus setelah dijalankan — serta nada notifikasi PCM WAV. Jika jendela utama DropDock sedang aktif atau fullscreen, popup Mini Window ditahan sehingga hanya nada selesai yang berbunyi.
+- **Integrasi System Tray & Taskbar Windows:** Tooltip kecepatan aktif, progress bar di ikon taskbar, membuka **Mini Window** otomatis saat tray diklik sementara jendela utama ditutup saat antrean/unduhan aktif, serta memulihkan Mini Window yang diminimize dari taskbar. Supports autostart senyap `--minimized`.
 
 ---
 
@@ -218,7 +221,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 ## Instalasi & Mulai Cepat
 
 ### Pengguna (Windows 10/11 x64)
-1. Unduh **`DropDock_1.2.1_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Unduh **`DropDock_1.3.0_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Jalankan installer NSIS (otomatis mendaftarkan entri Native Messaging host lokal).
 3. Buka **DropDock**, masuk ke **Pengaturan -> Ekstensi** untuk menghubungkan Chrome, Edge, atau Firefox.
 

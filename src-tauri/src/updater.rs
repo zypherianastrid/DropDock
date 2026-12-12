@@ -26,7 +26,7 @@ pub struct UpdateCheckStatus {
     pub error: Option<String>,
 }
 
-/// Maps `tauri_plugin_updater::Error` into `Unavailable` (missing release/feed) vs `Offline` (network unreachable).
+/// Maps `tauri_plugin_updater::Error` into `Unavailable` (missing/invalid release feed) vs `Offline` (network unreachable).
 pub fn classify_updater_error(err: &tauri_plugin_updater::Error) -> UpdateAvailability {
     match err {
         tauri_plugin_updater::Error::ReleaseNotFound
@@ -39,10 +39,26 @@ pub fn classify_updater_error(err: &tauri_plugin_updater::Error) -> UpdateAvaila
             if req_err.status().is_some() {
                 UpdateAvailability::Unavailable
             } else {
+                let msg = req_err.to_string().to_ascii_lowercase();
+                if msg.contains("release json") || msg.contains("404") || msg.contains("status") {
+                    UpdateAvailability::Unavailable
+                } else {
+                    UpdateAvailability::Offline
+                }
+            }
+        }
+        other => {
+            let msg = other.to_string().to_ascii_lowercase();
+            if msg.contains("release json")
+                || msg.contains("release")
+                || msg.contains("json")
+                || msg.contains("signature")
+            {
+                UpdateAvailability::Unavailable
+            } else {
                 UpdateAvailability::Offline
             }
         }
-        _ => UpdateAvailability::Offline,
     }
 }
 
@@ -87,13 +103,7 @@ pub async fn check_updates_internal(app: &AppHandle) -> UpdateCheckStatus {
             Err(err) => {
                 let classification = classify_updater_error(&err);
                 warn!(error = %err, status = ?classification, "Update check returned an error");
-                UpdateCheckStatus {
-                    status: classification,
-                    current_version,
-                    latest_version: None,
-                    notes: None,
-                    error: Some(err.to_string()),
-                }
+                resolve_fallback_github_status(&current_version, classification, err.to_string()).await
             }
         },
         Err(err) => UpdateCheckStatus {
@@ -112,6 +122,47 @@ pub async fn check_updates_internal(app: &AppHandle) -> UpdateCheckStatus {
     }
     let _ = app.emit_to("main", "dropdock://update-checked", &result);
     result
+}
+
+/// Checks GitHub Releases API when the signed `latest.json` feed cannot be fetched
+/// (for example on older releases missing `latest.json`), preventing misleading
+/// "Could not fetch a valid release JSON from the remote" errors.
+async fn resolve_fallback_github_status(
+    current_version: &str,
+    original_status: UpdateAvailability,
+    original_error: String,
+) -> UpdateCheckStatus {
+    if original_status == UpdateAvailability::Unavailable
+        && let Ok(release) = engine::fetch_latest_github_release("zypherianastrid", "DropDock").await
+    {
+        if !engine::is_newer_semver(current_version, &release.version) {
+            return UpdateCheckStatus {
+                status: UpdateAvailability::UpToDate,
+                current_version: current_version.to_owned(),
+                latest_version: None,
+                notes: None,
+                error: None,
+            };
+        }
+        return UpdateCheckStatus {
+            status: UpdateAvailability::Unavailable,
+            current_version: current_version.to_owned(),
+            latest_version: Some(release.version.clone()),
+            notes: release.notes,
+            error: Some(format!(
+                "v{} is published at GitHub Releases, but signed updater manifest (latest.json) is missing for in-app install.",
+                release.version
+            )),
+        };
+    }
+
+    UpdateCheckStatus {
+        status: original_status,
+        current_version: current_version.to_owned(),
+        latest_version: None,
+        notes: None,
+        error: Some(original_error),
+    }
 }
 
 /// Downloads, verifies Ed25519 signature, and installs an available update.
@@ -146,7 +197,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn classifies_release_not_found_as_unavailable_not_offline() {
+    fn classifies_release_not_found_and_json_errors_as_unavailable_not_offline() {
         assert_eq!(
             classify_updater_error(&tauri_plugin_updater::Error::ReleaseNotFound),
             UpdateAvailability::Unavailable
@@ -159,6 +210,12 @@ mod tests {
             classify_updater_error(&tauri_plugin_updater::Error::TargetNotFound(
                 "windows-x86_64".to_owned()
             )),
+            UpdateAvailability::Unavailable
+        );
+        assert_eq!(
+            classify_updater_error(&tauri_plugin_updater::Error::Io(std::io::Error::other(
+                "Could not fetch a valid release JSON from the remote"
+            ))),
             UpdateAvailability::Unavailable
         );
     }

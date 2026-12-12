@@ -42,6 +42,7 @@ import {
   IconFolderZipOutline,
   IconGraphicEq,
   IconInventory2Outline,
+  IconLink,
   IconMoreHoriz,
   IconMovieOutline,
   IconPaletteOutline,
@@ -169,6 +170,7 @@ export function ShellLayout({
       normalizedPath === "/completed" ||
       normalizedPath === "/scheduled" ||
       normalizedPath === "/details" ||
+      normalizedPath === "/grabber" ||
       normalizedPath.startsWith("/categories/")
     ) {
       setLastBrowseRoute(normalizedPath);
@@ -222,6 +224,11 @@ export function ShellLayout({
       icon: IconTableChartOutline,
       badge:
         counts.all > 0 ? formatNumber(counts.all, i18n.language) : undefined,
+    },
+    {
+      path: "/grabber",
+      label: t("sidebar.linkGrabber"),
+      icon: IconLink,
     },
   ];
 

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, Local, NaiveTime, Timelike, Weekday as ChronoWeekday};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone, Timelike, Weekday as ChronoWeekday};
 
 use crate::models::{DownloadItem, DownloadStatus};
 use crate::settings::{AppSettings, Weekday};
@@ -70,6 +70,31 @@ pub fn is_scheduled_download_due(
     }
 
     settings.schedule_window_enabled && is_within_schedule_window(settings, now)
+}
+
+/// Computes the next upcoming schedule window start timestamp when currently inside an active window.
+/// Ensures clicking "Schedule" during an active off-peak window keeps the transfer in `Scheduled` until the next window.
+pub fn next_schedule_start_after(settings: &AppSettings, now: DateTime<Local>) -> Option<i64> {
+    if !settings.schedule_window_enabled || !is_within_schedule_window(settings, now) {
+        return None;
+    }
+    let start_time = parse_hhmm(&settings.schedule_start_time)?;
+    let today = now.date_naive();
+    for offset in 1..=8 {
+        let candidate_date = today + Duration::days(offset);
+        let weekday_ok = settings.schedule_active_days.is_empty()
+            || settings
+                .schedule_active_days
+                .iter()
+                .any(|&d| to_chrono_weekday(d) == candidate_date.weekday());
+        if weekday_ok {
+            let naive_dt = candidate_date.and_time(start_time);
+            if let Some(local_dt) = Local.from_local_datetime(&naive_dt).earliest() {
+                return Some(local_dt.timestamp_millis());
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

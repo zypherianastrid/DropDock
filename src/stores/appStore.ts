@@ -15,6 +15,7 @@ import type {
   EngineSnapshot_Serialize,
   EnqueueDownloadInput_Deserialize,
   EnqueueTorrentInput_Deserialize,
+  GrabPageResult_Serialize,
   HistoryExportFormat,
   Library,
   PowerCountdownState,
@@ -47,6 +48,7 @@ import {
   ipcGetSettings,
   ipcGetSnapshot,
   ipcGetTempCacheStats,
+  ipcGrabPageLinks,
   ipcImportRules,
   ipcImportSettings,
   ipcListRules,
@@ -75,6 +77,7 @@ import {
   ipcResumeDownloads,
   ipcSaveExtensionRule,
   ipcSaveTextExportFile,
+  ipcScheduleDownload,
   ipcSetActiveLibrary,
   ipcSetDownloadPriority,
   ipcSetDownloadSpeedLimit,
@@ -98,7 +101,7 @@ const INITIAL_SETTINGS: AppSettings_Serialize = {
   runInBackground: true,
   automaticUpdates: true,
   clipboardMonitoring: true,
-  defaultDownloadBehavior: "startImmediately",
+  defaultDownloadBehavior: "askEachTime",
   askWhereToSave: false,
   desktopNotifications: true,
   playSoundOnComplete: true,
@@ -211,6 +214,15 @@ export interface AppStoreState {
   refreshSnapshot: () => Promise<void>;
   pauseDownload: (id: string) => Promise<void>;
   resumeDownload: (id: string) => Promise<void>;
+  scheduleDownload: (
+    id: string,
+    scheduledFor?: number | null,
+  ) => Promise<DownloadItem_Serialize>;
+  grabPageLinks: (
+    url: string,
+    depth?: number,
+    maxPages?: number | null,
+  ) => Promise<GrabPageResult_Serialize>;
   pauseDownloads: (ids: string[]) => Promise<void>;
   resumeDownloads: (ids: string[]) => Promise<void>;
   pauseAllDownloads: () => Promise<void>;
@@ -419,6 +431,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   resumeDownload: async (id) => {
     await ipcResumeDownload(id);
     await get().refreshSnapshot();
+  },
+  scheduleDownload: async (id, scheduledFor) => {
+    const updated = await ipcScheduleDownload(id, scheduledFor);
+    await get().refreshSnapshot();
+    return updated;
+  },
+  grabPageLinks: async (url, depth = 1, maxPages = 8) => {
+    return ipcGrabPageLinks(url, depth, maxPages);
   },
 
   pauseDownloads: async (ids) => {

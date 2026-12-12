@@ -17,11 +17,13 @@ use crate::models::{
 };
 use crate::routing::default_builtin_routing_rules;
 use crate::settings::{
-    AppSettings, default_settings_with_cache, export_settings_json, import_settings_json,
+    AppSettings, DefaultDownloadBehavior, default_settings_with_cache, export_settings_json,
+    import_settings_json,
 };
 
 const SETTINGS_KEY: &str = "app_settings";
 const BUILTIN_RULES_SEEDED_KEY: &str = "builtin_rules_seeded";
+const ASK_CONFIRM_MIGRATED_KEY: &str = "ask_confirm_migrated_v1";
 const DEFAULT_LIBRARY_ID: &str = "default";
 
 pub(super) enum WriteCommand {
@@ -58,6 +60,11 @@ pub(super) enum WriteCommand {
         String,
         Category,
         String,
+        mpsc::SyncSender<Result<(), EngineError>>,
+    ),
+    ScheduleDownload(
+        String,
+        Option<i64>,
         mpsc::SyncSender<Result<(), EngineError>>,
     ),
     UpdateDownloadPriority(
@@ -211,6 +218,37 @@ fn seed_defaults(
         tx.execute(
             "INSERT INTO settings (key, value_json, updated_at) VALUES (?1, ?2, ?3)",
             params![SETTINGS_KEY, serialized, now],
+        )
+        .map_err(map_sqlite)?;
+    }
+
+    let ask_confirm_migrated: Option<String> = tx
+        .query_row(
+            "SELECT value_json FROM settings WHERE key = ?1",
+            params![ASK_CONFIRM_MIGRATED_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(map_sqlite)?;
+
+    if ask_confirm_migrated.is_none() {
+        if let Some(ref json) = existing_settings
+            && let Ok(mut parsed) = serde_json::from_str::<AppSettings>(json)
+            && parsed.default_download_behavior == DefaultDownloadBehavior::StartImmediately
+            && !parsed.ask_where_to_save
+        {
+            parsed.default_download_behavior = DefaultDownloadBehavior::AskEachTime;
+            if let Ok(migrated_json) = serde_json::to_string(&parsed) {
+                tx.execute(
+                    "UPDATE settings SET value_json = ?1, updated_at = ?2 WHERE key = ?3",
+                    params![migrated_json, now, SETTINGS_KEY],
+                )
+                .map_err(map_sqlite)?;
+            }
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value_json, updated_at) VALUES (?1, ?2, ?3)",
+            params![ASK_CONFIRM_MIGRATED_KEY, "1", now],
         )
         .map_err(map_sqlite)?;
     }
@@ -519,6 +557,10 @@ impl DbHandle {
         })
     }
 
+    pub fn schedule_download(&self, id: &str, scheduled_for: Option<i64>) -> Result<(), EngineError> {
+        self.send_sync(|tx| WriteCommand::ScheduleDownload(id.to_owned(), scheduled_for, tx))
+    }
+
     pub fn update_download_priorities(
         &self,
         updates: Vec<(String, i32)>,
@@ -717,6 +759,9 @@ fn writer_loop(mut conn: Connection, rx: mpsc::Receiver<WriteCommand>) {
                     category,
                     &save_path,
                 ));
+            }
+            WriteCommand::ScheduleDownload(id, scheduled_for, ack) => {
+                let _ = ack.send(write_schedule_download(&mut conn, &id, scheduled_for));
             }
             WriteCommand::UpdateDownloadPriority(updates, ack) => {
                 let _ = ack.send(write_update_download_priorities(&mut conn, &updates));
@@ -1099,6 +1144,28 @@ fn write_update_download_destination(
              SET category = ?1, save_path = ?2, updated_at = ?3
              WHERE id = ?4",
             params![category.as_str(), save_path, now, id],
+        )
+        .map_err(map_sqlite)?;
+    if updated == 0 {
+        return Err(EngineError::NotFound(format!(
+            "download '{id}' does not exist"
+        )));
+    }
+    Ok(())
+}
+
+fn write_schedule_download(
+    conn: &mut Connection,
+    id: &str,
+    scheduled_for: Option<i64>,
+) -> Result<(), EngineError> {
+    let now = now_millis();
+    let updated = conn
+        .execute(
+            "UPDATE downloads
+             SET status = 'scheduled', scheduled_for = ?1, speed_bytes_per_sec = 0, error_message = NULL, updated_at = ?2
+             WHERE id = ?3",
+            params![scheduled_for, now, id],
         )
         .map_err(map_sqlite)?;
     if updated == 0 {

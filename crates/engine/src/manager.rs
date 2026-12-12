@@ -508,6 +508,17 @@ impl DownloadManager {
         probe_url(&client, url, &headers).await
     }
 
+    pub async fn grab_page_links(
+        &self,
+        url: &str,
+        depth: u8,
+        max_pages: Option<u8>,
+    ) -> Result<crate::grabber::GrabPageResult, EngineError> {
+        let settings = self.inner.db.get_settings()?;
+        let client = self.get_http_client(&settings).await?;
+        crate::grabber::grab_links_from_url(&client, url, depth, max_pages.unwrap_or(10)).await
+    }
+
     /// Probes a `magnet:?` URI or `.torrent` file/URL to discover file tree metadata before enqueuing.
     pub async fn probe_torrent(
         &self,
@@ -621,6 +632,13 @@ impl DownloadManager {
 
         let is_scheduled =
             input.scheduled_for.is_some() || input.schedule_for_next_window.unwrap_or(false);
+        let effective_scheduled_for = input.scheduled_for.or_else(|| {
+            if is_scheduled {
+                crate::scheduler::next_schedule_start_after(&settings, Local::now())
+            } else {
+                None
+            }
+        });
         let initial_status = if input.start_paused {
             DownloadStatus::Paused
         } else if is_scheduled {
@@ -655,7 +673,7 @@ impl DownloadManager {
             error_message: None,
             priority: input.priority.unwrap_or(0),
             max_connections,
-            scheduled_for: input.scheduled_for,
+            scheduled_for: effective_scheduled_for,
             completed_at: None,
             created_at: now,
             updated_at: now,
@@ -792,6 +810,56 @@ impl DownloadManager {
     /// Pauses an active transfer cleanly, flushing all partial segment offsets to disk and SQLite.
     pub async fn pause_download(&self, id: &str) -> Result<(), EngineError> {
         self.pause_with_reason(id, None).await
+    }
+
+    /// Cancels any active transfer and places the download cleanly into the `Scheduled` queue.
+    pub async fn schedule_download(
+        &self,
+        id: &str,
+        scheduled_for: Option<i64>,
+    ) -> Result<DownloadItem, EngineError> {
+        let Some(existing) = self.inner.db.get_download(id)? else {
+            return Err(EngineError::NotFound(format!("download '{id}' not found")));
+        };
+        if existing.status == DownloadStatus::Completed {
+            return Err(EngineError::Conflict(
+                "cannot schedule an already completed download".to_owned(),
+            ));
+        }
+
+        if existing.source_kind == TransferSourceKind::Torrent {
+            let _ = self.inner.torrent.pause_torrent(&self.inner.db, id).await?;
+        } else {
+            let done_rx = {
+                let active = self.inner.active.lock().await;
+                if let Some(entry) = active.get(id) {
+                    entry.cancel.cancel();
+                    Some(entry.done_rx.clone())
+                } else {
+                    None
+                }
+            };
+            if let Some(mut rx) = done_rx {
+                while !*rx.borrow() {
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+
+        let settings = self.inner.db.get_settings()?;
+        let effective_scheduled_for = scheduled_for
+            .or_else(|| crate::scheduler::next_schedule_start_after(&settings, Local::now()));
+        self.inner
+            .db
+            .schedule_download(id, effective_scheduled_for)?;
+        self.notify_snapshot();
+        self.reconcile_queue().await;
+        self.inner
+            .db
+            .get_download(id)?
+            .ok_or_else(|| EngineError::NotFound(format!("download '{id}' not found")))
     }
 
     /// Pauses all active and queued transfers cleanly.
@@ -2652,6 +2720,88 @@ mod tests {
         );
         assert_eq!(updated.downloaded_bytes, 250_000);
         assert!(updated.temp_path.is_some());
+
+        manager.inner.shutdown_supervisor.cancel();
+        db.shutdown().expect("shutdown");
+    }
+
+    #[tokio::test]
+    async fn default_settings_enable_confirmation_and_schedule_download_moves_transfer_to_scheduled()
+    {
+        use crate::settings::DefaultDownloadBehavior;
+
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = DbConfig {
+            db_path: tmp.path().join("dropdock.db"),
+            default_downloads_dir: tmp.path().join("Downloads"),
+            default_cache_dir: tmp.path().join("Cache"),
+        };
+        let (db, _) = DbHandle::open(cfg).expect("open db");
+        let defaults = db.get_settings().expect("get settings");
+        assert_eq!(
+            defaults.default_download_behavior,
+            DefaultDownloadBehavior::AskEachTime
+        );
+
+        let manager = DownloadManager::new_with_torrent_config(
+            db.clone(),
+            tokio::runtime::Handle::current(),
+            TorrentSessionConfig {
+                session_dir: tmp.path().join("Cache").join("torrent_session"),
+                default_downloads_dir: tmp.path().join("Downloads"),
+                enable_dht: false,
+                enable_trackers: false,
+                enable_lsd: false,
+            },
+        );
+
+        let seeded = DownloadItem {
+            id: "dl-sched-1".to_owned(),
+            library_id: "default".to_owned(),
+            url: "https://example.org/archive.zip".to_owned(),
+            final_url: None,
+            filename: "archive.zip".to_owned(),
+            save_path: tmp
+                .path()
+                .join("Downloads")
+                .join("archive.zip")
+                .to_string_lossy()
+                .into_owned(),
+            temp_path: None,
+            category: Category::Compressed,
+            status: DownloadStatus::Downloading,
+            total_bytes: Some(1024),
+            downloaded_bytes: 128,
+            speed_bytes_per_sec: 64,
+            resumable: true,
+            etag: None,
+            last_modified: None,
+            mime_type: None,
+            referrer: None,
+            user_agent: None,
+            headers_json: "{}".to_owned(),
+            expected_sha256: None,
+            verified_hash: None,
+            integrity_status: IntegrityStatus::None,
+            error_message: None,
+            priority: 0,
+            max_connections: 8,
+            scheduled_for: None,
+            completed_at: None,
+            created_at: 1000,
+            updated_at: 1000,
+            source_kind: TransferSourceKind::Http,
+            torrent_info_hash: None,
+            torrent_files_json: None,
+        };
+        db.upsert_download(seeded).expect("seed");
+
+        let scheduled = manager
+            .schedule_download("dl-sched-1", None)
+            .await
+            .expect("schedule download");
+        assert_eq!(scheduled.status, DownloadStatus::Scheduled);
+        assert_eq!(scheduled.speed_bytes_per_sec, 0);
 
         manager.inner.shutdown_supervisor.cancel();
         db.shutdown().expect("shutdown");

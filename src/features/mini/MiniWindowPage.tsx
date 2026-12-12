@@ -16,12 +16,13 @@ import {
   ipcGetMiniWindowState,
   isTauriRuntime,
 } from "../../lib/ipc";
-import { minimizeWindow } from "../../lib/tauri";
+import { minimizeMiniWindow } from "../../lib/tauri";
 import { useAppStore } from "../../stores/appStore";
 import {
   addToast,
   Badge,
   Button,
+  Checkbox,
   DropDockMark,
   EmptyState,
   IconCheckCircleOutline,
@@ -42,7 +43,6 @@ import {
   type SegmentSlice,
   Select,
   type SelectOption,
-  Switch,
   TextField,
   Tooltip,
 } from "../../ui";
@@ -77,6 +77,7 @@ export function MiniWindowPage() {
   const pickFolder = useAppStore((s) => s.pickFolder);
   const pauseDownload = useAppStore((s) => s.pauseDownload);
   const resumeDownload = useAppStore((s) => s.resumeDownload);
+  const scheduleDownload = useAppStore((s) => s.scheduleDownload);
   const removeDownloads = useAppStore((s) => s.removeDownloads);
   const setDownloadSpeedLimit = useAppStore((s) => s.setDownloadSpeedLimit);
   const downloadSpeedLimits = useAppStore((s) => s.downloadSpeedLimits);
@@ -661,6 +662,22 @@ export function MiniWindowPage() {
     [activeLibrary?.rootDir, updateDownloadDestination],
   );
 
+  const handleProgressSchedule = useCallback(
+    async (downloadId: string) => {
+      if (closingRef.current) return;
+      try {
+        await scheduleDownload(downloadId);
+        await handleCancel();
+      } catch (err) {
+        addToast({
+          title: err instanceof Error ? err.message : String(err),
+          tone: "error",
+        });
+      }
+    },
+    [handleCancel, scheduleDownload],
+  );
+
   const ext = payload ? extractExtensionFromFilename(payload.filename) : null;
   const categoryName = t(`sidebar.${category}`);
   const host = payload ? extractHost(payload.url) : "";
@@ -705,7 +722,7 @@ export function MiniWindowPage() {
             <Button
               variant="caption"
               aria-label={t("app.minimize")}
-              onPress={() => void minimizeWindow()}
+              onPress={() => void minimizeMiniWindow()}
               className="w-9"
             >
               <IconRemove className="w-4 h-4" />
@@ -750,6 +767,7 @@ export function MiniWindowPage() {
             onOpenMain={() => void handleOpenInMain(trackedDownload.id)}
             onPause={() => void pauseDownload(trackedDownload.id)}
             onResume={() => void resumeDownload(trackedDownload.id)}
+            onSchedule={() => void handleProgressSchedule(trackedDownload.id)}
             onCancelTransfer={() => {
               void removeDownloads([trackedDownload.id], false, false).then(
                 () => handleCancel(),
@@ -777,7 +795,10 @@ export function MiniWindowPage() {
             />
           </div>
         ) : (
-          <div className="flex-1 min-h-0 px-gutter-lg pt-gutter-lg pb-gutter-xl flex flex-col gap-gutter-md overflow-hidden">
+          <div
+            data-testid="mini-detected-body"
+            className="flex-1 min-h-0 px-gutter-lg pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-md overflow-hidden"
+          >
             {/* Detected File Card */}
             <div className="flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
               <div className="flex items-center gap-gutter-md min-w-0">
@@ -867,28 +888,20 @@ export function MiniWindowPage() {
               </div>
             </div>
 
-            {/* Remember Rule Toggle */}
-            <div className="flex items-center justify-between gap-gutter-md pt-gutter-sm border-t border-dd-border">
-              <div className="flex flex-col min-w-0">
-                <span className="font-label text-label-md text-dd-text">
-                  {ext
-                    ? t("mini.rememberLabel", { ext })
-                    : t("mini.rememberLabelFallback")}
-                </span>
-                <span className="font-body text-body-sm text-dd-text-muted truncate">
-                  {t("mini.rememberDesc", {
-                    ext: ext ?? "bin",
-                    folder: categoryName,
-                  })}
-                </span>
-              </div>
-              <Switch
-                aria-label={
+            {/* Remember This Path Checkbox */}
+            <div className="pt-gutter-sm border-t border-dd-border">
+              <Checkbox
+                label={t("mini.rememberThisPath")}
+                description={
                   ext
-                    ? t("mini.rememberLabel", { ext })
-                    : t("mini.rememberLabelFallback")
+                    ? t("mini.rememberDesc", {
+                        ext,
+                        folder: categoryName,
+                      })
+                    : t("mini.rememberThisPathDesc", {
+                        folder: categoryName,
+                      })
                 }
-                isDisabled={!ext}
                 isSelected={rememberExtension}
                 onChange={setRememberExtension}
               />
@@ -899,25 +912,34 @@ export function MiniWindowPage() {
               <Button
                 variant="secondary"
                 size="sm"
+                className="h-8 px-3 py-0 whitespace-nowrap"
                 isDisabled={submitting}
                 onPress={() => void handleCancel()}
               >
                 <span>{t("mini.cancel")}</span>
               </Button>
 
-              <div className="flex items-center gap-gutter-sm">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  isDisabled={submitting}
-                  onPress={() => void handleAccept(true)}
-                >
-                  <IconScheduleOutline aria-hidden="true" className="w-4 h-4" />
-                  <span>{t("mini.downloadLater")}</span>
-                </Button>
+              <div className="flex items-center gap-gutter-xs">
+                <Tooltip content={t("mini.downloadLater")} placement="top">
+                  <Button
+                    data-testid="mini-schedule-btn"
+                    variant="secondary"
+                    size="sm"
+                    className="h-8 w-9 p-0 shrink-0"
+                    aria-label={t("mini.downloadLater")}
+                    isDisabled={submitting}
+                    onPress={() => void handleAccept(true)}
+                  >
+                    <IconScheduleOutline
+                      aria-hidden="true"
+                      className="w-5 h-5"
+                    />
+                  </Button>
+                </Tooltip>
                 <Button
                   variant="primary"
                   size="sm"
+                  className="h-8 px-3 py-0 whitespace-nowrap"
                   isDisabled={submitting}
                   onPress={() => void handleAccept(false)}
                 >
@@ -946,6 +968,7 @@ function MiniProgressView({
   onOpenMain,
   onPause,
   onResume,
+  onSchedule,
   onCancelTransfer,
 }: {
   download: DownloadItem_Serialize;
@@ -960,6 +983,7 @@ function MiniProgressView({
   onOpenMain: () => void;
   onPause: () => void;
   onResume: () => void;
+  onSchedule: () => void;
   onCancelTransfer: () => void;
 }) {
   const { t } = useTranslation();
@@ -1296,6 +1320,18 @@ function MiniProgressView({
               </div>
             </Popover>
           </PopoverTrigger>
+          <Tooltip content={t("mini.downloadLater")} placement="top">
+            <Button
+              data-testid="mini-schedule-btn"
+              variant="secondary"
+              size="sm"
+              className="h-8 w-9 p-0 shrink-0"
+              aria-label={t("mini.downloadLater")}
+              onPress={onSchedule}
+            >
+              <IconScheduleOutline aria-hidden="true" className="w-5 h-5" />
+            </Button>
+          </Tooltip>
         </div>
         <div className="flex items-center gap-gutter-xs">
           <Tooltip content={t("mini.showMain")} placement="top">
@@ -1367,7 +1403,10 @@ function MiniCompletedView({
   const durationStr = formatTransferDuration(download, locale);
 
   return (
-    <div className="flex-1 min-h-0 px-gutter-lg pt-gutter-lg pb-gutter-xl flex flex-col gap-gutter-md overflow-hidden">
+    <div
+      data-testid="mini-completed-body"
+      className="flex-1 min-h-0 px-gutter-lg pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-md overflow-hidden"
+    >
       <div className="flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
         <div className="flex items-center gap-gutter-md min-w-0">
           <CategoryIcon

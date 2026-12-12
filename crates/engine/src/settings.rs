@@ -117,7 +117,7 @@ impl Default for AppSettings {
             run_in_background: true,
             automatic_updates: true,
             clipboard_monitoring: true,
-            default_download_behavior: DefaultDownloadBehavior::StartImmediately,
+            default_download_behavior: DefaultDownloadBehavior::AskEachTime,
             ask_where_to_save: false,
             desktop_notifications: true,
             play_sound_on_complete: true,

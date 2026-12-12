@@ -5,12 +5,13 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use engine::{
     AppSettings, ArchiveVerifyReport, CacheStats, Category, ChecksumAlgorithm, ChecksumReport,
     CreateLibraryInput, DbHandle, DownloadHistoryItem, DownloadItem, DownloadManager,
-    DownloadStatus, EngineSnapshot, EnqueueDownloadInput, EnqueueTorrentInput, HistoryExportFormat,
-    Library, PowerCountdownState, ProbeMetadata, ProbeTorrentInput, RequestHeaders,
-    RoutingDecision, RoutingRule, SegmentItem, TorrentFileEntry, TorrentLiveStats,
-    TorrentProbeMetadata, UpdateLibraryInput, category_subfolder_name, clear_temp_cache,
-    export_history_items, export_rules_json, extract_downloadable_urls, get_cache_stats,
-    import_rules_json, is_torrent_source, remember_extension_rule, resolve_routing_target,
+    DownloadStatus, EngineSnapshot, EnqueueDownloadInput, EnqueueTorrentInput, GrabPageResult,
+    HistoryExportFormat, Library, PowerCountdownState, ProbeMetadata, ProbeTorrentInput,
+    RequestHeaders, RoutingDecision, RoutingRule, SegmentItem, TorrentFileEntry,
+    TorrentLiveStats, TorrentProbeMetadata, UpdateLibraryInput, category_subfolder_name,
+    clear_temp_cache, export_history_items, export_rules_json, extract_downloadable_urls,
+    get_cache_stats, import_rules_json, is_torrent_source, remember_extension_rule,
+    remember_path_rule, resolve_routing_target,
 };
 use serde::Serialize;
 use specta::Type;
@@ -247,7 +248,6 @@ pub async fn pick_folder(
             }
         }
     }
-    let _blur_guard = crate::mini_window::suppress_mini_blur_guard();
     let (tx, rx) = tokio::sync::oneshot::channel();
     dialog.pick_folder(move |selected| {
         let _ = tx.send(selected.map(|path| path.to_string()));
@@ -321,6 +321,15 @@ pub fn dismiss_mini_window(
 }
 
 #[tauri::command]
+pub fn minimize_mini_window(
+    _app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<(), String> {
+    let _ = window.minimize();
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn accept_detected_download(
     app: tauri::AppHandle,
     _window: tauri::WebviewWindow,
@@ -340,8 +349,13 @@ pub async fn accept_detected_download(
             .map(str::to_owned)
             .unwrap_or_else(|| engine::infer_filename_from_url(&input.url));
         let target_category = input.category.unwrap_or(Category::Others);
-        let _ =
-            remember_extension_rule(&state.db, &filename_hint, target_category, &input.save_dir);
+        let _ = remember_path_rule(
+            &state.db,
+            &input.url,
+            &filename_hint,
+            target_category,
+            &input.save_dir,
+        );
     }
 
     let item = state
@@ -511,6 +525,20 @@ pub async fn probe_download_url(
 }
 
 #[tauri::command]
+pub async fn grab_page_links(
+    state: tauri::State<'_, AppState>,
+    url: String,
+    depth: u8,
+    max_pages: Option<u8>,
+) -> Result<GrabPageResult, String> {
+    state
+        .manager
+        .grab_page_links(&url, depth, max_pages)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
 pub async fn pick_torrent_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let picked = app
         .dialog()
@@ -612,6 +640,23 @@ pub async fn resume_download(state: tauri::State<'_, AppState>, id: String) -> R
         .map_err(|err| err.to_string())?;
     state.publish_snapshot();
     Ok(())
+}
+
+#[tauri::command]
+pub async fn schedule_download(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    id: String,
+    scheduled_for: Option<i64>,
+) -> Result<DownloadItem, String> {
+    let updated = state
+        .manager
+        .schedule_download(&id, scheduled_for)
+        .await
+        .map_err(|err| err.to_string())?;
+    crate::mini_window::update_tracked_download_if_open(&app, &updated);
+    state.publish_snapshot();
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -1324,6 +1369,7 @@ pub fn build_specta_builder() -> Builder<tauri::Wry> {
             open_detected_mini_window,
             open_download_in_main,
             dismiss_mini_window,
+            minimize_mini_window,
             accept_detected_download,
             update_download_destination,
             subscribe_engine_snapshot,
@@ -1339,6 +1385,7 @@ pub fn build_specta_builder() -> Builder<tauri::Wry> {
             import_settings,
             reset_settings,
             probe_download_url,
+            grab_page_links,
             pick_torrent_file,
             probe_torrent,
             is_torrent_source_url,
@@ -1347,6 +1394,7 @@ pub fn build_specta_builder() -> Builder<tauri::Wry> {
             start_download,
             pause_download,
             resume_download,
+            schedule_download,
             cancel_download,
             pause_all_downloads,
             resume_all_downloads,

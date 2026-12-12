@@ -5,10 +5,20 @@ cd /d "%~dp0\.."
 echo [DropDock] Running fast NSIS x64 installer build (thin LTO, zlib)...
 for /f "tokens=1-4 delims=:.," %%a in ("%time%") do set "start_t=%%a:%%b:%%c"
 
+if not defined TAURI_SIGNING_PRIVATE_KEY (
+  if exist "%USERPROFILE%\.tauri\dropdock.key" (
+    set "TAURI_SIGNING_PRIVATE_KEY=%USERPROFILE%\.tauri\dropdock.key"
+  )
+)
+
 call pnpm tauri build --config src-tauri/tauri.fast.conf.json
 if errorlevel 1 (
   echo ERROR: Fast installer build failed.
   exit /b 1
+)
+
+if defined TAURI_SIGNING_PRIVATE_KEY (
+  call node scripts/generate-latest-json.mjs
 )
 
 echo.

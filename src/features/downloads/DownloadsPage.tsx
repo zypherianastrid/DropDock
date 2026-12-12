@@ -24,6 +24,7 @@ import {
   IconEditCalendarOutline,
   IconErrorOutline,
   IconFolderOpenOutline,
+  IconLink,
   IconModeNightOutline,
   IconPauseCircleOutline,
   IconPlayArrow,
@@ -237,10 +238,16 @@ export function DownloadsPage({ view, metadata }: DownloadsPageProps) {
 
         <div className="flex flex-wrap items-center gap-gutter-sm">
           {view === "all" || view === "active" ? (
-            <Button variant="secondary" onPress={() => openAddModal()}>
-              <IconAdd aria-hidden="true" className="w-4 h-4" />
-              <span>{t("toolbar.newUrl")}</span>
-            </Button>
+            <>
+              <Button variant="secondary" onPress={() => openAddModal()}>
+                <IconAdd aria-hidden="true" className="w-4 h-4" />
+                <span>{t("toolbar.newUrl")}</span>
+              </Button>
+              <Button variant="secondary" onPress={() => navigate("/grabber")}>
+                <IconLink aria-hidden="true" className="w-4 h-4" />
+                <span>{t("toolbar.linkGrabber")}</span>
+              </Button>
+            </>
           ) : null}
 
           {view === "active" || view === "all" ? (
