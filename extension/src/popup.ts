@@ -157,7 +157,7 @@ function renderPopup(state: ExtensionState): void {
   }
   if (versionEl) {
     versionEl.textContent = state.hostConnected
-      ? `Host v${state.hostVersion ?? "1.3.0"}`
+      ? `Host v${state.hostVersion ?? "1.3.1"}`
       : "Fail-open safe";
   }
 

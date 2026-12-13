@@ -21,7 +21,7 @@ export function Checkbox({
   return (
     <AriaCheckbox
       {...props}
-      className={`group flex items-center justify-between gap-gutter-md min-h-9 px-2 py-1.5 rounded-sm cursor-pointer select-none outline-none hover:bg-dd-surface-high/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-dd-primary disabled:opacity-50 disabled:pointer-events-none ${className}`}
+      className={`relative group flex items-center justify-between gap-gutter-md min-h-9 px-2 py-1.5 rounded-sm cursor-pointer select-none outline-none hover:bg-dd-surface-high/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-dd-primary disabled:opacity-50 disabled:pointer-events-none ${className}`}
     >
       {({ isSelected, isIndeterminate }) => (
         <>

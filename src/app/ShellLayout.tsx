@@ -375,7 +375,7 @@ export function ShellLayout({
   }, [openAddModal]);
 
   return (
-    <div className="relative h-screen w-screen bg-dd-bg text-dd-text flex flex-col overflow-hidden">
+    <div className="relative h-screen w-screen bg-dd-bg text-dd-text flex flex-col overflow-clip">
       {/* Top Window Chrome (Windows) */}
       <header
         data-tauri-drag-region

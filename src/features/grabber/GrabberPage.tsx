@@ -244,7 +244,7 @@ export function GrabberPage() {
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-gutter-md p-gutter-lg overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col gap-gutter-md p-gutter-lg overflow-clip">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-gutter-md shrink-0">
         <div className="flex items-center gap-gutter-sm min-w-0">
@@ -378,7 +378,7 @@ export function GrabberPage() {
       </div>
 
       {/* Grabbed Links Table */}
-      <div className="flex-1 min-h-0 flex flex-col rounded-lg bg-dd-surface border border-dd-border shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-none overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col rounded-lg bg-dd-surface border border-dd-border shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-none overflow-clip">
         <div className="shrink-0 px-gutter-md py-gutter-sm bg-dd-surface-container border-b border-dd-border flex items-center justify-between gap-gutter-sm">
           <Checkbox
             aria-label={t("grabber.selectAll")}
