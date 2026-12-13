@@ -72,6 +72,7 @@ pub fn run() -> anyhow::Result<()> {
 
     let settings = db.get_settings()?;
     let run_in_background = settings.run_in_background;
+    let clipboard_monitoring = settings.clipboard_monitoring;
     let initial_autostart = settings.start_at_login;
     let initial_auto_update = settings.automatic_updates;
     let db_for_exit = db.clone();
@@ -97,6 +98,7 @@ pub fn run() -> anyhow::Result<()> {
             engine_runtime,
             downloads_dir,
             run_in_background,
+            clipboard_monitoring,
         ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(

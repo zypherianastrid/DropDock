@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 import sys
 import time
@@ -26,7 +27,7 @@ def main() -> int:
     LIBS_SHOT.parent.mkdir(parents=True, exist_ok=True)
 
     proc = subprocess.Popen(
-        ["pnpm.cmd", "vite", "preview", "--port", "1424", "--strictPort"],
+        [(shutil.which("pnpm") or "pnpm.cmd"), "vite", "preview", "--port", "1424", "--strictPort"],
         cwd=str(ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

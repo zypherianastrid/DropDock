@@ -9,13 +9,24 @@ import {
   useLocation,
 } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
-import { CategoryPage } from "../features/downloads/CategoryPage";
-import { DetailFilesPage } from "../features/downloads/DetailFilesPage";
-import { DownloadDetailPage } from "../features/downloads/DownloadDetailPage";
 import { DownloadsPage } from "../features/downloads/DownloadsPage";
-import { GrabberPage } from "../features/grabber/GrabberPage";
 import { MiniWindowPage } from "../features/mini/MiniWindowPage";
-import { SettingsPage } from "../features/settings/SettingsPage";
+
+const CategoryPage = lazy(async () => ({
+  default: (await import("../features/downloads/CategoryPage")).CategoryPage,
+}));
+const DetailFilesPage = lazy(async () => ({
+  default: (await import("../features/downloads/DetailFilesPage")).DetailFilesPage,
+}));
+const DownloadDetailPage = lazy(async () => ({
+  default: (await import("../features/downloads/DownloadDetailPage")).DownloadDetailPage,
+}));
+const GrabberPage = lazy(async () => ({
+  default: (await import("../features/grabber/GrabberPage")).GrabberPage,
+}));
+const SettingsPage = lazy(async () => ({
+  default: (await import("../features/settings/SettingsPage")).SettingsPage,
+}));
 import { isTauriRuntime } from "../lib/ipc";
 import {
   APP_VERSION,
@@ -69,21 +80,27 @@ function AppRoutes({ metadata }: { metadata: AppMetadata }) {
 
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
       if (disposed) return;
-      unlistenSettings = await listen<string>(
-        "dropdock://open-settings",
-        () => {
-          navigate("/settings");
-        },
-      );
-      unlistenOpenDownload = await listen<string>(
-        "dropdock://open-download",
-        (ev) => {
-          if (ev.payload) {
-            navigate(`/downloads/${ev.payload}`);
-          }
-        },
-      );
-      unlistenUpdate = await listen<{ latestVersion?: string | null }>(
+      const u1 = await listen<string>("dropdock://open-settings", () => {
+        navigate("/settings");
+      });
+      if (disposed) {
+        u1();
+        return;
+      }
+      unlistenSettings = u1;
+
+      const u2 = await listen<string>("dropdock://open-download", (ev) => {
+        if (ev.payload) {
+          navigate(`/downloads/${ev.payload}`);
+        }
+      });
+      if (disposed) {
+        u2();
+        return;
+      }
+      unlistenOpenDownload = u2;
+
+      const u3 = await listen<{ latestVersion?: string | null }>(
         "dropdock://update-available",
         (ev) => {
           if (ev.payload?.latestVersion) {
@@ -96,6 +113,11 @@ function AppRoutes({ metadata }: { metadata: AppMetadata }) {
           }
         },
       );
+      if (disposed) {
+        u3();
+        return;
+      }
+      unlistenUpdate = u3;
     });
 
     return () => {
@@ -116,6 +138,15 @@ function AppRoutes({ metadata }: { metadata: AppMetadata }) {
           metadata={metadata}
           showDevGallery={Boolean(DevGalleryPage)}
         >
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center p-6">
+                <p className="font-body text-body-sm text-dd-text-muted">
+                  Loading…
+                </p>
+              </div>
+            }
+          >
           <Switch>
             <Route path="/">
               <DownloadsPage view="active" metadata={metadata} />
@@ -179,6 +210,7 @@ function AppRoutes({ metadata }: { metadata: AppMetadata }) {
               <NotFoundView />
             </Route>
           </Switch>
+          </Suspense>
         </ShellLayout>
       </Route>
     </Switch>

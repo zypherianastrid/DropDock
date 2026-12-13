@@ -104,11 +104,23 @@ export function ExtensionsSettingsTab({
   );
   useEffect(() => {
     if (!needsLivePoll) return;
+    let ticks = 0;
+    let inFlight = false;
     const timer = window.setInterval(() => {
+      if (document.hidden || inFlight) return;
+      ticks += 1;
+      if (ticks > 20) {
+        window.clearInterval(timer);
+        return;
+      }
+      inFlight = true;
       void ipcDetectInstalledBrowsers()
         .then((detected) => setBrowsers(detected))
-        .catch(() => {});
-    }, 2000);
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+        });
+    }, 3000);
     return () => window.clearInterval(timer);
   }, [needsLivePoll]);
 

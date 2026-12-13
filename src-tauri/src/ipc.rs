@@ -52,6 +52,15 @@ pub struct DownloadDetail {
     pub torrent_files: Vec<TorrentFileEntry>,
 }
 
+/// Sensitive browser capture headers kept strictly in backend memory (never sent to WebView).
+#[derive(Debug, Clone)]
+pub struct PendingDetectedHeaders {
+    pub url: String,
+    pub cookies: Option<String>,
+    pub referer: Option<String>,
+    pub user_agent: Option<String>,
+}
+
 /// Shared backend state accessed by Tauri commands and lifecycle events.
 pub struct AppState {
     pub db: DbHandle,
@@ -59,8 +68,10 @@ pub struct AppState {
     _engine_runtime: tokio::runtime::Runtime,
     pub default_downloads_dir: PathBuf,
     pub run_in_background: AtomicBool,
+    pub clipboard_monitoring: AtomicBool,
     pub allow_exit: AtomicBool,
     pub pending_detected: Mutex<Option<DetectedDownloadPayload>>,
+    pub pending_detected_headers: Mutex<Option<PendingDetectedHeaders>>,
     pub mini_state: Mutex<Option<MiniWindowState>>,
     pub last_mini_download_id: Mutex<Option<String>>,
     pub pending_cli_urls: Mutex<Vec<String>>,
@@ -77,6 +88,7 @@ impl AppState {
         engine_runtime: tokio::runtime::Runtime,
         default_downloads_dir: PathBuf,
         run_in_background: bool,
+        clipboard_monitoring: bool,
     ) -> Self {
         Self {
             db,
@@ -84,8 +96,10 @@ impl AppState {
             _engine_runtime: engine_runtime,
             default_downloads_dir,
             run_in_background: AtomicBool::new(run_in_background),
+            clipboard_monitoring: AtomicBool::new(clipboard_monitoring),
             allow_exit: AtomicBool::new(false),
             pending_detected: Mutex::new(None),
+            pending_detected_headers: Mutex::new(None),
             mini_state: Mutex::new(None),
             last_mini_download_id: Mutex::new(None),
             pending_cli_urls: Mutex::new(Vec::new()),
@@ -358,9 +372,30 @@ pub async fn accept_detected_download(
         );
     }
 
+    let captured_headers = state
+        .pending_detected_headers
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
+    let mut input = input;
+    let mut custom_headers = std::collections::HashMap::new();
+    if let Some(hdrs) = captured_headers
+        && hdrs.url == input.url
+    {
+        if input.referrer.as_deref().map(str::trim).unwrap_or("").is_empty() {
+            input.referrer = hdrs.referer.filter(|s| !s.trim().is_empty());
+        }
+        if input.user_agent.as_deref().map(str::trim).unwrap_or("").is_empty() {
+            input.user_agent = hdrs.user_agent.filter(|s| !s.trim().is_empty());
+        }
+        if let Some(cookie) = hdrs.cookies.filter(|s| !s.trim().is_empty()) {
+            custom_headers.insert("Cookie".to_owned(), cookie);
+        }
+    }
+
     let item = state
         .manager
-        .start_download(input)
+        .start_download_with_headers(input, custom_headers)
         .await
         .map_err(|err| err.to_string())?;
     state.publish_snapshot();
@@ -466,6 +501,9 @@ pub async fn update_settings(
     state
         .run_in_background
         .store(saved.run_in_background, Ordering::Relaxed);
+    state
+        .clipboard_monitoring
+        .store(saved.clipboard_monitoring, Ordering::Relaxed);
     crate::updater::sync_autostart_preference(&app, saved.start_at_login);
     state.manager.apply_live_settings(&saved).await;
     state.publish_snapshot();
@@ -490,6 +528,9 @@ pub async fn import_settings(
     state
         .run_in_background
         .store(imported.run_in_background, Ordering::Relaxed);
+    state
+        .clipboard_monitoring
+        .store(imported.clipboard_monitoring, Ordering::Relaxed);
     crate::updater::sync_autostart_preference(&app, imported.start_at_login);
     state.manager.apply_live_settings(&imported).await;
     state.publish_snapshot();
@@ -505,6 +546,9 @@ pub async fn reset_settings(
     state
         .run_in_background
         .store(reset.run_in_background, Ordering::Relaxed);
+    state
+        .clipboard_monitoring
+        .store(reset.clipboard_monitoring, Ordering::Relaxed);
     crate::updater::sync_autostart_preference(&app, reset.start_at_login);
     state.manager.apply_live_settings(&reset).await;
     state.publish_snapshot();

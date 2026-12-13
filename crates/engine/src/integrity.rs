@@ -1,4 +1,7 @@
+use std::io::Read;
 use std::path::Path;
+
+const MAX_ARCHIVE_VERIFY_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 
 use base64::Engine as _;
 use crc32fast::Hasher as Crc32Hasher;
@@ -75,7 +78,7 @@ pub fn extract_expected_sha256_from_headers(headers: &HeaderMap) -> Option<Strin
         }
     }
 
-    for hdr_name in ["x-checksum-sha256", "x-sha256", "x-goog-hash"] {
+    for hdr_name in ["x-checksum-sha256", "x-sha256"] {
         if let Some(val) = headers.get(hdr_name).and_then(|v| v.to_str().ok()) {
             let trimmed = val.trim();
             if trimmed.len() == 64 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -187,22 +190,39 @@ pub async fn verify_zip_archive(path: &Path) -> Result<ArchiveVerifyReport, Engi
         };
 
         let total_entries = archive.len();
+        let mut remaining_budget = MAX_ARCHIVE_VERIFY_BYTES;
         for idx in 0..total_entries {
             match archive.by_index(idx) {
-                Ok(mut entry) => {
+                Ok(entry) => {
                     let entry_name = entry
                         .name()
                         .map(std::borrow::Cow::into_owned)
                         .unwrap_or_else(|_| format!("entry #{idx}"));
-                    if let Err(err) = std::io::copy(&mut entry, &mut std::io::sink()) {
-                        return Ok(ArchiveVerifyReport {
-                            entry_count: u32::try_from(total_entries).unwrap_or(u32::MAX),
-                            valid: false,
-                            integrity_status: IntegrityStatus::HashMismatch,
-                            detail: format!(
-                                "CRC verification failed on entry '{entry_name}': {err}"
-                            ),
-                        });
+                    let mut limited = entry.take(remaining_budget.saturating_add(1));
+                    match std::io::copy(&mut limited, &mut std::io::sink()) {
+                        Ok(copied) if copied > remaining_budget => {
+                            return Ok(ArchiveVerifyReport {
+                                entry_count: u32::try_from(total_entries).unwrap_or(u32::MAX),
+                                valid: false,
+                                integrity_status: IntegrityStatus::HashMismatch,
+                                detail: format!(
+                                    "Archive verification aborted on '{entry_name}': uncompressed size exceeds safety limit"
+                                ),
+                            });
+                        }
+                        Ok(copied) => {
+                            remaining_budget = remaining_budget.saturating_sub(copied);
+                        }
+                        Err(err) => {
+                            return Ok(ArchiveVerifyReport {
+                                entry_count: u32::try_from(total_entries).unwrap_or(u32::MAX),
+                                valid: false,
+                                integrity_status: IntegrityStatus::HashMismatch,
+                                detail: format!(
+                                    "CRC verification failed on entry '{entry_name}': {err}"
+                                ),
+                            });
+                        }
                     }
                 }
                 Err(err) => {

@@ -803,7 +803,7 @@
   },
   "grabber": {
     "title": "Link Grabber",
-    "summaryBadge": "{{count}} links · {{pages}} pages",
+    "summaryBadge": "{{count}} {{linkLabel}} · {{pages}} {{pageLabel}}",
     "urlLabel": "Webpage URL",
     "urlPlaceholder": "https://example.com/downloads",
     "depthLabel": "Scan depth",

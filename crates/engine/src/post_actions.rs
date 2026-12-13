@@ -1,5 +1,10 @@
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
+
+const MAX_ZIP_ENTRIES: usize = 10_000;
+const MAX_ZIP_UNCOMPRESSED_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+const MAX_ZIP_COMPRESSION_RATIO: u64 = 100;
 
 use serde::Serialize;
 use tracing::{info, warn};
@@ -166,7 +171,16 @@ pub async fn extract_zip_safely(archive_path: &Path) -> Result<Option<PathBuf>, 
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("extracted");
-    let dest_dir = parent.join(stem);
+    let mut dest_dir = parent.join(stem);
+    if dest_dir.exists() {
+        for idx in 1u32..=1_000 {
+            let candidate = parent.join(format!("{stem} ({idx})"));
+            if !candidate.exists() {
+                dest_dir = candidate;
+                break;
+            }
+        }
+    }
 
     let archive_long = to_windows_long_path(archive_path);
     let dest_clone = dest_dir.clone();
@@ -177,12 +191,24 @@ pub async fn extract_zip_safely(archive_path: &Path) -> Result<Option<PathBuf>, 
         let mut archive = zip::ZipArchive::new(file)
             .map_err(|err| EngineError::InvalidInput(format!("invalid zip archive: {err}")))?;
 
-        // Pass 1: validate every archive entry before creating any files on disk
+        if archive.len() > MAX_ZIP_ENTRIES {
+            return Err(EngineError::InvalidInput(format!(
+                "archive exceeds maximum allowed entry count ({MAX_ZIP_ENTRIES})"
+            )));
+        }
+
+        // Pass 1: validate every archive entry (Zip-Slip, symlinks, Zip-Bomb bounds) before writing
         let mut validated_entries: Vec<(usize, PathBuf, bool)> = Vec::with_capacity(archive.len());
+        let mut declared_total_bytes: u64 = 0;
         for idx in 0..archive.len() {
             let entry = archive
                 .by_index(idx)
                 .map_err(|err| EngineError::InvalidInput(format!("corrupt zip entry: {err}")))?;
+            if entry.is_symlink() {
+                return Err(EngineError::InvalidInput(
+                    "unsafe symlink entry rejected in archive".to_owned(),
+                ));
+            }
             let raw_entry_name = entry
                 .name()
                 .map_err(|err| EngineError::InvalidInput(format!("corrupt zip entry name: {err}")))?
@@ -196,15 +222,30 @@ pub async fn extract_zip_safely(archive_path: &Path) -> Result<Option<PathBuf>, 
             if safe_rel.as_os_str().is_empty() && !entry.is_dir() {
                 continue;
             }
+            let uncomp = entry.size();
+            let comp = entry.compressed_size();
+            if uncomp > 10 * 1024 * 1024 && comp > 0 && (uncomp / comp) > MAX_ZIP_COMPRESSION_RATIO
+            {
+                return Err(EngineError::InvalidInput(format!(
+                    "suspicious compression ratio detected in archive entry '{raw_entry_name}'"
+                )));
+            }
+            declared_total_bytes = declared_total_bytes.saturating_add(uncomp);
+            if declared_total_bytes > MAX_ZIP_UNCOMPRESSED_BYTES {
+                return Err(EngineError::InvalidInput(
+                    "archive uncompressed size exceeds safety limit (10 GB)".to_owned(),
+                ));
+            }
             let _ = enclosed;
             validated_entries.push((idx, safe_rel, entry.is_dir()));
         }
 
-        // Pass 2: extract validated entries inside dest_clone
+        // Pass 2: extract validated entries inside dest_clone with strict streaming byte cap
         let dest_long = to_windows_long_path(&dest_clone);
         std::fs::create_dir_all(&dest_long)
             .map_err(|err| EngineError::Io(format!("unable to create extraction folder: {err}")))?;
 
+        let mut remaining_budget = MAX_ZIP_UNCOMPRESSED_BYTES;
         for (idx, rel_path, is_dir) in validated_entries {
             if rel_path.as_os_str().is_empty() {
                 continue;
@@ -217,15 +258,23 @@ pub async fn extract_zip_safely(archive_path: &Path) -> Result<Option<PathBuf>, 
                     std::fs::create_dir_all(parent_dir)
                         .map_err(|err| EngineError::Io(err.to_string()))?;
                 }
-                let mut src = archive
+                let src = archive
                     .by_index(idx)
                     .map_err(|err| EngineError::Io(err.to_string()))?;
                 let mut out = std::fs::File::create(&target).map_err(|err| {
                     EngineError::Io(format!("failed creating extracted file: {err}"))
                 })?;
-                std::io::copy(&mut src, &mut out).map_err(|err| {
+                let mut limited = src.take(remaining_budget.saturating_add(1));
+                let copied = std::io::copy(&mut limited, &mut out).map_err(|err| {
                     EngineError::Io(format!("failed extracting zip entry: {err}"))
                 })?;
+                if copied > remaining_budget {
+                    let _ = std::fs::remove_file(&target);
+                    return Err(EngineError::InvalidInput(
+                        "archive extraction exceeded maximum uncompressed size limit".to_owned(),
+                    ));
+                }
+                remaining_budget = remaining_budget.saturating_sub(copied);
             }
         }
 

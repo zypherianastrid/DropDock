@@ -74,7 +74,8 @@ export function buildSmoothChartGeometry(
     };
   }
 
-  const maxVal = Math.max(scaleMaxInput ?? 0, ...values, 1);
+  const rawMax = Math.max(scaleMaxInput ?? 0, ...values, 1);
+  const maxVal = rawMax * 1.15;
   const points: ChartPoint[] =
     values.length === 1
       ? [

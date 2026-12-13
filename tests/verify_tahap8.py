@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 import json
 import subprocess
@@ -27,7 +28,7 @@ def wait_for_server(url: str, timeout_sec: float = 20.0) -> None:
 def main() -> int:
     SHOT_DIR.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(
-        ["pnpm.cmd", "vite", "preview", "--host", "127.0.0.1", "--port", str(PORT), "--strictPort"],
+        [(shutil.which("pnpm") or "pnpm.cmd"), "vite", "preview", "--host", "127.0.0.1", "--port", str(PORT), "--strictPort"],
         cwd=str(ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

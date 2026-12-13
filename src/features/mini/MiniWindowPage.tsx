@@ -224,8 +224,7 @@ export function MiniWindowPage() {
           if (queryUrl) {
             const fname = inferFilenameFromUrlClient(queryUrl);
             const inferredCat = inferCategoryFromFilenameClient(fname);
-            const root =
-              activeLibrary?.rootDir || "C:\\Users\\DropDock\\Downloads";
+            const root = activeLibrary?.rootDir || "";
             const sep = root.includes("/") ? "/" : "\\";
             const detected: DetectedDownloadPayload_Serialize = {
               url: queryUrl,
@@ -236,7 +235,9 @@ export function MiniWindowPage() {
               etag: null,
               headerSha256: null,
               category: inferredCat,
-              saveDir: `${root}${sep}${categorySubfolderClient(inferredCat)}`,
+              saveDir: root
+                ? `${root}${sep}${categorySubfolderClient(inferredCat)}`
+                : categorySubfolderClient(inferredCat),
               matchedRuleId: null,
               matchedRuleName: null,
               probing: false,
@@ -422,7 +423,11 @@ export function MiniWindowPage() {
   const handleCategoryChange = (nextCategory: Category) => {
     setCategory(nextCategory);
     if (!customDirEditedRef.current) {
-      const root = activeLibrary?.rootDir || "C:\\Users\\DropDock\\Downloads";
+      const root =
+        activeLibrary?.rootDir ||
+        (payload?.saveDir ? extractParentDir(payload.saveDir) : "") ||
+        "";
+      if (!root) return;
       const sep = root.includes("/") ? "/" : "\\";
       setSaveDir(`${root}${sep}${categorySubfolderClient(nextCategory)}`);
     }
@@ -452,10 +457,7 @@ export function MiniWindowPage() {
     setSubmitting(true);
     try {
       const targetDir =
-        saveDir.trim() ||
-        payload.saveDir ||
-        activeLibrary?.rootDir ||
-        "C:\\Users\\DropDock\\Downloads";
+        saveDir.trim() || payload.saveDir || activeLibrary?.rootDir || "";
       const input: EnqueueDownloadInput_Deserialize = {
         libraryId: activeLibraryId,
         url: payload.url,
@@ -603,9 +605,7 @@ export function MiniWindowPage() {
   const handleProgressBrowseFolder = useCallback(
     async (dl: DownloadItem_Serialize) => {
       const currentDir =
-        extractParentDir(dl.savePath) ||
-        activeLibrary?.rootDir ||
-        "C:\\Users\\DropDock\\Downloads";
+        extractParentDir(dl.savePath) || activeLibrary?.rootDir || null;
       try {
         const chosen = await pickFolder(currentDir);
         if (!chosen) return;
@@ -633,14 +633,13 @@ export function MiniWindowPage() {
   const handleProgressCategoryChange = useCallback(
     async (dl: DownloadItem_Serialize, nextCat: Category) => {
       const currentDir =
-        extractParentDir(dl.savePath) ||
-        activeLibrary?.rootDir ||
-        "C:\\Users\\DropDock\\Downloads";
-      const root = activeLibrary?.rootDir || "C:\\Users\\DropDock\\Downloads";
+        extractParentDir(dl.savePath) || activeLibrary?.rootDir || "";
+      const root = activeLibrary?.rootDir || currentDir;
       const sep = root.includes("/") ? "/" : "\\";
-      const nextDir = progressCustomDirRef.current[dl.id]
-        ? currentDir
-        : `${root}${sep}${categorySubfolderClient(nextCat)}`;
+      const nextDir =
+        progressCustomDirRef.current[dl.id] || !root
+          ? currentDir
+          : `${root}${sep}${categorySubfolderClient(nextCat)}`;
       try {
         const updated = await updateDownloadDestination(
           dl.id,

@@ -1310,6 +1310,14 @@ async fn process_pipe_request(
             if settings.ask_where_to_save
                 || settings.default_download_behavior == DefaultDownloadBehavior::AskEachTime
             {
+                if let Ok(mut guard) = state.pending_detected_headers.lock() {
+                    *guard = Some(crate::ipc::PendingDetectedHeaders {
+                        url: valid_url.clone(),
+                        cookies,
+                        referer,
+                        user_agent,
+                    });
+                }
                 match open_mini_window_for_url_with_hint(
                     app_handle, valid_url, filename, mime_type, file_size, &source,
                 ) {

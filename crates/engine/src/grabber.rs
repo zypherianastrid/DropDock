@@ -1,6 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use regex::Regex;
 use reqwest::Client;
@@ -291,7 +292,16 @@ pub async fn grab_links_from_url(
         if pages_scanned as usize >= page_limit {
             break;
         }
-        let resp = match client.get(&page_url).send().await {
+        let mut resp = match client
+            .get(&page_url)
+            .header(
+                reqwest::header::USER_AGENT,
+                concat!("DropDock/", env!("CARGO_PKG_VERSION")),
+            )
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+        {
             Ok(r) => r,
             Err(err) => {
                 warnings.push(format!("{page_url}: {err}"));
@@ -320,19 +330,30 @@ pub async fn grab_links_from_url(
             continue;
         }
 
-        let bytes = match resp.bytes().await {
-            Ok(b) => b,
-            Err(err) => {
-                warnings.push(format!("{final_page_url}: {err}"));
-                continue;
+        let mut buffer: Vec<u8> = Vec::with_capacity(64 * 1024);
+        let mut read_failed = false;
+        while buffer.len() < MAX_HTML_BYTES {
+            match resp.chunk().await {
+                Ok(Some(chunk)) => {
+                    let remaining = MAX_HTML_BYTES - buffer.len();
+                    let take = chunk.len().min(remaining);
+                    buffer.extend_from_slice(&chunk[..take]);
+                    if take < chunk.len() {
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(err) => {
+                    warnings.push(format!("{final_page_url}: {err}"));
+                    read_failed = true;
+                    break;
+                }
             }
-        };
-        let slice = if bytes.len() > MAX_HTML_BYTES {
-            &bytes[..MAX_HTML_BYTES]
-        } else {
-            &bytes[..]
-        };
-        let html = String::from_utf8_lossy(slice);
+        }
+        if read_failed && buffer.is_empty() {
+            continue;
+        }
+        let html = String::from_utf8_lossy(&buffer);
         pages_scanned += 1;
 
         let (title, extracted) = extract_links_from_html(&final_page_url, &html);

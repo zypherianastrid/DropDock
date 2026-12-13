@@ -1,8 +1,11 @@
 use std::path::Path;
 
+#[cfg(windows)]
 use tracing::warn;
 
 use crate::error::EngineError;
+#[cfg(windows)]
+use crate::filename::to_windows_long_path;
 
 fn sanitize_header_field(raw: &str) -> String {
     raw.chars()
@@ -42,7 +45,8 @@ pub fn write_zone_identifier(
 
     #[cfg(windows)]
     {
-        let ads_path = format!("{}:Zone.Identifier", final_path.to_string_lossy());
+        let resolved = to_windows_long_path(final_path);
+        let ads_path = format!("{}:Zone.Identifier", resolved.to_string_lossy());
         if let Err(err) = std::fs::write(&ads_path, payload.as_bytes()) {
             warn!(path = %final_path.display(), error = %err, "Unable to write Zone.Identifier ADS");
         }

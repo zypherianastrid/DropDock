@@ -273,9 +273,12 @@ impl AppSettings {
 /// Serializes validated settings into formatted JSON for Export Settings.
 pub fn export_settings_json(settings: &AppSettings) -> Result<String, EngineError> {
     settings.validate()?;
+    let mut sanitized = settings.clone();
+    // Never export plaintext proxy credentials into portable JSON backups.
+    sanitized.proxy_password = None;
     let envelope = SettingsExportEnvelope {
         version: 1,
-        settings: settings.clone(),
+        settings: sanitized,
     };
     serde_json::to_string_pretty(&envelope)
         .map_err(|err| EngineError::Serialization(err.to_string()))
@@ -403,6 +406,16 @@ mod tests {
         let imported = import_settings_json(&exported, &PathBuf::from("C:/DropDock/Cache"))
             .expect("import works");
         assert_eq!(imported, settings);
+
+        // HIGH-02: proxy_password must never leak into exported JSON
+        let mut with_secret = settings.clone();
+        with_secret.proxy_password = Some("s3cr3t-proxy-pass".to_owned());
+        let exported_secret = export_settings_json(&with_secret).expect("export works");
+        assert!(!exported_secret.contains("s3cr3t-proxy-pass"));
+        let imported_secret =
+            import_settings_json(&exported_secret, &PathBuf::from("C:/DropDock/Cache"))
+                .expect("import works");
+        assert_eq!(imported_secret.proxy_password, None);
 
         assert!(
             import_settings_json("{not valid json", &PathBuf::from("C:/DropDock/Cache")).is_err()

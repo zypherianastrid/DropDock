@@ -2001,6 +2001,8 @@ impl DownloadManager {
         item.status = DownloadStatus::Completed;
         item.integrity_status = final_integrity;
         item.temp_path = None;
+        // Scrub persisted Cookie / Basic Auth credentials once transfer completes.
+        item.headers_json = "{}".to_owned();
         item.completed_at = Some(completed_at);
         item.updated_at = completed_at;
 

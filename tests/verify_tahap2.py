@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 import sys
 import time
@@ -38,7 +39,7 @@ def main() -> int:
     verify_gallery_tree_shaken_from_prod()
 
     proc = subprocess.Popen(
-        ["pnpm.cmd", "vite", "--port", "1422", "--strictPort"],
+        [(shutil.which("pnpm") or "pnpm.cmd"), "vite", "--port", "1422", "--strictPort"],
         cwd=str(ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 import json
 import subprocess
@@ -76,7 +77,7 @@ def build_5050_items():
 def main() -> int:
     SHOT_DIR.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(
-        ["pnpm.cmd", "vite", "preview", "--host", "127.0.0.1", "--port", str(PORT), "--strictPort"],
+        [(shutil.which("pnpm") or "pnpm.cmd"), "vite", "preview", "--host", "127.0.0.1", "--port", str(PORT), "--strictPort"],
         cwd=str(ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

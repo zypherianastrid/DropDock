@@ -517,6 +517,9 @@ pub fn hide_mini_window_smooth(app: &AppHandle) -> Result<(), String> {
     if let Ok(mut pending) = state.pending_detected.lock() {
         *pending = None;
     }
+    if let Ok(mut hdrs) = state.pending_detected_headers.lock() {
+        *hdrs = None;
+    }
     if let Ok(mut mini) = state.mini_state.lock() {
         *mini = None;
     }
@@ -885,6 +888,9 @@ pub fn sync_mini_window_progress(app: &AppHandle, downloads: &[DownloadItem]) {
 /// Immediately opens (or refreshes) the on-demand secondary Mini Window (`#/mini`) centered
 /// in the primary work area and asynchronously enriches it via HTTP probe.
 pub fn open_mini_window_for_url(app: &AppHandle, url: String, source: &str) -> Result<(), String> {
+    if let Ok(mut hdrs) = app.state::<AppState>().pending_detected_headers.lock() {
+        *hdrs = None;
+    }
     open_mini_window_for_url_with_hint(app, url, None, None, None, source)
 }
 

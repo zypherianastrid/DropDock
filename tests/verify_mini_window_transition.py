@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -76,7 +77,7 @@ def main() -> int:
     SHOT_DIR.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(
         [
-            "pnpm.cmd",
+            (shutil.which("pnpm") or "pnpm.cmd"),
             "vite",
             "preview",
             "--host",

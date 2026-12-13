@@ -258,7 +258,19 @@ export function GrabberPage() {
             >
               {t("grabber.summaryBadge", {
                 count: formatNumber(links.length, locale),
+                linkLabel:
+                  locale === "id-ID"
+                    ? "tautan"
+                    : links.length === 1
+                      ? "link"
+                      : "links",
                 pages: formatNumber(result.pagesScanned, locale),
+                pageLabel:
+                  locale === "id-ID"
+                    ? "halaman"
+                    : result.pagesScanned === 1
+                      ? "page"
+                      : "pages",
               })}
             </Badge>
           ) : null}
@@ -366,7 +378,7 @@ export function GrabberPage() {
       </div>
 
       {/* Grabbed Links Table */}
-      <div className="flex-1 min-h-0 flex flex-col rounded-lg bg-dd-surface-low border border-dd-border overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col rounded-lg bg-dd-surface border border-dd-border shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-none overflow-hidden">
         <div className="shrink-0 px-gutter-md py-gutter-sm bg-dd-surface-container border-b border-dd-border flex items-center justify-between gap-gutter-sm">
           <Checkbox
             aria-label={t("grabber.selectAll")}
@@ -385,7 +397,7 @@ export function GrabberPage() {
         </div>
 
         {!result ? (
-          <div className="flex-1 min-h-0 flex items-center justify-center p-gutter-lg">
+          <div className="flex-1 min-h-0 bg-dd-surface flex items-center justify-center p-gutter-lg">
             <EmptyState
               icon={<IconLink className="w-8 h-8 text-dd-text-muted" />}
               title={t("grabber.emptyTitle")}
@@ -393,7 +405,7 @@ export function GrabberPage() {
             />
           </div>
         ) : filteredLinks.length === 0 ? (
-          <div className="flex-1 min-h-0 flex items-center justify-center p-gutter-lg">
+          <div className="flex-1 min-h-0 bg-dd-surface flex items-center justify-center p-gutter-lg">
             <EmptyState
               icon={<IconSearch className="w-8 h-8 text-dd-text-muted" />}
               title={t("grabber.noMatchesTitle")}

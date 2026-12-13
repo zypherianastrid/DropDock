@@ -17,7 +17,7 @@ use crate::filename::{parse_content_disposition_filename, resolve_download_filen
 use crate::integrity::extract_expected_sha256_from_headers;
 use crate::settings::{AppSettings, ProxyMode};
 
-const DEFAULT_USER_AGENT: &str = "DropDock/1.0";
+const DEFAULT_USER_AGENT: &str = concat!("DropDock/", env!("CARGO_PKG_VERSION"));
 
 const BINARY_ARCHIVE_EXTENSIONS: &[&str] = &[
     "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "exe", "msi", "msix", "iso", "img",
@@ -93,7 +93,20 @@ pub fn build_http_client(settings: &AppSettings) -> Result<Client, EngineError> 
         .default_headers(default_headers)
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(30))
-        .redirect(redirect::Policy::limited(10));
+        .redirect(redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 10 {
+                return attempt.error("too many redirects");
+            }
+            let downgraded = attempt
+                .previous()
+                .last()
+                .is_some_and(|prev| prev.scheme() == "https")
+                && attempt.url().scheme() == "http";
+            if downgraded {
+                return attempt.error("blocked insecure HTTPS-to-HTTP redirect downgrade");
+            }
+            attempt.follow()
+        }));
 
     match settings.proxy_mode {
         ProxyMode::Direct => {

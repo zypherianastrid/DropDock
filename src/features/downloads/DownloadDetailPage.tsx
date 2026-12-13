@@ -196,11 +196,16 @@ export function DownloadDetailView({
   const segments = detail?.segments ?? [];
   const isActive = item ? isActiveTransferStatus(item.status) : false;
 
-  // Live refresh of segments while transfer is active
+  // Live refresh of segments while transfer is active (visibility & in-flight guarded)
   useEffect(() => {
     if (!isActive) return;
+    let inFlight = false;
     const timer = window.setInterval(() => {
-      void loadDetail();
+      if (document.hidden || inFlight) return;
+      inFlight = true;
+      void loadDetail().finally(() => {
+        inFlight = false;
+      });
     }, 450);
     return () => window.clearInterval(timer);
   }, [isActive, loadDetail]);
@@ -650,6 +655,7 @@ export function DownloadDetailView({
             label={t("downloads.detail.savePath")}
             value={item.savePath}
             mono
+            className="md:col-span-2"
           />
           <DetailMetaField
             label={t("downloads.detail.activeThreads")}
@@ -1015,13 +1021,15 @@ function DetailMetaField({
   label,
   value,
   mono = false,
+  className = "",
 }: {
   label: string;
   value: string;
   mono?: boolean;
+  className?: string;
 }) {
   return (
-    <div className="flex flex-col gap-0.5 min-w-0">
+    <div className={`flex flex-col gap-0.5 min-w-0 ${className}`.trim()}>
       <span className="font-label text-label-md text-dd-text-muted">
         {label}
       </span>

@@ -1,6 +1,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
@@ -13,16 +14,16 @@ enum WriterCommand {
     Write {
         offset: u64,
         data: Bytes,
-        ack: Option<oneshot::Sender<Result<(), EngineError>>>,
     },
     Flush(oneshot::Sender<Result<(), EngineError>>),
     Close(oneshot::Sender<Result<(), EngineError>>),
 }
 
-/// Pre-allocating positional file writer with bounded backpressure queue.
+/// Pre-allocating positional file writer with bounded pipelined backpressure queue.
 #[derive(Clone)]
 pub struct PositionalWriter {
     tx: mpsc::Sender<WriterCommand>,
+    fatal_error: Arc<Mutex<Option<String>>>,
 }
 
 /// Guard handle that finishes the writer thread gracefully when dropped or finalized.
@@ -32,16 +33,11 @@ pub struct WriterHandle {
 }
 
 fn is_disk_full_error(err: &std::io::Error) -> bool {
-    if err.kind() == ErrorKind::StorageFull {
+    #[cfg(windows)]
+    if matches!(err.raw_os_error(), Some(112) | Some(39)) {
         return true;
     }
-    #[cfg(windows)]
-    {
-        if matches!(err.raw_os_error(), Some(112) | Some(39)) {
-            return true;
-        }
-    }
-    false
+    err.kind() == ErrorKind::StorageFull
 }
 
 #[cfg(windows)]
@@ -130,28 +126,28 @@ impl WriterHandle {
         .await
         .map_err(|err| EngineError::Io(format!("writer init task failed: {err}")))??;
 
-        // Bounded queue provides backpressure so slow disks throttle network streams cleanly.
+        // Bounded queue provides pipelined backpressure so slow disks throttle network streams cleanly
+        // without stalling every segment worker on a per-chunk oneshot round-trip.
         let (tx, mut rx) = mpsc::channel::<WriterCommand>(128);
+        let fatal_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let worker_err = Arc::clone(&fatal_error);
         let task = tokio::task::spawn_blocking(move || {
-            let mut fatal_error: Option<String> = None;
+            let mut local_fatal: Option<String> = None;
             while let Some(cmd) = rx.blocking_recv() {
                 match cmd {
-                    WriterCommand::Write { offset, data, ack } => {
-                        let res = if let Some(ref existing_err) = fatal_error {
-                            Err(EngineError::Io(existing_err.clone()))
-                        } else {
-                            write_all_at(&file, offset, &data).map_err(|err| {
-                                let mapped = map_write_error(err);
-                                fatal_error = Some(mapped.to_string());
-                                mapped
-                            })
-                        };
-                        if let Some(reply) = ack {
-                            let _ = reply.send(res);
+                    WriterCommand::Write { offset, data } => {
+                        if local_fatal.is_none()
+                            && let Err(err) = write_all_at(&file, offset, &data)
+                        {
+                            let mapped = map_write_error(err).to_string();
+                            local_fatal = Some(mapped.clone());
+                            if let Ok(mut guard) = worker_err.lock() {
+                                *guard = Some(mapped);
+                            }
                         }
                     }
                     WriterCommand::Flush(ack) => {
-                        let res = if let Some(ref existing_err) = fatal_error {
+                        let res = if let Some(ref existing_err) = local_fatal {
                             Err(EngineError::Io(existing_err.clone()))
                         } else {
                             file.sync_data().map_err(map_write_error)
@@ -159,7 +155,7 @@ impl WriterHandle {
                         let _ = ack.send(res);
                     }
                     WriterCommand::Close(ack) => {
-                        let res = if let Some(ref existing_err) = fatal_error {
+                        let res = if let Some(ref existing_err) = local_fatal {
                             Err(EngineError::Io(existing_err.clone()))
                         } else {
                             file.sync_all().map_err(map_write_error)
@@ -172,7 +168,7 @@ impl WriterHandle {
         });
 
         Ok(Self {
-            writer: PositionalWriter { tx },
+            writer: PositionalWriter { tx, fatal_error },
             task: Some(task),
         })
     }
@@ -188,18 +184,15 @@ impl WriterHandle {
 
 impl PositionalWriter {
     pub async fn write_at(&self, offset: u64, data: Bytes) -> Result<(), EngineError> {
-        let (ack_tx, ack_rx) = oneshot::channel();
+        if let Ok(guard) = self.fatal_error.lock()
+            && let Some(ref err_msg) = *guard
+        {
+            return Err(EngineError::Io(err_msg.clone()));
+        }
         self.tx
-            .send(WriterCommand::Write {
-                offset,
-                data,
-                ack: Some(ack_tx),
-            })
+            .send(WriterCommand::Write { offset, data })
             .await
-            .map_err(|_| EngineError::Io("writer channel closed".to_owned()))?;
-        ack_rx
-            .await
-            .map_err(|_| EngineError::Io("writer dropped response".to_owned()))?
+            .map_err(|_| EngineError::Io("writer channel closed".to_owned()))
     }
 
     pub async fn flush(&self) -> Result<(), EngineError> {

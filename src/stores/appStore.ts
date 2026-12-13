@@ -566,9 +566,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             ].slice(-60)
           : prev.aggregateSpeedHistory;
 
-      const nextDownloadHistory: Record<string, number[]> = {
-        ...prev.downloadSpeedHistory,
-      };
+      const activeIds = new Set(snapshot.downloads.map((d) => d.id));
+      let historyChanged = false;
+      const nextDownloadHistory: Record<string, number[]> = {};
+      for (const [id, series] of Object.entries(prev.downloadSpeedHistory)) {
+        if (activeIds.has(id)) {
+          nextDownloadHistory[id] = series;
+        } else {
+          historyChanged = true;
+        }
+      }
       for (const item of snapshot.downloads) {
         const isMoving =
           item.status === "downloading" ||
@@ -582,8 +589,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             ...existing,
             item.speedBytesPerSec,
           ].slice(-60);
+          historyChanged = true;
         }
       }
+      const finalDownloadHistory = historyChanged
+        ? nextDownloadHistory
+        : prev.downloadSpeedHistory;
 
       return {
         libraries: snapshot.libraries,
@@ -596,7 +607,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         powerCountdown: snapshot.powerCountdown,
         torrentStats: snapshot.torrentStats ?? {},
         aggregateSpeedHistory: nextAggregateHistory,
-        downloadSpeedHistory: nextDownloadHistory,
+        downloadSpeedHistory: finalDownloadHistory,
       };
     });
   },

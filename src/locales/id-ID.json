@@ -803,7 +803,7 @@
   },
   "grabber": {
     "title": "Pengambil Tautan",
-    "summaryBadge": "{{count}} tautan · {{pages}} halaman",
+    "summaryBadge": "{{count}} {{linkLabel}} · {{pages}} {{pageLabel}}",
     "urlLabel": "URL Halaman Web",
     "urlPlaceholder": "https://contoh.com/unduhan",
     "depthLabel": "Kedalaman pindai",
