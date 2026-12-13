@@ -14,6 +14,7 @@ import IconChevronRight from "~icons/material-symbols/chevron-right";
 import IconCleaningServicesOutline from "~icons/material-symbols/cleaning-services-outline";
 import IconClose from "~icons/material-symbols/close";
 import IconCode from "~icons/material-symbols/code";
+import IconContentCopyOutline from "~icons/material-symbols/content-copy-outline";
 import IconContentPaste from "~icons/material-symbols/content-paste";
 import IconCropSquareOutline from "~icons/material-symbols/crop-square-outline";
 import IconDatabaseOutline from "~icons/material-symbols/database-outline";
@@ -112,6 +113,7 @@ export {
   IconCleaningServicesOutline,
   IconClose,
   IconCode,
+  IconContentCopyOutline,
   IconContentPaste,
   IconCropSquareOutline,
   IconDatabaseOutline,

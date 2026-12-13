@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { AppSettings_Serialize, ProxyMode } from "../../lib/bindings";
+import type {
+  AppSettings_Serialize,
+  DebridProvider,
+  ProxyMode,
+  SiteNetworkRule,
+  TorrentRssFeed,
+} from "../../lib/bindings";
+import { useAppStore } from "../../stores/appStore";
 import {
+  addToast,
   Button,
   Card,
   IconAutorenew,
@@ -63,6 +71,34 @@ export function SpeedSettingsTab({ settings, onPatch }: SpeedSettingsTabProps) {
       ? String(settings.torrentUploadLimitKbps)
       : "",
   );
+  const [newRuleDomain, setNewRuleDomain] = useState("");
+  const [newRuleMaxConns, setNewRuleMaxConns] = useState("4");
+  const [newRuleSpeedKbps, setNewRuleSpeedKbps] = useState("");
+  const [newRuleBrowserMode, setNewRuleBrowserMode] = useState(true);
+  const [newRuleProxyMode, setNewRuleProxyMode] = useState<"global" | ProxyMode>("global");
+  const [newRuleProxyHost, setNewRuleProxyHost] = useState("");
+  const [newRuleProxyPort, setNewRuleProxyPort] = useState("8080");
+  const syncRssFeeds = useAppStore((s) => s.syncRssFeeds);
+  const [seedRatioDraft, setSeedRatioDraft] = useState(
+    settings.torrentSeedRatioLimitPercent
+      ? (settings.torrentSeedRatioLimitPercent / 100).toFixed(2)
+      : "",
+  );
+  const [customTrackersDraft, setCustomTrackersDraft] = useState(
+    (settings.torrentCustomTrackers ?? []).join(", "),
+  );
+  const [ipBlocklistDraft, setIpBlocklistDraft] = useState(
+    (settings.torrentIpBlocklist ?? []).join(", "),
+  );
+  const [debridKeyDraft, setDebridKeyDraft] = useState(
+    settings.debridApiKey ?? "",
+  );
+  const [rssName, setRssName] = useState("");
+  const [rssUrl, setRssUrl] = useState("");
+  const [rssInclude, setRssInclude] = useState("");
+  const [rssExclude, setRssExclude] = useState("");
+  const [rssAutoDownload, setRssAutoDownload] = useState(true);
+  const [syncingRss, setSyncingRss] = useState(false);
 
   useEffect(() => {
     setTorrentUpDraft(
@@ -408,6 +444,18 @@ export function SpeedSettingsTab({ settings, onPatch }: SpeedSettingsTabProps) {
               }
             />
           </SettingsRow>
+
+          <SettingsRow
+            icon={<IconNetworkCheck className="w-4 h-4" />}
+            title={t("settings.bandwidth.browserMode")}
+            description={t("settings.bandwidth.browserModeDesc")}
+          >
+            <Switch
+              aria-label={t("settings.bandwidth.browserMode")}
+              isSelected={Boolean(settings.browserMode)}
+              onChange={(browserMode) => onPatch({ browserMode })}
+            />
+          </SettingsRow>
         </div>
       </Card>
 
@@ -546,6 +594,484 @@ export function SpeedSettingsTab({ settings, onPatch }: SpeedSettingsTabProps) {
               </Button>
             </div>
           </SettingsRow>
+
+          <SettingsRow
+            icon={<IconHubOutline className="w-4 h-4" />}
+            title={t("settings.bandwidth.torrentSeedRatio")}
+            description={t("settings.bandwidth.torrentSeedRatioDesc")}
+          >
+            <div className="flex items-start gap-gutter-sm">
+              <div className="w-36">
+                <TextField
+                  aria-label={t("settings.bandwidth.torrentSeedRatio")}
+                  value={seedRatioDraft}
+                  onChange={setSeedRatioDraft}
+                  placeholder="1.50"
+                  mono
+                  inputMode="decimal"
+                />
+              </div>
+              <Button
+                variant="secondary"
+                onPress={() => {
+                  const trimmed = seedRatioDraft.trim();
+                  if (!trimmed || trimmed === "0") {
+                    setSeedRatioDraft("");
+                    onPatch({ torrentSeedRatioLimitPercent: null });
+                    return;
+                  }
+                  const parsed = Number.parseFloat(trimmed);
+                  if (Number.isFinite(parsed) && parsed > 0) {
+                    onPatch({
+                      torrentSeedRatioLimitPercent: Math.round(parsed * 100),
+                    });
+                  }
+                }}
+              >
+                {t("settings.bandwidth.saveSeedRatio")}
+              </Button>
+            </div>
+          </SettingsRow>
+
+          <SettingsRow
+            icon={<IconHubOutline className="w-4 h-4" />}
+            title={t("settings.bandwidth.torrentSequential")}
+            description={t("settings.bandwidth.torrentSequentialDesc")}
+          >
+            <Switch
+              aria-label={t("settings.bandwidth.torrentSequential")}
+              isSelected={Boolean(settings.torrentSequentialDefault)}
+              onChange={(torrentSequentialDefault) =>
+                onPatch({ torrentSequentialDefault })
+              }
+            />
+          </SettingsRow>
+
+          <SettingsRow
+            icon={<IconNetworkCheck className="w-4 h-4" />}
+            title={t("settings.bandwidth.torrentPauseMetered")}
+            description={t("settings.bandwidth.torrentPauseMeteredDesc")}
+          >
+            <Switch
+              aria-label={t("settings.bandwidth.torrentPauseMetered")}
+              isSelected={settings.torrentPauseOnMetered ?? true}
+              onChange={(torrentPauseOnMetered) =>
+                onPatch({ torrentPauseOnMetered })
+              }
+            />
+          </SettingsRow>
+
+          <SettingsRow
+            icon={<IconHubOutline className="w-4 h-4" />}
+            title={t("settings.bandwidth.torrentPublicTrackers")}
+            description={t("settings.bandwidth.torrentPublicTrackersDesc")}
+          >
+            <Switch
+              aria-label={t("settings.bandwidth.torrentPublicTrackers")}
+              isSelected={settings.torrentUsePublicTrackers ?? true}
+              onChange={(torrentUsePublicTrackers) =>
+                onPatch({ torrentUsePublicTrackers })
+              }
+            />
+          </SettingsRow>
+
+          <div className="pt-gutter-md grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+            <div className="flex items-end gap-gutter-sm">
+              <div className="flex-1">
+                <TextField
+                  label={t("settings.bandwidth.torrentCustomTrackers")}
+                  mono
+                  value={customTrackersDraft}
+                  onChange={setCustomTrackersDraft}
+                  placeholder="udp://tracker.example.org:1337/announce"
+                />
+              </div>
+              <Button
+                variant="secondary"
+                onPress={() => {
+                  onPatch({
+                    torrentCustomTrackers: customTrackersDraft
+                      .split(/[\n,]+/)
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  });
+                }}
+              >
+                {t("settings.bandwidth.saveTrackers")}
+              </Button>
+            </div>
+            <div className="flex items-end gap-gutter-sm">
+              <div className="flex-1">
+                <TextField
+                  label={t("settings.bandwidth.torrentIpBlocklist")}
+                  mono
+                  value={ipBlocklistDraft}
+                  onChange={setIpBlocklistDraft}
+                  placeholder="10.0.0.0/8, 192.168.1.50"
+                />
+              </div>
+              <Button
+                variant="secondary"
+                onPress={() => {
+                  onPatch({
+                    torrentIpBlocklist: ipBlocklistDraft
+                      .split(/[\n,]+/)
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  });
+                }}
+              >
+                {t("settings.bandwidth.saveBlocklist")}
+              </Button>
+            </div>
+          </div>
+
+          <div className="pt-gutter-md grid grid-cols-1 md:grid-cols-3 gap-gutter-md items-end">
+            <Select<DebridProvider>
+              label={t("settings.bandwidth.debridProvider")}
+              selectedKey={settings.debridProvider ?? "none"}
+              onSelectionChange={(debridProvider) => onPatch({ debridProvider })}
+              options={[
+                { id: "none", label: t("settings.bandwidth.debridNone") },
+                { id: "realDebrid", label: "Real-Debrid" },
+                { id: "allDebrid", label: "AllDebrid" },
+                { id: "torBox", label: "TorBox" },
+              ]}
+            />
+            <TextField
+              label={t("settings.bandwidth.debridApiKey")}
+              type="password"
+              mono
+              value={debridKeyDraft}
+              onChange={setDebridKeyDraft}
+              placeholder={t("settings.bandwidth.optionalPlaceholder")}
+            />
+            <Button
+              variant="secondary"
+              onPress={() =>
+                onPatch({ debridApiKey: debridKeyDraft.trim() || null })
+              }
+            >
+              {t("settings.bandwidth.saveDebrid")}
+            </Button>
+          </div>
+        </div>
+      </Card>
+
+      <Card
+        variant="outlined"
+        title={t("settings.bandwidth.rssTitle")}
+        description={t("settings.bandwidth.rssSubtitle")}
+        className="p-gutter-xl"
+      >
+        <div className="flex flex-col gap-gutter-lg">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+            <TextField
+              label={t("settings.bandwidth.rssFeedName")}
+              value={rssName}
+              onChange={setRssName}
+              placeholder="Linux ISOs"
+            />
+            <TextField
+              label={t("settings.bandwidth.rssFeedUrl")}
+              mono
+              value={rssUrl}
+              onChange={setRssUrl}
+              placeholder="https://tracker.example.org/rss.xml"
+            />
+            <TextField
+              label={t("settings.bandwidth.rssIncludeRegex")}
+              mono
+              value={rssInclude}
+              onChange={setRssInclude}
+              placeholder="1080p|x265"
+            />
+            <TextField
+              label={t("settings.bandwidth.rssExcludeRegex")}
+              mono
+              value={rssExclude}
+              onChange={setRssExclude}
+              placeholder="CAM|TS"
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+            <Switch
+              label={t("settings.bandwidth.rssAutoDownload")}
+              isSelected={rssAutoDownload}
+              onChange={setRssAutoDownload}
+            />
+            <div className="flex items-center gap-gutter-sm">
+              <Button
+                variant="secondary"
+                isDisabled={syncingRss}
+                onPress={() => {
+                  setSyncingRss(true);
+                  void syncRssFeeds()
+                    .then((count) =>
+                      addToast({
+                        title: t("settings.bandwidth.rssSyncedToast", { count }),
+                        tone: "success",
+                      }),
+                    )
+                    .catch((err) =>
+                      addToast({
+                        title: err instanceof Error ? err.message : String(err),
+                        tone: "error",
+                      }),
+                    )
+                    .finally(() => setSyncingRss(false));
+                }}
+              >
+                {t("settings.bandwidth.rssSyncNow")}
+              </Button>
+              <Button
+                variant="primary"
+                isDisabled={!rssUrl.trim()}
+                onPress={() => {
+                  const url = rssUrl.trim();
+                  if (!url) return;
+                  const feed: TorrentRssFeed = {
+                    id: `rss-${Date.now()}`,
+                    name: rssName.trim() || url,
+                    url,
+                    enabled: true,
+                    autoDownload: rssAutoDownload,
+                    includeRegex: rssInclude.trim() || null,
+                    excludeRegex: rssExclude.trim() || null,
+                  };
+                  onPatch({
+                    torrentRssFeeds: [...(settings.torrentRssFeeds ?? []), feed],
+                  });
+                  setRssName("");
+                  setRssUrl("");
+                  setRssInclude("");
+                  setRssExclude("");
+                }}
+              >
+                {t("settings.bandwidth.rssAddFeed")}
+              </Button>
+            </div>
+          </div>
+
+          {(settings.torrentRssFeeds ?? []).length > 0 ? (
+            <div className="flex flex-col divide-y divide-dd-border rounded-lg border border-dd-border bg-dd-surface-low">
+              {(settings.torrentRssFeeds ?? []).map((feed) => (
+                <div
+                  key={feed.id}
+                  className="px-gutter-md py-gutter-sm flex flex-wrap items-center justify-between gap-gutter-md"
+                >
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-title text-title-sm text-dd-text truncate">
+                      {feed.name}
+                    </span>
+                    <span className="font-mono text-mono-xs text-dd-text-muted truncate">
+                      {feed.url}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-gutter-sm">
+                    <Switch
+                      aria-label={feed.name}
+                      isSelected={feed.enabled}
+                      onChange={(enabled) => {
+                        onPatch({
+                          torrentRssFeeds: (settings.torrentRssFeeds ?? []).map((f) =>
+                            f.id === feed.id ? { ...f, enabled } : f,
+                          ),
+                        });
+                      }}
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onPress={() => {
+                        onPatch({
+                          torrentRssFeeds: (settings.torrentRssFeeds ?? []).filter(
+                            (f) => f.id !== feed.id,
+                          ),
+                        });
+                      }}
+                    >
+                      {t("settings.bandwidth.removeSiteRule")}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="font-body text-body-sm text-dd-text-muted">
+              {t("settings.bandwidth.rssEmpty")}
+            </p>
+          )}
+        </div>
+      </Card>
+
+      <Card
+        variant="outlined"
+        title={t("settings.bandwidth.siteRulesTitle")}
+        description={t("settings.bandwidth.siteRulesSubtitle")}
+        className="p-gutter-xl"
+      >
+        <div className="flex flex-col gap-gutter-lg">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-gutter-md items-end">
+            <TextField
+              label={t("settings.bandwidth.siteRuleDomain")}
+              mono
+              value={newRuleDomain}
+              onChange={setNewRuleDomain}
+              placeholder="cdn.example.com"
+            />
+            <TextField
+              label={t("settings.bandwidth.siteRuleMaxConns")}
+              mono
+              inputMode="numeric"
+              value={newRuleMaxConns}
+              onChange={setNewRuleMaxConns}
+              placeholder="4"
+            />
+            <TextField
+              label={t("settings.bandwidth.siteRuleSpeedCap")}
+              mono
+              inputMode="numeric"
+              value={newRuleSpeedKbps}
+              onChange={setNewRuleSpeedKbps}
+              placeholder={t("settings.bandwidth.uncapped")}
+            />
+            <Select<"global" | ProxyMode>
+              label={t("settings.bandwidth.proxyMode")}
+              selectedKey={newRuleProxyMode}
+              onSelectionChange={setNewRuleProxyMode}
+              options={[
+                { id: "global", label: t("addUrl.proxyGlobal") },
+                { id: "direct", label: t("settings.bandwidth.proxyDirect") },
+                { id: "http", label: t("settings.bandwidth.proxyHttp") },
+                { id: "socks5", label: t("settings.bandwidth.proxySocks5") },
+              ]}
+            />
+          </div>
+
+          {newRuleProxyMode === "http" || newRuleProxyMode === "socks5" ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+              <TextField
+                label={t("settings.bandwidth.proxyHost")}
+                mono
+                value={newRuleProxyHost}
+                onChange={setNewRuleProxyHost}
+                placeholder="127.0.0.1"
+              />
+              <TextField
+                label={t("settings.bandwidth.proxyPort")}
+                mono
+                inputMode="numeric"
+                value={newRuleProxyPort}
+                onChange={setNewRuleProxyPort}
+                placeholder="8080"
+              />
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+            <Switch
+              label={t("settings.bandwidth.browserMode")}
+              isSelected={newRuleBrowserMode}
+              onChange={setNewRuleBrowserMode}
+            />
+            <Button
+              variant="primary"
+              isDisabled={!newRuleDomain.trim()}
+              onPress={() => {
+                const domain = newRuleDomain.trim();
+                if (!domain) return;
+                const parsedConns = Number.parseInt(newRuleMaxConns.trim(), 10);
+                const parsedSpeed = Number.parseInt(newRuleSpeedKbps.trim(), 10);
+                const rule: SiteNetworkRule = {
+                  id: `site-${Date.now()}`,
+                  domainPattern: domain,
+                  enabled: true,
+                  maxConnections:
+                    Number.isFinite(parsedConns) && parsedConns >= 1 && parsedConns <= 32
+                      ? parsedConns
+                      : null,
+                  speedLimitKbps:
+                    Number.isFinite(parsedSpeed) && parsedSpeed > 0
+                      ? parsedSpeed
+                      : null,
+                  browserMode: newRuleBrowserMode,
+                  proxyOverride:
+                    newRuleProxyMode === "global"
+                      ? null
+                      : {
+                          mode: newRuleProxyMode,
+                          host: newRuleProxyHost.trim(),
+                          port: Number.parseInt(newRuleProxyPort, 10) || 8080,
+                        },
+                };
+                onPatch({
+                  siteNetworkRules: [...(settings.siteNetworkRules ?? []), rule],
+                });
+                setNewRuleDomain("");
+                setNewRuleSpeedKbps("");
+              }}
+            >
+              {t("settings.bandwidth.addSiteRule")}
+            </Button>
+          </div>
+
+          {(settings.siteNetworkRules ?? []).length > 0 ? (
+            <div className="flex flex-col divide-y divide-dd-border rounded-lg border border-dd-border bg-dd-surface-low">
+              {(settings.siteNetworkRules ?? []).map((rule) => (
+                <div
+                  key={rule.id}
+                  className="px-gutter-md py-gutter-sm flex flex-wrap items-center justify-between gap-gutter-md"
+                >
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-mono text-mono-sm text-dd-text truncate">
+                      {rule.domainPattern}
+                    </span>
+                    <span className="font-body text-body-sm text-dd-text-muted">
+                      {[
+                        rule.maxConnections ? `${rule.maxConnections} conn` : null,
+                        rule.speedLimitKbps ? `${rule.speedLimitKbps} KB/s` : null,
+                        rule.browserMode ? t("settings.bandwidth.browserMode") : null,
+                        rule.proxyOverride ? rule.proxyOverride.mode.toUpperCase() : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || t("settings.bandwidth.siteRuleDefaultSummary")}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-gutter-sm">
+                    <Switch
+                      aria-label={rule.domainPattern}
+                      isSelected={rule.enabled}
+                      onChange={(enabled) => {
+                        onPatch({
+                          siteNetworkRules: (settings.siteNetworkRules ?? []).map((r) =>
+                            r.id === rule.id ? { ...r, enabled } : r,
+                          ),
+                        });
+                      }}
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onPress={() => {
+                        onPatch({
+                          siteNetworkRules: (settings.siteNetworkRules ?? []).filter(
+                            (r) => r.id !== rule.id,
+                          ),
+                        });
+                      }}
+                    >
+                      {t("settings.bandwidth.removeSiteRule")}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="font-body text-body-sm text-dd-text-muted">
+              {t("settings.bandwidth.siteRulesEmpty")}
+            </p>
+          )}
         </div>
       </Card>
     </div>

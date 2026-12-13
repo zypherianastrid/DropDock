@@ -82,6 +82,33 @@ pub fn is_on_battery_power() -> bool {
     }
 }
 
+/// Checks whether Windows currently flags the active network connection as metered
+/// (`DefaultMediaCost` / `UserCost` == 2 for 3G/4G/metered Wi-Fi).
+pub fn is_on_metered_connection() -> bool {
+    #[cfg(windows)]
+    {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_LOCAL_MACHINE;
+
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let path = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\DefaultMediaCost";
+        if let Ok(key) = hklm.open_subkey(path) {
+            for val_name in ["WiFi", "Ethernet", "3G", "4G"] {
+                if let Ok(cost) = key.get_value::<u32, _>(val_name)
+                    && cost >= 2
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Executes a post-queue Windows power action (`Sleep`, `Hibernate`, `ShutDown`). `CloseApp` is handled by app shell.
 pub fn execute_system_power_action(action: QueueCompletionAction) -> Result<(), EngineError> {
     match action {

@@ -66,7 +66,19 @@ import {
   ipcProbeTorrent,
   ipcPurgeTempCache,
   ipcRedownloadItem,
+  ipcDetectGalleryDl,
+  ipcDetectMediaTools,
+  ipcGetDownloadPreviewInfo,
+  ipcPreviewRssFeed,
+  ipcProbeImageGalleryUrl,
+  ipcProbeMediaUrl,
   ipcRefreshDownloadUrl,
+  ipcStartMediaDownload,
+  ipcStartTorrentViaDebrid,
+  ipcSyncRssFeeds,
+  ipcUpdateDownloadBrowserMode,
+  ipcUpdateDownloadMirrors,
+  ipcUpdateDownloadProxy,
   ipcRemoveDownloads,
   ipcReorderRules,
   ipcResetSettings,
@@ -236,10 +248,48 @@ export interface AppStoreState {
   clearPausedDownloads: () => Promise<number>;
   clearCompletedDownloads: () => Promise<number>;
   redownloadItem: (id: string) => Promise<DownloadItem_Serialize>;
+  detectGalleryDl: () => Promise<import("../lib/bindings").GalleryToolsStatus>;
+  probeImageGalleryUrl: (
+    url: string,
+    useGalleryDl?: boolean,
+    cookiesFromBrowser?: string | null,
+  ) => Promise<import("../lib/bindings").GalleryProbeResult>;
+  detectMediaTools: () => Promise<import("../lib/bindings").MediaToolsStatus>;
+  probeMediaUrl: (
+    url: string,
+    cookiesFromBrowser?: string | null,
+  ) => Promise<import("../lib/bindings").MediaProbeResult>;
+  startMediaDownload: (
+    input: import("../lib/bindings").MediaDownloadInput,
+  ) => Promise<DownloadItem_Serialize>;
+  getDownloadPreviewInfo: (
+    id: string,
+  ) => Promise<import("../lib/bindings").DownloadPreviewInfo>;
+  previewRssFeed: (
+    feed: import("../lib/bindings").TorrentRssFeed,
+  ) => Promise<import("../lib/bindings").RssFeedEntry[]>;
+  syncRssFeeds: () => Promise<number>;
+  startTorrentViaDebrid: (
+    libraryId: string,
+    magnetUrl: string,
+    saveDir: string,
+  ) => Promise<DownloadItem_Serialize[]>;
   refreshDownloadUrl: (
     id: string,
     newUrl: string,
     resumeNow?: boolean,
+  ) => Promise<DownloadItem_Serialize>;
+  updateDownloadProxy: (
+    id: string,
+    proxyOverride: import("../lib/bindings").ProxyOverride | null,
+  ) => Promise<DownloadItem_Serialize>;
+  updateDownloadMirrors: (
+    id: string,
+    mirrorUrls: string[],
+  ) => Promise<DownloadItem_Serialize>;
+  updateDownloadBrowserMode: (
+    id: string,
+    browserMode: boolean,
   ) => Promise<DownloadItem_Serialize>;
   verifyChecksum: (
     id: string,
@@ -490,8 +540,46 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     return created;
   },
 
+  detectGalleryDl: () => ipcDetectGalleryDl(),
+  probeImageGalleryUrl: (url, useGalleryDl = true, cookiesFromBrowser = null) =>
+    ipcProbeImageGalleryUrl(url, useGalleryDl, cookiesFromBrowser),
+  detectMediaTools: () => ipcDetectMediaTools(),
+  probeMediaUrl: (url, cookiesFromBrowser = null) =>
+    ipcProbeMediaUrl(url, cookiesFromBrowser),
+  startMediaDownload: async (input) => {
+    const created = await ipcStartMediaDownload(input);
+    await get().refreshSnapshot();
+    return created;
+  },
+  getDownloadPreviewInfo: (id) => ipcGetDownloadPreviewInfo(id),
+  previewRssFeed: (feed) => ipcPreviewRssFeed(feed),
+  syncRssFeeds: async () => {
+    const count = await ipcSyncRssFeeds();
+    await get().refreshSnapshot();
+    return count;
+  },
+  startTorrentViaDebrid: async (libraryId, magnetUrl, saveDir) => {
+    const items = await ipcStartTorrentViaDebrid(libraryId, magnetUrl, saveDir);
+    await get().refreshSnapshot();
+    return items;
+  },
   refreshDownloadUrl: async (id, newUrl, resumeNow = true) => {
     const updated = await ipcRefreshDownloadUrl(id, newUrl, resumeNow);
+    await get().refreshSnapshot();
+    return updated;
+  },
+  updateDownloadProxy: async (id, proxyOverride) => {
+    const updated = await ipcUpdateDownloadProxy(id, proxyOverride);
+    await get().refreshSnapshot();
+    return updated;
+  },
+  updateDownloadMirrors: async (id, mirrorUrls) => {
+    const updated = await ipcUpdateDownloadMirrors(id, mirrorUrls);
+    await get().refreshSnapshot();
+    return updated;
+  },
+  updateDownloadBrowserMode: async (id, browserMode) => {
+    const updated = await ipcUpdateDownloadBrowserMode(id, browserMode);
     await get().refreshSnapshot();
     return updated;
   },

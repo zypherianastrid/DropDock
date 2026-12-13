@@ -39,7 +39,10 @@ export function extractUrlsFromText(rawText: string): string[] {
     try {
       const parsed = new URL(clean);
       if (
-        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        (parsed.protocol === "http:" ||
+          parsed.protocol === "https:" ||
+          parsed.protocol === "ftp:" ||
+          parsed.protocol === "ftps:") &&
         parsed.hostname
       ) {
         const canonical = parsed.toString();

@@ -128,4 +128,54 @@ describe("IDM-style Link Grabber workspace", () => {
       );
     });
   });
+
+  it("paginates grabbed links at 12 items per page", async () => {
+    const manyLinks = Array.from({ length: 15 }, (_, idx) => ({
+      url: `https://cdn.example.org/files/asset-${idx + 1}.zip`,
+      filename: `asset-${idx + 1}.zip`,
+      extension: "zip",
+      category: "compressed" as const,
+      sourceKind: "link" as const,
+      label: `Asset ${idx + 1}`,
+      pageUrl: "https://cdn.example.org/files/",
+      isDirectFile: true,
+      relativePath: null,
+      packageName: null,
+      expectedSha256: null,
+    }));
+
+    const grabPageLinks = vi.fn().mockResolvedValue({
+      rootUrl: "https://cdn.example.org/files/",
+      pageTitle: "Index of /files/",
+      pagesScanned: 1,
+      links: manyLinks,
+      warnings: [],
+    });
+
+    await useAppStore.getState().initialize();
+    useAppStore.setState({ grabPageLinks });
+
+    const loc = memoryLocation({ path: "/grabber", record: true });
+    render(<App locationHook={loc.hook} />);
+
+    const urlBox = await screen.findByLabelText(/Webpage URL/i);
+    fireEvent.change(urlBox, { target: { value: "https://cdn.example.org/files/" } });
+    fireEvent.click(screen.getByRole("button", { name: "Scan Links" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Showing 1–12 of 15")).toBeTruthy();
+      expect(screen.getByText("asset-1.zip")).toBeTruthy();
+      expect(screen.getByText("asset-12.zip")).toBeTruthy();
+      expect(screen.queryByText("asset-13.zip")).toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Showing 13–15 of 15")).toBeTruthy();
+      expect(screen.getByText("asset-13.zip")).toBeTruthy();
+      expect(screen.getByText("asset-15.zip")).toBeTruthy();
+      expect(screen.queryByText("asset-1.zip")).toBeNull();
+    });
+  });
 });

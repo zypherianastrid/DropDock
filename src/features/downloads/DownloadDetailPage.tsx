@@ -4,8 +4,12 @@ import { useLocation } from "wouter";
 import type {
   ChecksumAlgorithm,
   DownloadDetail_Serialize,
+  DownloadPreviewInfo,
+  ProxyMode,
+  ProxyOverride,
   SegmentItem_Serialize,
 } from "../../lib/bindings";
+import { isTauriRuntime } from "../../lib/ipc";
 import { resolveFileTypeMeta } from "../../lib/fileExtensions";
 import {
   formatBytes,
@@ -40,8 +44,10 @@ import {
   IconVerifiedUserOutline,
   ProgressBar,
   SegmentBar,
+  Select,
   Skeleton,
   SpeedChart,
+  Switch,
   type TableColumnDef,
   TextField,
 } from "../../ui";
@@ -113,6 +119,18 @@ export function DownloadDetailView({
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const [refreshUrlOpen, setRefreshUrlOpen] = useState(false);
+  const updateDownloadProxy = useAppStore((s) => s.updateDownloadProxy);
+  const updateDownloadMirrors = useAppStore((s) => s.updateDownloadMirrors);
+  const updateDownloadBrowserMode = useAppStore((s) => s.updateDownloadBrowserMode);
+  const getDownloadPreviewInfo = useAppStore((s) => s.getDownloadPreviewInfo);
+  const [mirrorsDraft, setMirrorsDraft] = useState("");
+  const [proxyModeDraft, setProxyModeDraft] = useState<"global" | ProxyMode>("global");
+  const [proxyHostDraft, setProxyHostDraft] = useState("");
+  const [proxyPortDraft, setProxyPortDraft] = useState("8080");
+  const [savingNetOpts, setSavingNetOpts] = useState(false);
+  const [previewInfo, setPreviewInfo] = useState<DownloadPreviewInfo | null>(null);
+  const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const currentPerDownloadLimit = downloadSpeedLimits[id] ?? null;
   const [speedLimitDraft, setSpeedLimitDraft] = useState(
     currentPerDownloadLimit !== null ? String(currentPerDownloadLimit) : "",
@@ -124,6 +142,20 @@ export function DownloadDetailView({
   );
 
   const liveTorrentStats = detail?.torrentStats ?? torrentStats[id] ?? null;
+  useEffect(() => {
+    const src = detail?.item ?? storeItem;
+    if (!src) return;
+    setMirrorsDraft((src.mirrorUrls ?? []).join(", "));
+    if (src.proxyOverride) {
+      setProxyModeDraft(src.proxyOverride.mode);
+      setProxyHostDraft(src.proxyOverride.host);
+      setProxyPortDraft(String(src.proxyOverride.port));
+    } else {
+      setProxyModeDraft("global");
+      setProxyHostDraft("");
+      setProxyPortDraft("8080");
+    }
+  }, [detail?.item, storeItem]);
   const torrentFiles = useMemo(() => {
     if (liveTorrentStats?.files?.length) return liveTorrentStats.files;
     if (detail?.torrentFiles?.length) return detail.torrentFiles;
@@ -839,6 +871,76 @@ export function DownloadDetailView({
         </section>
       )}
 
+      {/* Progressive Media Preview (playable while downloading) */}
+      {item.category === "media" ? (
+        <Card className="flex flex-col gap-gutter-md">
+          <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+            <div className="flex items-center gap-gutter-sm">
+              <h2 className="font-title text-title-md text-dd-text">
+                {t("downloads.detail.progressivePreviewTitle")}
+              </h2>
+              {previewInfo?.isPartial ? (
+                <Badge variant="warning">
+                  {t("downloads.detail.progressivePreviewPartial")}
+                </Badge>
+              ) : null}
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              isDisabled={item.downloadedBytes === 0}
+              onPress={() => {
+                void getDownloadPreviewInfo(item.id)
+                  .then(async (info) => {
+                    setPreviewInfo(info);
+                    if (isTauriRuntime()) {
+                      const { convertFileSrc } = await import("@tauri-apps/api/core");
+                      setPreviewSrc(convertFileSrc(info.path));
+                    } else {
+                      setPreviewSrc(item.url);
+                    }
+                    setPreviewOpen(true);
+                  })
+                  .catch((err) =>
+                    addToast({
+                      title: err instanceof Error ? err.message : String(err),
+                      tone: "error",
+                    }),
+                  );
+              }}
+            >
+              <IconPlayArrow aria-hidden="true" className="w-4 h-4" />
+              <span>{t("downloads.detail.progressivePreviewAction")}</span>
+            </Button>
+          </div>
+          {previewOpen && previewSrc ? (
+            previewInfo?.mimeHint.startsWith("audio/") ? (
+              <audio
+                controls
+                preload="metadata"
+                src={previewSrc}
+                className="w-full"
+              >
+                <track kind="captions" />
+              </audio>
+            ) : (
+              <video
+                controls
+                preload="metadata"
+                src={previewSrc}
+                className="w-full max-h-80 rounded-lg bg-dd-surface-lowest border border-dd-border"
+              >
+                <track kind="captions" />
+              </video>
+            )
+          ) : (
+            <p className="font-body text-body-sm text-dd-text-muted">
+              {t("downloads.detail.progressivePreviewDesc")}
+            </p>
+          )}
+        </Card>
+      ) : null}
+
       {/* Source & Integrity Metadata */}
       <Card className="flex flex-col gap-gutter-lg">
         <div className="flex flex-wrap items-center justify-between gap-gutter-md">
@@ -935,6 +1037,147 @@ export function DownloadDetailView({
             value={item.verifiedHash ?? t("downloads.detail.notVerifiedYet")}
             mono
           />
+          <DetailMetaField
+            label={t("downloads.detail.protocol")}
+            value={
+              item.url.toLowerCase().startsWith("ftps://")
+                ? "FTPS"
+                : item.sourceKind === "ftp" || item.url.toLowerCase().startsWith("ftp://")
+                  ? "FTP"
+                  : item.sourceKind === "torrent"
+                    ? "BitTorrent"
+                    : "HTTP/HTTPS"
+            }
+            mono
+          />
+          <div className="flex items-center justify-between md:col-span-2 pt-gutter-sm border-t border-dd-border">
+            <Switch
+              label={t("addUrl.browserModeLabel")}
+              isSelected={Boolean(item.browserMode)}
+              onChange={(checked) => {
+                void updateDownloadBrowserMode(item.id, checked)
+                  .then(() => loadDetail())
+                  .catch((err) =>
+                    addToast({
+                      title: err instanceof Error ? err.message : String(err),
+                      tone: "error",
+                    }),
+                  );
+              }}
+            />
+          </div>
+          <div className="md:col-span-2 flex flex-col gap-gutter-sm pt-gutter-sm border-t border-dd-border">
+            <div className="flex flex-wrap items-end gap-gutter-sm">
+              <div className="flex-1 min-w-60">
+                <TextField
+                  label={t("addUrl.mirrorsLabel")}
+                  mono
+                  value={mirrorsDraft}
+                  onChange={setMirrorsDraft}
+                  placeholder={t("addUrl.mirrorsPlaceholder")}
+                />
+              </div>
+              <Button
+                variant="secondary"
+                isDisabled={savingNetOpts || isCompleted}
+                onPress={() => {
+                  setSavingNetOpts(true);
+                  const list = mirrorsDraft
+                    .split(/[\n,]+/)
+                    .map((u) => u.trim())
+                    .filter(Boolean);
+                  void updateDownloadMirrors(item.id, list)
+                    .then(() => {
+                      addToast({
+                        title: t("downloads.toasts.mirrorsSaved"),
+                        tone: "success",
+                      });
+                      return loadDetail();
+                    })
+                    .catch((err) =>
+                      addToast({
+                        title: err instanceof Error ? err.message : String(err),
+                        tone: "error",
+                      }),
+                    )
+                    .finally(() => setSavingNetOpts(false));
+                }}
+              >
+                {t("downloads.detail.saveMirrors")}
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-end gap-gutter-sm">
+              <div className="w-44">
+                <Select<"global" | ProxyMode>
+                  label={t("addUrl.proxyOverrideLabel")}
+                  selectedKey={proxyModeDraft}
+                  onSelectionChange={setProxyModeDraft}
+                  options={[
+                    { id: "global", label: t("addUrl.proxyGlobal") },
+                    { id: "direct", label: t("settings.bandwidth.proxyDirect") },
+                    { id: "system", label: t("settings.bandwidth.proxySystem") },
+                    { id: "http", label: t("settings.bandwidth.proxyHttp") },
+                    { id: "socks5", label: t("settings.bandwidth.proxySocks5") },
+                  ]}
+                />
+              </div>
+              {proxyModeDraft === "http" || proxyModeDraft === "socks5" ? (
+                <>
+                  <div className="w-48">
+                    <TextField
+                      label={t("settings.bandwidth.proxyHost")}
+                      mono
+                      value={proxyHostDraft}
+                      onChange={setProxyHostDraft}
+                      placeholder="127.0.0.1"
+                    />
+                  </div>
+                  <div className="w-24">
+                    <TextField
+                      label={t("settings.bandwidth.proxyPort")}
+                      mono
+                      inputMode="numeric"
+                      value={proxyPortDraft}
+                      onChange={setProxyPortDraft}
+                      placeholder="8080"
+                    />
+                  </div>
+                </>
+              ) : null}
+              <Button
+                variant="secondary"
+                isDisabled={savingNetOpts || isCompleted}
+                onPress={() => {
+                  setSavingNetOpts(true);
+                  const ov: ProxyOverride | null =
+                    proxyModeDraft === "global"
+                      ? null
+                      : {
+                          mode: proxyModeDraft,
+                          host: proxyHostDraft.trim(),
+                          port: Number.parseInt(proxyPortDraft, 10) || 8080,
+                        };
+                  void updateDownloadProxy(item.id, ov)
+                    .then(() => {
+                      addToast({
+                        title: t("downloads.toasts.proxySaved"),
+                        tone: "success",
+                      });
+                      return loadDetail();
+                    })
+                    .catch((err) =>
+                      addToast({
+                        title: err instanceof Error ? err.message : String(err),
+                        tone: "error",
+                      }),
+                    )
+                    .finally(() => setSavingNetOpts(false));
+                }}
+              >
+                {t("settings.bandwidth.saveProxy")}
+              </Button>
+            </div>
+          </div>
         </div>
       </Card>
 

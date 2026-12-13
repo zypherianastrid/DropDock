@@ -1395,6 +1395,9 @@ async fn process_pipe_request(
                         start_paused,
                         schedule_for_next_window: None,
                         scheduled_for: None,
+                        mirror_urls: None,
+                        proxy_override: None,
+                        browser_mode: None,
                     },
                     custom_headers,
                 )

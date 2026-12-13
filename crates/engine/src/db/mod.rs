@@ -179,6 +179,9 @@ mod tests {
             source_kind: TransferSourceKind::Http,
             torrent_info_hash: None,
             torrent_files_json: None,
+            mirror_urls: Vec::new(),
+            proxy_override: None,
+            browser_mode: false,
         })
         .expect("insert active transfer");
 
@@ -270,6 +273,9 @@ mod tests {
                 source_kind: TransferSourceKind::Http,
                 torrent_info_hash: None,
                 torrent_files_json: None,
+                mirror_urls: Vec::new(),
+                proxy_override: None,
+                browser_mode: false,
             })
             .expect("insert download");
 
@@ -472,6 +478,9 @@ mod tests {
             source_kind: TransferSourceKind::Torrent,
             torrent_info_hash: Some("cab507494d02ebb1178b38f2e9d7be299c86b862".to_owned()),
             torrent_files_json: Some(files_json.clone()),
+            mirror_urls: Vec::new(),
+            proxy_override: None,
+            browser_mode: false,
         })
         .expect("upsert torrent download");
 

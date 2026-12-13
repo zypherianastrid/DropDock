@@ -40,6 +40,14 @@ export const commands = {
 	resetSettings: (options?: InvokeOptions) => __TAURI_INVOKE<AppSettings_Serialize>("reset_settings", undefined, options),
 	probeDownloadUrl: (url: string, headers: RequestHeaders_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<ProbeMetadata_Serialize>("probe_download_url", { url, headers }, options),
 	grabPageLinks: (url: string, depth: number, maxPages: number | null, options?: InvokeOptions) => __TAURI_INVOKE<GrabPageResult_Serialize>("grab_page_links", { url, depth, maxPages }, options),
+	resolveGoogleDriveUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<GoogleDriveResolved | null>("resolve_google_drive_url", { url }, options),
+	startRemoteControlServer: (port: number, useHttps: boolean, pkcs12Path: string | null, pkcs12Password: string | null, authToken: string | null, deviceName: string | null, options?: InvokeOptions) => __TAURI_INVOKE<RemoteServerStatus>("start_remote_control_server", { port, useHttps, pkcs12Path, pkcs12Password, authToken, deviceName }, options),
+	getRemoteServerStatus: (options?: InvokeOptions) => __TAURI_INVOKE<RemoteServerStatus | null>("get_remote_server_status", undefined, options),
+	generateDevicePairingCode: (deviceName: string | null, options?: InvokeOptions) => __TAURI_INVOKE<PairingChallenge>("generate_device_pairing_code", { deviceName }, options),
+	listPairedDevices: (options?: InvokeOptions) => __TAURI_INVOKE<PairedDevice[]>("list_paired_devices", undefined, options),
+	discoverLanDevices: (options?: InvokeOptions) => __TAURI_INVOKE<DiscoveredDevice[]>("discover_lan_devices", undefined, options),
+	sendUrlToDevice: (deviceId: string, url: string, filename: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("send_url_to_device", { deviceId, url, filename }, options),
+	handoverFileToDevice: (deviceId: string, filePath: string, options?: InvokeOptions) => __TAURI_INVOKE<HandoverRecord>("handover_file_to_device", { deviceId, filePath }, options),
 	pickTorrentFile: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_torrent_file", undefined, options),
 	probeTorrent: (input: ProbeTorrentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TorrentProbeMetadata>("probe_torrent", { input }, options),
 	isTorrentSourceUrl: (source: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_torrent_source_url", { source }, options),
@@ -76,6 +84,18 @@ export const commands = {
 	clearCompletedDownloads: (libraryId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("clear_completed_downloads", { libraryId }, options),
 	redownloadItem: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<DownloadItem_Serialize>("redownload_item", { id }, options),
 	refreshDownloadUrl: (id: string, newUrl: string, resumeNow: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DownloadItem_Serialize>("refresh_download_url", { id, newUrl, resumeNow }, options),
+	updateDownloadProxy: (id: string, proxyOverride: ProxyOverride | null, options?: InvokeOptions) => __TAURI_INVOKE<DownloadItem_Serialize>("update_download_proxy", { id, proxyOverride }, options),
+	updateDownloadMirrors: (id: string, mirrorUrls: string[], options?: InvokeOptions) => __TAURI_INVOKE<DownloadItem_Serialize>("update_download_mirrors", { id, mirrorUrls }, options),
+	updateDownloadBrowserMode: (id: string, browserMode: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DownloadItem_Serialize>("update_download_browser_mode", { id, browserMode }, options),
+	detectGalleryDl: (options?: InvokeOptions) => __TAURI_INVOKE<GalleryToolsStatus>("detect_gallery_dl", undefined, options),
+	probeImageGalleryUrl: (url: string, useGalleryDl: boolean, cookiesFromBrowser: string | null, options?: InvokeOptions) => __TAURI_INVOKE<GalleryProbeResult>("probe_image_gallery_url", { url, useGalleryDl, cookiesFromBrowser }, options),
+	detectMediaTools: (options?: InvokeOptions) => __TAURI_INVOKE<MediaToolsStatus>("detect_media_tools", undefined, options),
+	probeMediaUrl: (url: string, cookiesFromBrowser: string | null, options?: InvokeOptions) => __TAURI_INVOKE<MediaProbeResult>("probe_media_url", { url, cookiesFromBrowser }, options),
+	startMediaDownload: (input: MediaDownloadInput, options?: InvokeOptions) => __TAURI_INVOKE<DownloadItem_Serialize>("start_media_download", { input }, options),
+	getDownloadPreviewInfo: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<DownloadPreviewInfo>("get_download_preview_info", { id }, options),
+	previewRssFeed: (feed: TorrentRssFeed, options?: InvokeOptions) => __TAURI_INVOKE<RssFeedEntry[]>("preview_rss_feed", { feed }, options),
+	syncRssFeeds: (options?: InvokeOptions) => __TAURI_INVOKE<number>("sync_rss_feeds", undefined, options),
+	startTorrentViaDebrid: (libraryId: string, magnetUrl: string, saveDir: string, options?: InvokeOptions) => __TAURI_INVOKE<DownloadItem_Serialize[]>("start_torrent_via_debrid", { libraryId, magnetUrl, saveDir }, options),
 	openDownloadFile: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_download_file", { id }, options),
 	openDownloadFolder: (id: string | null, category: Category | null, libraryId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_download_folder", { id, category, libraryId }, options),
 	listRules: (options?: InvokeOptions) => __TAURI_INVOKE<RoutingRule_Serialize[]>("list_rules", undefined, options),
@@ -209,6 +229,8 @@ export type AppSettings_Serialize = {
 	proxyPort: number,
 	proxyUsername: string | null,
 	proxyPassword: string | null,
+	browserMode?: boolean,
+	siteNetworkRules?: SiteNetworkRule[],
 	scheduleWindowEnabled: boolean,
 	scheduleStartTime: string,
 	scheduleStopTime: string,
@@ -223,6 +245,152 @@ export type AppSettings_Serialize = {
 	torrentUploadLimitKbps: number | null,
 	autoExtractArchives: boolean,
 	autoScanDefender: boolean,
+	torrentRssFeeds?: TorrentRssFeed[],
+	torrentSequentialDefault?: boolean,
+	torrentCustomTrackers?: string[],
+	torrentUsePublicTrackers?: boolean,
+	torrentIpBlocklist?: string[],
+	torrentSeedRatioLimitPercent?: number | null,
+	torrentPauseOnMetered?: boolean,
+	debridProvider?: DebridProvider,
+	debridApiKey?: string | null,
+};
+
+export type DebridProvider = "none" | "realDebrid" | "allDebrid" | "torBox";
+
+export type TorrentRssFeed = {
+	id: string,
+	name: string,
+	url: string,
+	enabled: boolean,
+	autoDownload: boolean,
+	includeRegex?: string | null,
+	excludeRegex?: string | null,
+	minSizeBytes?: number | null,
+	maxSizeBytes?: number | null,
+	lastCheckedAt?: number | null,
+	seenGuids?: string[],
+};
+
+export type RssFeedEntry = {
+	guid: string,
+	title: string,
+	link: string,
+	torrentUrl: string,
+	sizeBytes: number | null,
+	publishedAt: string | null,
+	matchedFilter: boolean,
+};
+
+export type GalleryToolsStatus = {
+	galleryDlAvailable: boolean,
+	galleryDlPath: string | null,
+};
+
+export type GalleryImageItem = {
+	url: string,
+	filename: string,
+	imageType: string,
+	width: number | null,
+	height: number | null,
+	sizeBytes: number | null,
+	title: string | null,
+	source: string,
+};
+
+export type GalleryProbeResult = {
+	rootUrl: string,
+	provider: string,
+	usedGalleryDl: boolean,
+	images: GalleryImageItem[],
+	warnings: string[],
+};
+
+export type MediaAudioFormat = "original" | "mp3" | "opus" | "flac";
+
+export type MediaToolsStatus = {
+	ytDlpAvailable: boolean,
+	ytDlpPath: string | null,
+	ffmpegAvailable: boolean,
+	ffmpegPath: string | null,
+};
+
+export type MediaFormatOption = {
+	formatId: string,
+	label: string,
+	ext: string,
+	height: number | null,
+	fps: number | null,
+	hasVideo: boolean,
+	hasAudio: boolean,
+	filesizeBytes: number | null,
+};
+
+export type MediaPlaylistEntry = {
+	index: number,
+	id: string,
+	title: string,
+	url: string,
+	durationSecs: number | null,
+};
+
+export type MediaProbeResult = {
+	url: string,
+	title: string,
+	extractor: string | null,
+	isPlaylist: boolean,
+	isChannel: boolean,
+	durationSecs: number | null,
+	thumbnail: string | null,
+	formats: MediaFormatOption[],
+	subtitleLangs: string[],
+	entries: MediaPlaylistEntry[],
+};
+
+export type MediaDownloadInput = {
+	libraryId: string,
+	url: string,
+	saveDir: string,
+	titleOverride: string | null,
+	formatId: string | null,
+	selectedIndices: number[] | null,
+	downloadSubtitles: boolean,
+	subtitleLangs: string | null,
+	embedSubtitles: boolean,
+	audioOnly: boolean,
+	audioFormat: MediaAudioFormat,
+	cookiesFromBrowser: string | null,
+	cookiesHeader: string | null,
+	startPaused: boolean,
+};
+
+export type DownloadPreviewInfo = {
+	path: string,
+	isPartial: boolean,
+	downloadedBytes: number,
+	totalBytes: number | null,
+	mimeHint: string,
+};
+
+export type ProxyOverride = {
+	mode: ProxyMode,
+	host: string,
+	port: number,
+	username?: string | null,
+	password?: string | null,
+};
+
+export type SiteNetworkRule = {
+	id: string,
+	domainPattern: string,
+	enabled: boolean,
+	maxConnections?: number | null,
+	speedLimitKbps?: number | null,
+	browserMode?: boolean | null,
+	userAgent?: string | null,
+	referrer?: string | null,
+	cookieHeader?: string | null,
+	proxyOverride?: ProxyOverride | null,
 };
 
 /**  Result returned by non-extracting ZIP archive CRC verification. */
@@ -447,6 +615,9 @@ export type DownloadItem_Deserialize = {
 	sourceKind?: TransferSourceKind,
 	torrentInfoHash?: string | null,
 	torrentFilesJson?: string | null,
+	mirrorUrls?: string[],
+	proxyOverride?: ProxyOverride | null,
+	browserMode?: boolean,
 };
 
 /**  Persistent download entity managed by the engine and repository. */
@@ -483,6 +654,9 @@ export type DownloadItem_Serialize = {
 	sourceKind?: TransferSourceKind,
 	torrentInfoHash?: string | null,
 	torrentFilesJson?: string | null,
+	mirrorUrls?: string[],
+	proxyOverride?: ProxyOverride | null,
+	browserMode?: boolean,
 };
 
 /**  Transfer lifecycle states aligned with Section 7.2 & Tahap 5 state machine. */
@@ -538,6 +712,9 @@ export type EnqueueDownloadInput_Deserialize = {
 	startPaused: boolean,
 	scheduleForNextWindow?: boolean | null,
 	scheduledFor?: number | null,
+	mirrorUrls?: string[] | null,
+	proxyOverride?: ProxyOverride | null,
+	browserMode?: boolean | null,
 };
 
 /**  Input request for enqueuing a download into `DownloadManager`. */
@@ -573,6 +750,7 @@ export type EnqueueTorrentInput_Deserialize = {
 	initialPeers?: string[] | null,
 	priority?: number | null,
 	startPaused: boolean,
+	sequential?: boolean | null,
 };
 
 /**  Input payload for starting or queuing a BitTorrent / Magnet download. */
@@ -585,6 +763,63 @@ export type EnqueueTorrentInput_Serialize = {
 	initialPeers: string[] | null,
 	priority: number | null,
 	startPaused: boolean,
+};
+
+export type GoogleDriveResolved = {
+	fileId: string,
+	directUrl: string,
+	filename: string | null,
+};
+
+export type RemoteServerStatus = {
+	running: boolean,
+	bindAddr: string,
+	port: number,
+	wsPort: number,
+	useHttps: boolean,
+	deviceName: string,
+	remoteUiUrl: string,
+	jsonRpcUrl: string,
+	wsRpcUrl: string,
+	mcpUrl: string,
+};
+
+export type PairingChallenge = {
+	code: string,
+	expiresAt: number,
+	hostName: string,
+	port: number,
+	useHttps: boolean,
+};
+
+export type PairedDevice = {
+	id: string,
+	name: string,
+	host: string,
+	port: number,
+	useHttps: boolean,
+	token: string,
+	lastSeenAt: number,
+	platform: string,
+};
+
+export type DiscoveredDevice = {
+	name: string,
+	host: string,
+	port: number,
+	useHttps: boolean,
+	version: string,
+	platform: string,
+};
+
+export type HandoverRecord = {
+	id: string,
+	filename: string,
+	sizeBytes: number,
+	sha256: string,
+	savedPath: string,
+	fromDevice: string,
+	receivedAt: number,
 };
 
 /**  Crawl summary and deduplicated links extracted by the IDM-style Link Grabber. */
@@ -621,6 +856,9 @@ export type GrabbedLinkItem_Deserialize = {
 	label?: string | null,
 	pageUrl: string,
 	isDirectFile: boolean,
+	relativePath?: string | null,
+	packageName?: string | null,
+	expectedSha256?: string | null,
 };
 
 /**  Discovered resource extracted from a scanned webpage for interactive batch selection. */
@@ -633,6 +871,9 @@ export type GrabbedLinkItem_Serialize = {
 	label: string | null,
 	pageUrl: string,
 	isDirectFile: boolean,
+	relativePath?: string | null,
+	packageName?: string | null,
+	expectedSha256?: string | null,
 };
 
 /**  Origin HTML attribute category for a grabbed URL. */
@@ -928,7 +1169,7 @@ export type TorrentProbeMetadata = {
 };
 
 /**  Transfer transport backend (`http` multi-segment range or `torrent` peer swarm). */
-export type TransferSourceKind = "http" | "torrent";
+export type TransferSourceKind = "http" | "ftp" | "torrent";
 
 /**  Availability classification returned by `check_for_updates`. */
 export type UpdateAvailability = "upToDate" | "available" | "unavailable" | "offline";

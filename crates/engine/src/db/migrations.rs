@@ -116,5 +116,14 @@ pub fn migrations() -> Migrations<'static> {
         )
         .foreign_key_check()
         .comment("v2 schema: torrent source metadata columns on downloads"),
+        M::up(
+            r#"
+            ALTER TABLE downloads ADD COLUMN mirror_urls_json TEXT NOT NULL DEFAULT '[]';
+            ALTER TABLE downloads ADD COLUMN proxy_override_json TEXT;
+            ALTER TABLE downloads ADD COLUMN browser_mode INTEGER NOT NULL DEFAULT 0;
+            "#,
+        )
+        .foreign_key_check()
+        .comment("v3 schema: mirror_urls_json, proxy_override_json, and browser_mode on downloads"),
     ])
 }

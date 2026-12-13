@@ -38,6 +38,15 @@ pub struct GrabbedLinkItem {
     pub label: Option<String>,
     pub page_url: String,
     pub is_direct_file: bool,
+    #[serde(default)]
+    #[specta(optional)]
+    pub relative_path: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub package_name: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub expected_sha256: Option<String>,
 }
 
 /// Crawl summary and deduplicated links extracted by the IDM-style Link Grabber.
@@ -223,6 +232,9 @@ pub fn extract_links_from_html(page_url: &str, html: &str) -> (Option<String>, V
             label: label.filter(|s| !s.is_empty()),
             page_url: page_url.to_owned(),
             is_direct_file,
+            relative_path: None,
+            package_name: None,
+            expected_sha256: None,
         });
     };
 
@@ -270,6 +282,16 @@ pub async fn grab_links_from_url(
     depth: u8,
     max_pages: u8,
 ) -> Result<GrabPageResult, EngineError> {
+    if crate::ftp::is_ftp_url(url) {
+        return crate::sources::crawl_ftp_directory(url, depth, usize::from(max_pages)).await;
+    }
+    if let Some(res) = crate::sources::grab_github_release_assets(client, url).await? {
+        return Ok(res);
+    }
+    if let Some(res) = crate::sources::grab_huggingface_repo(client, url).await? {
+        return Ok(res);
+    }
+
     let normalized_root = validate_http_url(url)?;
     let root_parsed = Url::parse(&normalized_root)
         .map_err(|err| EngineError::InvalidInput(format!("invalid URL: {err}")))?;
@@ -354,6 +376,15 @@ pub async fn grab_links_from_url(
             continue;
         }
         let html = String::from_utf8_lossy(&buffer);
+        if pages_scanned == 0 && crate::sources::is_http_index_of_html(&html) {
+            return crate::sources::crawl_http_index_of(
+                client,
+                &final_page_url,
+                depth,
+                usize::from(max_pages),
+            )
+            .await;
+        }
         pages_scanned += 1;
 
         let (title, extracted) = extract_links_from_html(&final_page_url, &html);

@@ -15,9 +15,11 @@ use url::Url;
 use crate::error::EngineError;
 use crate::filename::{parse_content_disposition_filename, resolve_download_filename};
 use crate::integrity::extract_expected_sha256_from_headers;
-use crate::settings::{AppSettings, ProxyMode};
+use crate::settings::{AppSettings, ProxyMode, ProxyOverride, SiteNetworkRule};
 
 const DEFAULT_USER_AGENT: &str = concat!("DropDock/", env!("CARGO_PKG_VERSION"));
+const BROWSER_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const BINARY_ARCHIVE_EXTENSIONS: &[&str] = &[
     "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "exe", "msi", "msix", "iso", "img",
@@ -34,6 +36,9 @@ pub struct RequestHeaders {
     pub basic_auth_username: Option<String>,
     pub basic_auth_password: Option<String>,
     pub custom_headers: HashMap<String, String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub browser_mode: bool,
 }
 
 /// Metadata extracted during URL probing (`HEAD` or `GET Range: bytes=0-0`).
@@ -84,8 +89,41 @@ impl TransferFailure {
     }
 }
 
+/// Resolves effective proxy config in precedence order:
+/// 1) per-download override, 2) matching site-specific network rule, 3) global settings.
+pub fn resolve_effective_proxy(
+    settings: &AppSettings,
+    site_rule: Option<&SiteNetworkRule>,
+    download_override: Option<&ProxyOverride>,
+) -> ProxyOverride {
+    if let Some(ov) = download_override {
+        return ov.clone();
+    }
+    if let Some(rule) = site_rule
+        && let Some(ov) = &rule.proxy_override
+    {
+        return ov.clone();
+    }
+    ProxyOverride {
+        mode: settings.proxy_mode,
+        host: settings.proxy_host.clone(),
+        port: settings.proxy_port,
+        username: settings.proxy_username.clone(),
+        password: settings.proxy_password.clone(),
+    }
+}
+
 /// Builds a configured `reqwest::Client` honoring proxy settings, timeouts, and strict TLS verification.
 pub fn build_http_client(settings: &AppSettings) -> Result<Client, EngineError> {
+    build_http_client_with_proxy(settings, None)
+}
+
+/// Builds a configured `reqwest::Client` using an optional resolved proxy override.
+pub fn build_http_client_with_proxy(
+    settings: &AppSettings,
+    proxy_override: Option<&ProxyOverride>,
+) -> Result<Client, EngineError> {
+    let effective_proxy = resolve_effective_proxy(settings, None, proxy_override);
     let mut default_headers = HeaderMap::new();
     default_headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
 
@@ -108,7 +146,7 @@ pub fn build_http_client(settings: &AppSettings) -> Result<Client, EngineError> 
             attempt.follow()
         }));
 
-    match settings.proxy_mode {
+    match effective_proxy.mode {
         ProxyMode::Direct => {
             builder = builder.no_proxy();
         }
@@ -116,22 +154,22 @@ pub fn build_http_client(settings: &AppSettings) -> Result<Client, EngineError> 
             // `reqwest` with `system-proxy` automatically resolves Windows proxy settings.
         }
         ProxyMode::Http | ProxyMode::Socks5 => {
-            let scheme = if settings.proxy_mode == ProxyMode::Http {
+            let scheme = if effective_proxy.mode == ProxyMode::Http {
                 "http"
             } else {
                 "socks5h"
             };
             let proxy_url = format!(
                 "{scheme}://{}:{}",
-                settings.proxy_host.trim(),
-                settings.proxy_port
+                effective_proxy.host.trim(),
+                effective_proxy.port
             );
             let mut proxy = Proxy::all(&proxy_url)
                 .map_err(|err| EngineError::InvalidInput(format!("invalid proxy config: {err}")))?;
-            if let Some(user) = settings.proxy_username.as_deref()
+            if let Some(user) = effective_proxy.username.as_deref()
                 && !user.is_empty()
             {
-                proxy = proxy.basic_auth(user, settings.proxy_password.as_deref().unwrap_or(""));
+                proxy = proxy.basic_auth(user, effective_proxy.password.as_deref().unwrap_or(""));
             }
             builder = builder.proxy(proxy);
         }
@@ -148,13 +186,32 @@ pub fn apply_request_headers(
     headers: &RequestHeaders,
 ) -> reqwest::RequestBuilder {
     req = req.header(ACCEPT_ENCODING, "identity");
+    let default_ua = if headers.browser_mode {
+        BROWSER_USER_AGENT
+    } else {
+        DEFAULT_USER_AGENT
+    };
     let ua = headers
         .user_agent
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_USER_AGENT);
+        .unwrap_or(default_ua);
     req = req.header(USER_AGENT, ua);
+
+    if headers.browser_mode {
+        req = req
+            .header(
+                "Accept",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+            )
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Sec-Fetch-Dest", "document")
+            .header("Sec-Fetch-Mode", "navigate")
+            .header("Sec-Fetch-Site", "none")
+            .header("Sec-Fetch-User", "?1")
+            .header("Upgrade-Insecure-Requests", "1");
+    }
 
     if let Some(referrer) = headers
         .referrer
@@ -448,6 +505,18 @@ fn probe_backoff() -> ExponentialBuilder {
         .with_max_delay(Duration::from_secs(1))
         .with_max_times(2)
         .with_jitter()
+}
+
+/// Probes either an HTTP/HTTPS or FTP/FTPS download URL.
+pub async fn probe_download_url(
+    client: &Client,
+    raw_url: &str,
+    headers: &RequestHeaders,
+) -> Result<ProbeMetadata, EngineError> {
+    if crate::ftp::is_ftp_url(raw_url) {
+        return crate::ftp::probe_ftp_url(raw_url).await;
+    }
+    probe_url(client, raw_url, headers).await
 }
 
 /// Probes target URL using `HEAD` and falls back to `GET Range: bytes=0-0` when needed.

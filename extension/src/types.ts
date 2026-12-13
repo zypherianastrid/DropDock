@@ -68,7 +68,8 @@ export type PopupMessage =
   | { type: "ping_host" }
   | { type: "set_enabled"; enabled: boolean }
   | { type: "toggle_exclude_domain"; domain: string }
-  | { type: "mark_alt_bypass"; url: string };
+  | { type: "mark_alt_bypass"; url: string }
+  | { type: "enqueue_video_url"; url: string; title?: string | null };
 
 export function normalizeDomain(
   input: string | null | undefined,

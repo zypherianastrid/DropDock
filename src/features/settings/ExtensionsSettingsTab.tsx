@@ -4,12 +4,21 @@ import type {
   AppSettings_Serialize,
   BrowserId,
   DetectedBrowserInfo_Serialize,
+  DiscoveredDevice,
   InstallBrowserExtensionResult_Serialize,
+  PairedDevice,
+  PairingChallenge,
+  RemoteServerStatus,
 } from "../../lib/bindings";
 import {
   ipcDetectInstalledBrowsers,
+  ipcDiscoverLanDevices,
+  ipcGenerateDevicePairingCode,
+  ipcGetRemoteServerStatus,
   ipcInstallBrowserExtension,
+  ipcListPairedDevices,
   ipcOpenExtensionFolder,
+  ipcStartRemoteControlServer,
 } from "../../lib/ipc";
 import {
   addToast,
@@ -24,6 +33,7 @@ import {
   IconBrowserOpera,
   IconBrowserVivaldi,
   IconCheckCircleOutline,
+  IconContentCopyOutline,
   IconExtensionOutline,
   IconFolderOpenOutline,
   IconInfoOutline,
@@ -72,6 +82,69 @@ export function ExtensionsSettingsTab({
     String(settings.minimumInterceptSizeKb),
   );
   const [minSizeError, setMinSizeError] = useState<string | null>(null);
+  const [remotePortDraft, setRemotePortDraft] = useState("6800");
+  const [remoteTokenDraft, setRemoteTokenDraft] = useState("");
+  const [remoteHttps, setRemoteHttps] = useState(false);
+  const [remoteStatus, setRemoteStatus] = useState<RemoteServerStatus | null>(null);
+  const [pairingChallenge, setPairingChallenge] = useState<PairingChallenge | null>(null);
+  const [pairedDevices, setPairedDevices] = useState<PairedDevice[]>([]);
+  const [discoveredDevices, setDiscoveredDevices] = useState<DiscoveredDevice[]>([]);
+
+  useEffect(() => {
+    void ipcGetRemoteServerStatus()
+      .then((s) => {
+        if (s) setRemoteStatus(s);
+      })
+      .catch(() => {});
+    void ipcListPairedDevices().then(setPairedDevices).catch(() => {});
+  }, []);
+
+  const handleStartRemote = async () => {
+    const portNum = Number.parseInt(remotePortDraft, 10) || 6800;
+    try {
+      const status = await ipcStartRemoteControlServer(
+        portNum,
+        remoteHttps,
+        null,
+        null,
+        remoteTokenDraft.trim() || null,
+        "DropDock-PC",
+      );
+      setRemoteStatus(status);
+      addToast({ title: t("settings.extensions.remoteStartedToast"), tone: "success" });
+    } catch (err) {
+      addToast({
+        title: err instanceof Error ? err.message : String(err),
+        tone: "error",
+      });
+    }
+  };
+
+  const handleGeneratePairing = async () => {
+    try {
+      const ch = await ipcGenerateDevicePairingCode("DropDock-PC");
+      setPairingChallenge(ch);
+    } catch (err) {
+      addToast({
+        title: err instanceof Error ? err.message : String(err),
+        tone: "error",
+      });
+    }
+  };
+
+  const handleDiscoverDevices = async () => {
+    try {
+      const found = await ipcDiscoverLanDevices();
+      setDiscoveredDevices(found);
+      const paired = await ipcListPairedDevices();
+      setPairedDevices(paired);
+    } catch (err) {
+      addToast({
+        title: err instanceof Error ? err.message : String(err),
+        tone: "error",
+      });
+    }
+  };
 
   useEffect(() => {
     setMinSizeDraft(String(settings.minimumInterceptSizeKb));
@@ -341,6 +414,31 @@ export function ExtensionsSettingsTab({
                     <span>{t("settings.extensions.openFolderAction")}</span>
                   </Button>
                   <Button
+                    variant="secondary"
+                    size="sm"
+                    onPress={() => {
+                      const path = activeBrowser.extensionSourcePath;
+                      if (navigator.clipboard?.writeText) {
+                        void navigator.clipboard.writeText(path).then(
+                          () =>
+                            addToast({
+                              title: t("settings.extensions.pathCopiedToast"),
+                              tone: "success",
+                            }),
+                          (err) =>
+                            addToast({
+                              title:
+                                err instanceof Error ? err.message : String(err),
+                              tone: "error",
+                            }),
+                        );
+                      }
+                    }}
+                  >
+                    <IconContentCopyOutline className="w-4 h-4" />
+                    <span>{t("settings.extensions.copyPathAction")}</span>
+                  </Button>
+                  <Button
                     variant="primary"
                     size="sm"
                     isDisabled={installing || !activeBrowser.installed}
@@ -508,6 +606,110 @@ export function ExtensionsSettingsTab({
               </Button>
             </div>
           </SettingsRow>
+        </div>
+      </Card>
+
+      {/* Remote Control, Automation API, aria2 JSON-RPC, MCP & Devices */}
+      <Card
+        variant="outlined"
+        title={t("settings.extensions.remoteTitle")}
+        description={t("settings.extensions.remoteSubtitle")}
+        className="p-gutter-xl"
+      >
+        <div className="flex flex-col divide-y divide-dd-border">
+          <SettingsRow
+            title={t("settings.extensions.remoteServerLabel")}
+            description={t("settings.extensions.remoteServerDesc")}
+          >
+            <div className="flex flex-wrap items-center gap-gutter-sm">
+              <div className="w-24">
+                <TextField
+                  aria-label="Remote Port"
+                  value={remotePortDraft}
+                  onChange={setRemotePortDraft}
+                  mono
+                  inputMode="numeric"
+                />
+              </div>
+              <div className="w-40">
+                <TextField
+                  aria-label="RPC Auth Token"
+                  placeholder={t("settings.extensions.remoteTokenPlaceholder")}
+                  value={remoteTokenDraft}
+                  onChange={setRemoteTokenDraft}
+                  mono
+                />
+              </div>
+              <Switch
+                aria-label="HTTPS"
+                label="HTTPS"
+                isSelected={remoteHttps}
+                onChange={setRemoteHttps}
+              />
+              <Button variant="primary" size="sm" onPress={() => void handleStartRemote()}>
+                {remoteStatus?.running
+                  ? t("settings.extensions.remoteRunningBtn")
+                  : t("settings.extensions.remoteStartBtn")}
+              </Button>
+            </div>
+          </SettingsRow>
+
+          {remoteStatus ? (
+            <div className="py-gutter-md flex flex-col gap-gutter-xs">
+              <div className="flex flex-wrap items-center gap-gutter-xs">
+                <Badge variant="success">{t("settings.extensions.remoteActiveBadge")}</Badge>
+                <span className="font-mono text-mono-xs text-dd-text-muted">
+                  Phone-to-PC: {remoteStatus.remoteUiUrl}
+                </span>
+              </div>
+              <span className="font-mono text-mono-xs text-dd-text-muted">
+                JSON-RPC (aria2): {remoteStatus.jsonRpcUrl} · WS: {remoteStatus.wsRpcUrl} · MCP: {remoteStatus.mcpUrl}
+              </span>
+            </div>
+          ) : null}
+
+          <SettingsRow
+            title={t("settings.extensions.cliMcpLabel")}
+            description={t("settings.extensions.cliMcpDesc")}
+          >
+            <code className="px-2 py-1 rounded bg-dd-surface-container font-mono text-mono-xs text-dd-text-secondary">
+              dropdock-cli download &lt;url&gt; · dropdock-cli mcp
+            </code>
+          </SettingsRow>
+
+          <SettingsRow
+            title={t("settings.extensions.devicesLabel")}
+            description={t("settings.extensions.devicesDesc")}
+          >
+            <div className="flex flex-wrap items-center gap-gutter-sm">
+              <Button variant="secondary" size="sm" onPress={() => void handleGeneratePairing()}>
+                {t("settings.extensions.pairCodeBtn")}
+              </Button>
+              <Button variant="secondary" size="sm" onPress={() => void handleDiscoverDevices()}>
+                {t("settings.extensions.discoverBtn")}
+              </Button>
+              {pairingChallenge ? (
+                <Badge variant="neutral" className="font-mono text-mono-sm tabular-nums">
+                  {pairingChallenge.code}
+                </Badge>
+              ) : null}
+            </div>
+          </SettingsRow>
+
+          {pairedDevices.length > 0 || discoveredDevices.length > 0 ? (
+            <div className="pt-gutter-md flex flex-wrap gap-gutter-xs">
+              {pairedDevices.map((d) => (
+                <Badge key={d.id} variant="success">
+                  {d.name} ({d.host}:{d.port})
+                </Badge>
+              ))}
+              {discoveredDevices.map((d, idx) => (
+                <Badge key={`${d.host}:${d.port}:${idx}`} variant="neutral">
+                  LAN: {d.name} ({d.host}:{d.port})
+                </Badge>
+              ))}
+            </div>
+          ) : null}
         </div>
       </Card>
     </div>

@@ -14,7 +14,7 @@
 
 ### Built With Core Stack
 
-[![Release](https://img.shields.io/badge/Release-v1.3.1-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.4.0-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -266,6 +266,65 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
+### 11. FTP/FTPS, Multi-Source Mirrors, Proxy & Site-Specific Network Rules
+
+![DropDock Site-Specific Network Rules & Browser-Like Mode](docs/screenshots/01-settings-network-rules.png)
+
+![DropDock FTPS, Multi-Source Mirrors & Per-Download Proxy](docs/screenshots/02-add-url-ftp-mirrors-proxy.png)
+
+- **FTP & FTPS Transfers:** Direct passive/EPSV transfers with TLS encryption (`ftps://`), `SIZE`/`MDTM` probing, and `REST` byte-range resumption.
+- **Multi-Source Mirroring & Per-Download Proxy:** Pull segments concurrently across multiple mirror URLs and assign custom HTTP/SOCKS5 proxies per transfer.
+- **Site-Specific Network Rules & Browser-Like Mode:** Configure per-domain concurrency, proxy overrides, and realistic browser request headers, plus strict file-identity validation before resuming expired links.
+
+---
+
+### 12. Video, Playlist, Audio Conversion & Image Gallery (`yt-dlp` + `FFmpeg` + `gallery-dl`)
+
+![DropDock Video, Playlist, Subtitles & Audio Conversion](docs/screenshots/03-add-url-video-playlist.png)
+
+![DropDock Progressive Media Preview](docs/screenshots/04-detail-progressive-preview.png)
+
+![DropDock Image Gallery Downloader & Filters](docs/screenshots/05-image-gallery-scanned.png)
+
+![DropDock Image Gallery Size & Type Filters](docs/screenshots/06-image-gallery-filtered.png)
+
+- **MDM-Style Auto-Managed Helpers:** Installer stays slim (~6.8 MiB) while DropDock automatically provisions and SHA-256 verifies `yt-dlp`, `ffmpeg`, and `gallery-dl` into `%LOCALAPPDATA%\DropDock\tools\` in the background.
+- **Video, Playlists, Channels & Subtitles:** Quality selection, YouTube playlists/channels, subtitle download & embedding, browser-cookie authenticated videos, progressive playback preview, and **MP3 / Opus / FLAC** audio conversion.
+- **Image Gallery Downloader:** Supports **Flickr**, **Imgur**, **DeviantArt**, and 300+ gallery sites with high-resolution `srcset` extraction and size/type filters.
+
+---
+
+### 13. Torrent RSS Feeds, Sequential Streaming, Trackers, Blocklist & Debrid
+
+![DropDock Torrent Ratio, Sequential, Trackers & IP Blocklist](docs/screenshots/07-settings-torrent-advanced.png)
+
+![DropDock Torrent RSS Feeds & Regex Filtering](docs/screenshots/08-settings-torrent-rss.png)
+
+![DropDock Magnet Sequential & Debrid Offloading](docs/screenshots/09-add-url-magnet-debrid.png)
+
+- **RSS Automation & Filtering:** Subscribe to torrent RSS feeds with regex include/exclude/size rules and automatic torrent queuing.
+- **Swarm & Power Controls:** Sequential downloading (watch-while-downloading), custom & public tracker lists, IP blocklists, automatic seed ratio stop, metered-connection auto-pause, and **Debrid service** offloading.
+
+---
+
+### 14. Source Crawlers, Package Grouping, 12-Item Pagination, Dedicated CLI, MCP & Remote Devices
+
+![DropDock Link Grabber Package Grouping & SHA-256 Manifest](docs/screenshots/10-grabber-packages-sha256.png)
+
+![DropDock Google Drive Direct Download Resolver](docs/screenshots/11-add-url-gdrive-resolved.png)
+
+![DropDock Link Grabber 12-Item Pagination](docs/screenshots/14-grabber-pagination-12.png)
+
+![DropDock Extensions Open Folder & Copy Path](docs/screenshots/13-settings-extensions-copypath.png)
+
+![DropDock Automation API, CLI, MCP, Phone-to-PC & LAN Devices](docs/screenshots/12-settings-remote-mcp-devices.png)
+
+- **Smart Source Crawlers & Resolvers:** Recursive **FTP** & **HTTP `Index of`** directory crawlers preserving source folder structure, **Google Drive** direct download resolver, **GitHub Release** asset grabber, **Hugging Face** model & dataset downloader, `SHA256SUMS` / `lfs.oid` digest verification, multi-format archive auto-extraction (`.zip`, `.tar`, `.tar.gz`, `.7z`, `.rar`), package-based link grouping, and **12-item pagination**.
+- **Dedicated CLI (`dropdock-cli`) & Headless Mode:** Standalone `download`, `resume`, `pause`, `list`, `serve`, `mcp`, `discover`, `pair`, `send`, and `handover` commands.
+- **MCP Server, aria2 JSON-RPC & Multi-Device Remote:** Stdio & HTTP **MCP Server** for AI assistants, **aria2-compatible HTTP & WebSocket JSON-RPC**, HTTPS remote control, **Phone-to-PC** mobile `/remote` web UI, 6-digit **Device Pairing**, UDP **LAN Discovery**, URL push, and SHA-256 verified **File Handover**.
+
+---
+
 ## Architecture & Technology Stack
 
 | Layer | Technologies & Responsibility |
@@ -280,7 +339,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.3.1_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.4.0_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 

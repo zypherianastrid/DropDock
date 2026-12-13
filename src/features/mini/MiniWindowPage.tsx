@@ -509,6 +509,10 @@ export function MiniWindowPage() {
 
     if (isTauriRuntime()) {
       await dismissMiniWindow();
+      window.setTimeout(() => {
+        closingRef.current = false;
+        setWindowPhase("open");
+      }, 350);
       return;
     }
 
@@ -908,15 +912,17 @@ export function MiniWindowPage() {
 
             {/* Action Footer */}
             <footer className="flex items-center justify-between gap-gutter-sm pt-gutter-xs pb-1">
-              <Button
-                variant="secondary"
-                size="sm"
-                className="h-8 px-3 py-0 whitespace-nowrap"
-                isDisabled={submitting}
-                onPress={() => void handleCancel()}
-              >
-                <span>{t("mini.cancel")}</span>
-              </Button>
+              <Tooltip content={t("mini.cancel")} placement="top">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="h-8 px-3 py-0 whitespace-nowrap"
+                  isDisabled={submitting}
+                  onPress={() => void handleCancel()}
+                >
+                  <span>{t("mini.cancel")}</span>
+                </Button>
+              </Tooltip>
 
               <div className="flex items-center gap-gutter-xs">
                 <Tooltip content={t("mini.downloadLater")} placement="top">
@@ -935,16 +941,18 @@ export function MiniWindowPage() {
                     />
                   </Button>
                 </Tooltip>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  className="h-8 px-3 py-0 whitespace-nowrap"
-                  isDisabled={submitting}
-                  onPress={() => void handleAccept(false)}
-                >
-                  <IconDownload aria-hidden="true" className="w-4 h-4" />
-                  <span>{t("mini.startDownload")}</span>
-                </Button>
+                <Tooltip content={t("mini.startDownload")} placement="top">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    className="h-8 px-3 py-0 whitespace-nowrap"
+                    isDisabled={submitting}
+                    onPress={() => void handleAccept(false)}
+                  >
+                    <IconDownload aria-hidden="true" className="w-4 h-4" />
+                    <span>{t("mini.startDownload")}</span>
+                  </Button>
+                </Tooltip>
               </div>
             </footer>
           </div>
@@ -1270,14 +1278,16 @@ function MiniProgressView({
 
       <footer className="shrink-0 flex items-center justify-between gap-gutter-sm pt-gutter-xs pb-1">
         <div className="flex items-center gap-gutter-xs">
-          <Button
-            variant="secondary"
-            size="sm"
-            className="h-8 px-3 py-0 whitespace-nowrap"
-            onPress={onCancelTransfer}
-          >
-            <span>{t("mini.cancelTransfer")}</span>
-          </Button>
+          <Tooltip content={t("mini.cancelTransfer")} placement="top">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="h-8 px-3 py-0 whitespace-nowrap"
+              onPress={onCancelTransfer}
+            >
+              <span>{t("mini.cancelTransfer")}</span>
+            </Button>
+          </Tooltip>
           <PopoverTrigger>
             <Tooltip content={t("mini.speedLimitAction")} placement="top">
               <Button
@@ -1346,25 +1356,29 @@ function MiniProgressView({
             </Button>
           </Tooltip>
           {isPaused || isFailed ? (
-            <Button
-              variant="primary"
-              size="sm"
-              className="h-8 px-3 py-0 whitespace-nowrap"
-              onPress={onResume}
-            >
-              <IconPlayArrow aria-hidden="true" className="w-4 h-4" />
-              <span>{t("downloads.menu.resume")}</span>
-            </Button>
+            <Tooltip content={t("downloads.menu.resume")} placement="top">
+              <Button
+                variant="primary"
+                size="sm"
+                className="h-8 px-3 py-0 whitespace-nowrap"
+                onPress={onResume}
+              >
+                <IconPlayArrow aria-hidden="true" className="w-4 h-4" />
+                <span>{t("downloads.menu.resume")}</span>
+              </Button>
+            </Tooltip>
           ) : (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="h-8 px-3 py-0 whitespace-nowrap"
-              onPress={onPause}
-            >
-              <IconPauseOutline aria-hidden="true" className="w-4 h-4" />
-              <span>{t("downloads.menu.pause")}</span>
-            </Button>
+            <Tooltip content={t("downloads.menu.pause")} placement="top">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="h-8 px-3 py-0 whitespace-nowrap"
+                onPress={onPause}
+              >
+                <IconPauseOutline aria-hidden="true" className="w-4 h-4" />
+                <span>{t("downloads.menu.pause")}</span>
+              </Button>
+            </Tooltip>
           )}
         </div>
       </footer>

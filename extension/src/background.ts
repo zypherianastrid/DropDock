@@ -585,6 +585,21 @@ export function registerExtensionListeners(): void {
         sendResponse(await readState());
         return;
       }
+      if (message.type === "enqueue_video_url") {
+        const ok = await forwardBrowserDownload(
+          {
+            url: message.url,
+            filename: message.title ?? null,
+            referer: message.url,
+            mimeType: "video/mp4",
+            fileSize: null,
+          },
+          true,
+          "floating-video-button",
+        );
+        sendResponse({ ok });
+        return;
+      }
       sendResponse(await readState());
     })();
     return true;

@@ -138,6 +138,15 @@ pub fn restore_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         crate::ipc::ensure_initial_maximize(&win);
+        if !win.is_maximized().unwrap_or(false)
+            && let Ok(sz) = win.inner_size()
+            && (sz.width < 960 || sz.height < 600)
+        {
+            let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                1232.0, 760.0,
+            )));
+            let _ = win.center();
+        }
         let _ = win.show();
         let _ = win.set_focus();
     }
@@ -231,8 +240,10 @@ pub fn init_system_tray(app: &AppHandle) -> tauri::Result<()> {
                         let _ = app.run_on_main_thread(move || {
                             let main_visible = app_for_main
                                 .get_webview_window("main")
-                                .and_then(|w| w.is_visible().ok())
-                                .unwrap_or(false);
+                                .is_some_and(|w| {
+                                    w.is_visible().unwrap_or(false)
+                                        && !w.is_minimized().unwrap_or(false)
+                                });
                             let mini_present = app_for_main
                                 .get_webview_window(crate::mini_window::MINI_WINDOW_LABEL)
                                 .is_some_and(|w| {

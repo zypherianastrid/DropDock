@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Tooltip as AriaTooltip, TooltipTrigger } from "react-aria-components";
 import { Kbd } from "./Kbd";
 
@@ -14,12 +14,49 @@ export function Tooltip({
   children,
   content,
   shortcut,
-  delay = 400,
+  delay = 100,
   placement = "top",
 }: TooltipProps) {
+  const [open, setOpen] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  const clearTimer = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  useEffect(() => clearTimer, []);
+
+  const scheduleOpen = () => {
+    clearTimer();
+    if (delay <= 0) {
+      setOpen(true);
+      return;
+    }
+    timerRef.current = window.setTimeout(() => {
+      setOpen(true);
+    }, delay);
+  };
+
+  const closeNow = () => {
+    clearTimer();
+    setOpen(false);
+  };
+
   return (
-    <TooltipTrigger delay={delay}>
-      {children}
+    <TooltipTrigger isOpen={open} onOpenChange={setOpen} delay={delay}>
+      <span
+        className="inline-flex shrink-0"
+        onPointerEnter={scheduleOpen}
+        onPointerLeave={closeNow}
+        onPointerDown={closeNow}
+        onFocus={scheduleOpen}
+        onBlur={closeNow}
+      >
+        {children}
+      </span>
       <AriaTooltip
         placement={placement}
         offset={6}

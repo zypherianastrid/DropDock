@@ -1,17 +1,27 @@
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use engine::{
     AppSettings, ArchiveVerifyReport, CacheStats, Category, ChecksumAlgorithm, ChecksumReport,
-    CreateLibraryInput, DbHandle, DownloadHistoryItem, DownloadItem, DownloadManager,
-    DownloadStatus, EngineSnapshot, EnqueueDownloadInput, EnqueueTorrentInput, GrabPageResult,
-    HistoryExportFormat, Library, PowerCountdownState, ProbeMetadata, ProbeTorrentInput,
-    RequestHeaders, RoutingDecision, RoutingRule, SegmentItem, TorrentFileEntry,
+    CreateLibraryInput, DbHandle, DeviceRegistry, DiscoveredDevice, DownloadHistoryItem,
+    DownloadItem, DownloadManager, DownloadStatus, EngineSnapshot, EnqueueDownloadInput,
+    EnqueueTorrentInput, GoogleDriveResolved, GrabPageResult, HandoverRecord, HistoryExportFormat,
+    GalleryProbeResult, GalleryToolsStatus, Library, MediaDownloadInput, MediaProbeResult,
+    MediaToolsStatus, PairedDevice, PairingChallenge, PowerCountdownState, ProbeMetadata,
+    ProbeTorrentInput, ProxyOverride, RemoteServerConfig, RemoteServerStatus, RequestHeaders,
+    RoutingDecision, RoutingRule, RssFeedEntry, SegmentItem, TorrentFileEntry, TorrentRssFeed,
+    DownloadPreviewInfo, detect_gallery_dl as engine_detect_gallery_dl,
+    detect_media_tools as engine_detect_media_tools,
+    probe_image_gallery_url as engine_probe_image_gallery_url,
+    probe_media_url as engine_probe_media_url,
     TorrentLiveStats, TorrentProbeMetadata, UpdateLibraryInput, category_subfolder_name,
     clear_temp_cache, export_history_items, export_rules_json, extract_downloadable_urls,
     get_cache_stats, import_rules_json, is_torrent_source, remember_extension_rule,
-    remember_path_rule, resolve_routing_target,
+    remember_path_rule, resolve_google_drive_url as engine_resolve_google_drive_url,
+    resolve_routing_target, start_remote_server, discover_lan_devices as engine_discover_lan_devices,
+    send_url_to_device_auto as engine_send_url_to_device,
+    handover_file_to_device_auto as engine_handover_file_to_device,
 };
 use serde::Serialize;
 use specta::Type;
@@ -76,6 +86,8 @@ pub struct AppState {
     pub last_mini_download_id: Mutex<Option<String>>,
     pub pending_cli_urls: Mutex<Vec<String>>,
     pub last_update_status: Mutex<Option<crate::updater::UpdateCheckStatus>>,
+    pub devices: Arc<DeviceRegistry>,
+    pub remote_status: Mutex<Option<RemoteServerStatus>>,
     snapshot_channels: Mutex<Vec<Channel<EngineSnapshot>>>,
     last_snapshot_emit_ms: AtomicI64,
     app_handle: Mutex<Option<tauri::AppHandle>>,
@@ -104,6 +116,8 @@ impl AppState {
             last_mini_download_id: Mutex::new(None),
             pending_cli_urls: Mutex::new(Vec::new()),
             last_update_status: Mutex::new(None),
+            devices: Arc::new(DeviceRegistry::new()),
+            remote_status: Mutex::new(None),
             snapshot_channels: Mutex::new(Vec::new()),
             last_snapshot_emit_ms: AtomicI64::new(0),
             app_handle: Mutex::new(None),
@@ -580,6 +594,11 @@ pub async fn grab_page_links(
         .grab_page_links(&url, depth, max_pages)
         .await
         .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn resolve_google_drive_url(url: String) -> Option<GoogleDriveResolved> {
+    engine_resolve_google_drive_url(&url)
 }
 
 #[tauri::command]
@@ -1086,6 +1105,144 @@ pub async fn refresh_download_url(
 }
 
 #[tauri::command]
+pub async fn update_download_proxy(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    proxy_override: Option<ProxyOverride>,
+) -> Result<DownloadItem, String> {
+    let item = state
+        .manager
+        .update_download_proxy(&id, proxy_override)
+        .await
+        .map_err(|err| err.to_string())?;
+    state.publish_snapshot();
+    Ok(item)
+}
+
+#[tauri::command]
+pub async fn update_download_mirrors(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    mirror_urls: Vec<String>,
+) -> Result<DownloadItem, String> {
+    let item = state
+        .manager
+        .update_download_mirrors(&id, mirror_urls)
+        .await
+        .map_err(|err| err.to_string())?;
+    state.publish_snapshot();
+    Ok(item)
+}
+
+#[tauri::command]
+pub async fn update_download_browser_mode(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    browser_mode: bool,
+) -> Result<DownloadItem, String> {
+    let item = state
+        .manager
+        .update_download_browser_mode(&id, browser_mode)
+        .await
+        .map_err(|err| err.to_string())?;
+    state.publish_snapshot();
+    Ok(item)
+}
+
+#[tauri::command]
+pub fn detect_gallery_dl() -> GalleryToolsStatus {
+    engine_detect_gallery_dl()
+}
+
+#[tauri::command]
+pub async fn probe_image_gallery_url(
+    url: String,
+    use_gallery_dl: bool,
+    cookies_from_browser: Option<String>,
+) -> Result<GalleryProbeResult, String> {
+    engine_probe_image_gallery_url(&url, use_gallery_dl, cookies_from_browser.as_deref())
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn detect_media_tools() -> MediaToolsStatus {
+    engine_detect_media_tools()
+}
+
+#[tauri::command]
+pub async fn probe_media_url(
+    url: String,
+    cookies_from_browser: Option<String>,
+) -> Result<MediaProbeResult, String> {
+    engine_probe_media_url(&url, cookies_from_browser.as_deref())
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn start_media_download(
+    state: tauri::State<'_, AppState>,
+    input: MediaDownloadInput,
+) -> Result<DownloadItem, String> {
+    let item = state
+        .manager
+        .start_media_download(input)
+        .await
+        .map_err(|err| err.to_string())?;
+    state.publish_snapshot();
+    Ok(item)
+}
+
+#[tauri::command]
+pub fn get_download_preview_info(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<DownloadPreviewInfo, String> {
+    state
+        .manager
+        .get_download_preview_info(&id)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn preview_rss_feed(
+    state: tauri::State<'_, AppState>,
+    feed: TorrentRssFeed,
+) -> Result<Vec<RssFeedEntry>, String> {
+    state
+        .manager
+        .preview_rss_feed(feed)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn sync_rss_feeds(state: tauri::State<'_, AppState>) -> Result<u32, String> {
+    state
+        .manager
+        .sync_rss_feeds()
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn start_torrent_via_debrid(
+    state: tauri::State<'_, AppState>,
+    library_id: String,
+    magnet_url: String,
+    save_dir: String,
+) -> Result<Vec<DownloadItem>, String> {
+    let items = state
+        .manager
+        .start_torrent_via_debrid(library_id, magnet_url, save_dir)
+        .await
+        .map_err(|err| err.to_string())?;
+    state.publish_snapshot();
+    Ok(items)
+}
+
+#[tauri::command]
 pub async fn update_download_destination(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -1393,6 +1550,119 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<bool, String> {
     crate::updater::download_and_install_internal(&app).await
 }
 
+#[tauri::command]
+pub async fn start_remote_control_server(
+    state: tauri::State<'_, AppState>,
+    port: u16,
+    use_https: bool,
+    pkcs12_path: Option<String>,
+    pkcs12_password: Option<String>,
+    auth_token: Option<String>,
+    device_name: Option<String>,
+) -> Result<RemoteServerStatus, String> {
+    if let Ok(guard) = state.remote_status.lock()
+        && let Some(existing) = guard.as_ref()
+    {
+        return Ok(existing.clone());
+    }
+    let mgr = Arc::new(state.manager.clone());
+    let db = state.db.clone();
+    let devices = state.devices.clone();
+    let handover_dir = state.default_downloads_dir.join("Handovers");
+    let cfg = RemoteServerConfig {
+        bind_addr: "0.0.0.0".to_owned(),
+        port,
+        ws_port: Some(port.saturating_add(1)),
+        auth_token,
+        use_https,
+        pkcs12_path: pkcs12_path.filter(|s| !s.trim().is_empty()).map(PathBuf::from),
+        pkcs12_password,
+        device_name: device_name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "DropDock-PC".to_owned()),
+        handover_dir,
+    };
+    let status = state
+        ._engine_runtime
+        .spawn(async move { start_remote_server(mgr, db, devices, cfg).await })
+        .await
+        .map_err(|e| format!("remote server task panicked: {e}"))??;
+    if let Ok(mut guard) = state.remote_status.lock() {
+        *guard = Some(status.clone());
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn get_remote_server_status(state: tauri::State<'_, AppState>) -> Option<RemoteServerStatus> {
+    state
+        .remote_status
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
+
+#[tauri::command]
+pub async fn generate_device_pairing_code(
+    state: tauri::State<'_, AppState>,
+    device_name: Option<String>,
+) -> Result<PairingChallenge, String> {
+    let (port, use_https) = state
+        .remote_status
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|s| (s.port, s.use_https)))
+        .unwrap_or((6800, false));
+    let host = device_name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "DropDock-PC".to_owned());
+    Ok(state
+        .devices
+        .generate_pairing_code(host, port, use_https)
+        .await)
+}
+
+#[tauri::command]
+pub async fn list_paired_devices(state: tauri::State<'_, AppState>) -> Result<Vec<PairedDevice>, String> {
+    Ok(state.devices.list_paired_devices().await)
+}
+
+#[tauri::command]
+pub async fn discover_lan_devices() -> Result<Vec<DiscoveredDevice>, String> {
+    Ok(engine_discover_lan_devices(600).await)
+}
+
+#[tauri::command]
+pub async fn send_url_to_device(
+    state: tauri::State<'_, AppState>,
+    device_id: String,
+    url: String,
+    filename: Option<String>,
+) -> Result<(), String> {
+    let dev = state
+        .devices
+        .get_paired_device(&device_id)
+        .await
+        .ok_or_else(|| format!("Paired device {device_id} not found"))?;
+    engine_send_url_to_device(&dev, &url, filename.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn handover_file_to_device(
+    state: tauri::State<'_, AppState>,
+    device_id: String,
+    file_path: String,
+) -> Result<HandoverRecord, String> {
+    let dev = state
+        .devices
+        .get_paired_device(&device_id)
+        .await
+        .ok_or_else(|| format!("Paired device {device_id} not found"))?;
+    engine_handover_file_to_device(&dev, Path::new(&file_path))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Builds the typed Tauri Specta IPC builder containing all registered backend commands.
 pub fn build_specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -1430,6 +1700,7 @@ pub fn build_specta_builder() -> Builder<tauri::Wry> {
             reset_settings,
             probe_download_url,
             grab_page_links,
+            resolve_google_drive_url,
             pick_torrent_file,
             probe_torrent,
             is_torrent_source_url,
@@ -1466,6 +1737,18 @@ pub fn build_specta_builder() -> Builder<tauri::Wry> {
             clear_completed_downloads,
             redownload_item,
             refresh_download_url,
+            update_download_proxy,
+            update_download_mirrors,
+            update_download_browser_mode,
+            detect_gallery_dl,
+            probe_image_gallery_url,
+            detect_media_tools,
+            probe_media_url,
+            start_media_download,
+            get_download_preview_info,
+            preview_rss_feed,
+            sync_rss_feeds,
+            start_torrent_via_debrid,
             open_download_file,
             open_download_folder,
             list_rules,
@@ -1483,6 +1766,13 @@ pub fn build_specta_builder() -> Builder<tauri::Wry> {
             check_for_updates,
             get_last_update_status,
             install_update,
+            start_remote_control_server,
+            get_remote_server_status,
+            generate_device_pairing_code,
+            list_paired_devices,
+            discover_lan_devices,
+            send_url_to_device,
+            handover_file_to_device,
         ])
 }
 

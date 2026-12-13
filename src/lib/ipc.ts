@@ -21,25 +21,40 @@ import {
   type DownloadDetail_Serialize,
   type DownloadHistoryItem_Serialize,
   type DownloadItem_Serialize,
+  type DownloadPreviewInfo,
   type EngineSnapshot_Serialize,
   type EnqueueDownloadInput_Deserialize,
   type EnqueueTorrentInput_Deserialize,
+  type GalleryProbeResult,
+  type GalleryToolsStatus,
+  type DiscoveredDevice,
+  type GoogleDriveResolved,
   type GrabPageResult_Serialize,
+  type HandoverRecord,
+  type PairedDevice,
+  type PairingChallenge,
+  type RemoteServerStatus,
   type HistoryExportFormat,
   type InstallBrowserExtensionResult_Serialize,
   type Library,
+  type MediaDownloadInput,
+  type MediaProbeResult,
+  type MediaToolsStatus,
   type MiniWindowState_Serialize,
   type NativeMessagingStatus,
   type ProbeMetadata_Serialize,
   type ProbeTorrentInput_Deserialize,
+  type ProxyOverride,
   type RequestHeaders_Deserialize,
   type RoutingDecision_Serialize,
   type RoutingRule_Deserialize,
   type RoutingRule_Serialize,
+  type RssFeedEntry,
   type SegmentItem_Serialize,
   type TorrentFileEntry,
   type TorrentLiveStats,
   type TorrentProbeMetadata,
+  type TorrentRssFeed,
   type UpdateCheckStatus_Serialize,
   type UpdateLibraryInput,
 } from "./bindings";
@@ -260,6 +275,8 @@ function baseDefaultPreviewSettings(): AppSettings_Serialize {
     proxyPort: 8080,
     proxyUsername: null,
     proxyPassword: null,
+    browserMode: false,
+    siteNetworkRules: [],
     scheduleWindowEnabled: true,
     scheduleStartTime: "00:00",
     scheduleStopTime: "06:00",
@@ -274,6 +291,15 @@ function baseDefaultPreviewSettings(): AppSettings_Serialize {
     torrentUploadLimitKbps: null,
     autoExtractArchives: false,
     autoScanDefender: false,
+    torrentRssFeeds: [],
+    torrentSequentialDefault: false,
+    torrentCustomTrackers: [],
+    torrentUsePublicTrackers: true,
+    torrentIpBlocklist: [],
+    torrentSeedRatioLimitPercent: null,
+    torrentPauseOnMetered: true,
+    debridProvider: "none",
+    debridApiKey: null,
   };
 }
 
@@ -742,6 +768,34 @@ export async function ipcScheduleDownload(
   return updated;
 }
 
+export async function ipcResolveGoogleDriveUrl(
+  url: string,
+): Promise<GoogleDriveResolved | null> {
+  if (isTauriRuntime()) {
+    return commands.resolveGoogleDriveUrl(url);
+  }
+  try {
+    const parsed = new URL(url.trim());
+    if (
+      parsed.hostname !== "drive.google.com" &&
+      parsed.hostname !== "docs.google.com" &&
+      parsed.hostname !== "drive.usercontent.google.com"
+    ) {
+      return null;
+    }
+    const match = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+    const fileId = match?.[1] ?? parsed.searchParams.get("id")?.trim();
+    if (!fileId) return null;
+    return {
+      fileId,
+      directUrl: `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`,
+      filename: null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function ipcGrabPageLinks(
   url: string,
   depth = 1,
@@ -750,7 +804,7 @@ export async function ipcGrabPageLinks(
   if (isTauriRuntime()) {
     return commands.grabPageLinks(url, depth, maxPages);
   }
-  const normalized = /^https?:\/\//i.test(url.trim())
+  const normalized = /^(https?|ftps?):\/\//i.test(url.trim())
     ? url.trim()
     : `https://${url.trim()}`;
   const parsed = new URL(normalized);
@@ -761,7 +815,7 @@ export async function ipcGrabPageLinks(
     links: [
       {
         url: new URL(
-          "downloads/dropdock-installer-win64.exe",
+          "releases/v1.3.1/dropdock-installer-win64.exe",
           normalized,
         ).toString(),
         filename: "dropdock-installer-win64.exe",
@@ -771,6 +825,9 @@ export async function ipcGrabPageLinks(
         label: "Windows x64 Installer",
         pageUrl: normalized,
         isDirectFile: true,
+        relativePath: "releases/v1.3.1/dropdock-installer-win64.exe",
+        packageName: "DropDock v1.3.1",
+        expectedSha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       },
       {
         url: new URL(
@@ -784,10 +841,13 @@ export async function ipcGrabPageLinks(
         label: "Release Assets Archive",
         pageUrl: normalized,
         isDirectFile: true,
+        relativePath: "releases/v1.3.1/release-assets-bundle.zip",
+        packageName: "DropDock v1.3.1",
+        expectedSha256: "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
       },
       {
         url: new URL(
-          "downloads/walkthrough-demo-1080p.mp4",
+          "media/walkthrough-demo-1080p.mp4",
           normalized,
         ).toString(),
         filename: "walkthrough-demo-1080p.mp4",
@@ -797,7 +857,26 @@ export async function ipcGrabPageLinks(
         label: "Walkthrough Demo Video",
         pageUrl: normalized,
         isDirectFile: true,
+        relativePath: "media/walkthrough-demo-1080p.mp4",
+        packageName: "Media Pack",
+        expectedSha256: null,
       },
+      ...(typeof window !== "undefined" &&
+      window.localStorage?.getItem("dropdock_preview_expand") === "1"
+        ? Array.from({ length: 12 }, (_, idx) => ({
+            url: new URL(`downloads/pack-part-${idx + 1}.bin`, normalized).toString(),
+            filename: `pack-part-${idx + 1}.bin`,
+            extension: "bin",
+            category: "others" as const,
+            sourceKind: "link" as const,
+            label: `Archive Part ${idx + 1}`,
+            pageUrl: normalized,
+            isDirectFile: true,
+            relativePath: `releases/parts/pack-part-${idx + 1}.bin`,
+            packageName: "Split Archive Parts",
+            expectedSha256: null,
+          }))
+        : []),
     ],
     warnings: [],
   };
@@ -1006,6 +1085,386 @@ export async function ipcRedownloadItem(
   return cloned;
 }
 
+export async function ipcUpdateDownloadProxy(
+  id: string,
+  proxyOverride: ProxyOverride | null,
+): Promise<DownloadItem_Serialize> {
+  if (isTauriRuntime()) {
+    return commands.updateDownloadProxy(id, proxyOverride);
+  }
+  const state = readPreviewState();
+  const idx = state.downloads.findIndex((d) => d.id === id);
+  if (idx === -1) throw new Error("Download not found");
+  const existing = state.downloads[idx];
+  if (!existing) throw new Error("Download not found");
+  const updated: DownloadItem_Serialize = {
+    ...existing,
+    proxyOverride,
+    updatedAt: Date.now(),
+  };
+  state.downloads[idx] = updated;
+  writePreviewState(state);
+  return updated;
+}
+
+export async function ipcUpdateDownloadMirrors(
+  id: string,
+  mirrorUrls: string[],
+): Promise<DownloadItem_Serialize> {
+  if (isTauriRuntime()) {
+    return commands.updateDownloadMirrors(id, mirrorUrls);
+  }
+  const state = readPreviewState();
+  const idx = state.downloads.findIndex((d) => d.id === id);
+  if (idx === -1) throw new Error("Download not found");
+  const existing = state.downloads[idx];
+  if (!existing) throw new Error("Download not found");
+  const updated: DownloadItem_Serialize = {
+    ...existing,
+    mirrorUrls: mirrorUrls.map((u) => u.trim()).filter(Boolean),
+    updatedAt: Date.now(),
+  };
+  state.downloads[idx] = updated;
+  writePreviewState(state);
+  return updated;
+}
+
+export async function ipcUpdateDownloadBrowserMode(
+  id: string,
+  browserMode: boolean,
+): Promise<DownloadItem_Serialize> {
+  if (isTauriRuntime()) {
+    return commands.updateDownloadBrowserMode(id, browserMode);
+  }
+  const state = readPreviewState();
+  const idx = state.downloads.findIndex((d) => d.id === id);
+  if (idx === -1) throw new Error("Download not found");
+  const existing = state.downloads[idx];
+  if (!existing) throw new Error("Download not found");
+  const updated: DownloadItem_Serialize = {
+    ...existing,
+    browserMode,
+    updatedAt: Date.now(),
+  };
+  state.downloads[idx] = updated;
+  writePreviewState(state);
+  return updated;
+}
+
+export async function ipcDetectGalleryDl(): Promise<GalleryToolsStatus> {
+  if (isTauriRuntime()) {
+    return commands.detectGalleryDl();
+  }
+  return {
+    galleryDlAvailable: true,
+    galleryDlPath: "gallery-dl",
+  };
+}
+
+export async function ipcProbeImageGalleryUrl(
+  url: string,
+  useGalleryDl = true,
+  cookiesFromBrowser: string | null = null,
+): Promise<GalleryProbeResult> {
+  if (isTauriRuntime()) {
+    return commands.probeImageGalleryUrl(url, useGalleryDl, cookiesFromBrowser);
+  }
+  const trimmed = url.trim();
+  const lower = trimmed.toLowerCase();
+  const provider = lower.includes("flickr")
+    ? "flickr"
+    : lower.includes("imgur")
+      ? "imgur"
+      : lower.includes("deviantart")
+        ? "deviantart"
+        : "web";
+  return {
+    rootUrl: trimmed,
+    provider,
+    usedGalleryDl: useGalleryDl,
+    images: [
+      {
+        url: "https://images.example.org/gallery/landscape-4k.jpg",
+        filename: "landscape-4k.jpg",
+        imageType: "jpg",
+        width: 3840,
+        height: 2160,
+        sizeBytes: 2_621_440,
+        title: "4K Landscape Photo",
+        source: useGalleryDl ? "gallery-dl" : "html-highres",
+      },
+      {
+        url: "https://images.example.org/gallery/artwork-hd.png",
+        filename: "artwork-hd.png",
+        imageType: "png",
+        width: 1920,
+        height: 1080,
+        sizeBytes: 1_258_291,
+        title: "HD Artwork",
+        source: useGalleryDl ? "gallery-dl" : "html-highres",
+      },
+      {
+        url: "https://images.example.org/gallery/icon-preview.webp",
+        filename: "icon-preview.webp",
+        imageType: "webp",
+        width: 480,
+        height: 360,
+        sizeBytes: 45_000,
+        title: "Small WebP Thumbnail",
+        source: "html-highres",
+      },
+    ],
+    warnings: [],
+  };
+}
+
+export async function ipcDetectMediaTools(): Promise<MediaToolsStatus> {
+  if (isTauriRuntime()) {
+    return commands.detectMediaTools();
+  }
+  return {
+    ytDlpAvailable: true,
+    ytDlpPath: "yt-dlp",
+    ffmpegAvailable: true,
+    ffmpegPath: "ffmpeg",
+  };
+}
+
+export async function ipcProbeMediaUrl(
+  url: string,
+  cookiesFromBrowser: string | null = null,
+): Promise<MediaProbeResult> {
+  if (isTauriRuntime()) {
+    return commands.probeMediaUrl(url, cookiesFromBrowser);
+  }
+  const trimmed = url.trim();
+  const isPlaylist = trimmed.includes("playlist") || trimmed.includes("list=");
+  const isChannel =
+    trimmed.includes("/@") ||
+    trimmed.includes("/channel/") ||
+    trimmed.includes("/videos");
+  return {
+    url: trimmed,
+    title: isChannel
+      ? "Preview Channel Videos"
+      : isPlaylist
+        ? "Preview YouTube Playlist"
+        : "Preview Web Video",
+    extractor: "Youtube",
+    isPlaylist: isPlaylist || isChannel,
+    isChannel,
+    durationSecs: 245,
+    thumbnail: null,
+    formats: [
+      {
+        formatId: "137",
+        label: "1080p60 · MP4 (Video)",
+        ext: "mp4",
+        height: 1080,
+        fps: 60,
+        hasVideo: true,
+        hasAudio: false,
+        filesizeBytes: 52_428_800,
+      },
+      {
+        formatId: "22",
+        label: "720p · MP4 (Video+Audio)",
+        ext: "mp4",
+        height: 720,
+        fps: 30,
+        hasVideo: true,
+        hasAudio: true,
+        filesizeBytes: 26_214_400,
+      },
+      {
+        formatId: "251",
+        label: "160kbps · WEBM (Audio)",
+        ext: "webm",
+        height: null,
+        fps: null,
+        hasVideo: false,
+        hasAudio: true,
+        filesizeBytes: 4_194_304,
+      },
+    ],
+    subtitleLangs: ["en", "id"],
+    entries:
+      isPlaylist || isChannel
+        ? [
+            {
+              index: 1,
+              id: "vid1",
+              title: "Episode 1 — Introduction",
+              url: "https://www.youtube.com/watch?v=vid1",
+              durationSecs: 180,
+            },
+            {
+              index: 2,
+              id: "vid2",
+              title: "Episode 2 — Deep Dive",
+              url: "https://www.youtube.com/watch?v=vid2",
+              durationSecs: 310,
+            },
+          ]
+        : [],
+  };
+}
+
+export async function ipcStartMediaDownload(
+  input: MediaDownloadInput,
+): Promise<DownloadItem_Serialize> {
+  if (isTauriRuntime()) {
+    return commands.startMediaDownload(input);
+  }
+  const state = readPreviewState();
+  const now = Date.now();
+  const ext = input.audioOnly
+    ? input.audioFormat === "original"
+      ? "m4a"
+      : input.audioFormat
+    : "mp4";
+  const baseName = input.titleOverride?.trim() || `media-${now}`;
+  const filename = baseName.toLowerCase().endsWith(`.${ext}`)
+    ? baseName
+    : `${baseName}.${ext}`;
+  const created: DownloadItem_Serialize = {
+    id: `media-${now}`,
+    libraryId: input.libraryId,
+    url: input.url,
+    finalUrl: input.url,
+    filename,
+    savePath: `${input.saveDir}\\${filename}`,
+    tempPath: `${input.saveDir}\\${filename}.part`,
+    category: "media",
+    status: input.startPaused ? "paused" : "downloading",
+    totalBytes: 100,
+    downloadedBytes: 25,
+    speedBytesPerSec: 0,
+    resumable: false,
+    etag: null,
+    lastModified: null,
+    mimeType: null,
+    referrer: null,
+    userAgent: null,
+    headersJson: "{}",
+    expectedSha256: null,
+    verifiedHash: null,
+    integrityStatus: "none",
+    errorMessage: null,
+    priority: 0,
+    maxConnections: 1,
+    scheduledFor: null,
+    completedAt: null,
+    createdAt: now,
+    updatedAt: now,
+    sourceKind: "http",
+    torrentInfoHash: null,
+    torrentFilesJson: null,
+    mirrorUrls: [],
+    proxyOverride: null,
+    browserMode: true,
+  };
+  state.downloads = [created, ...state.downloads];
+  writePreviewState(state);
+  return created;
+}
+
+export async function ipcPreviewRssFeed(
+  feed: TorrentRssFeed,
+): Promise<RssFeedEntry[]> {
+  if (isTauriRuntime()) {
+    return commands.previewRssFeed(feed);
+  }
+  return [
+    {
+      guid: "rss-1",
+      title: "Ubuntu 24.04.1 LTS x64 Desktop",
+      link: feed.url,
+      torrentUrl: "magnet:?xt=urn:btih:1111111111111111111111111111111111111111",
+      sizeBytes: 5_368_709_120,
+      publishedAt: new Date().toISOString(),
+      matchedFilter: true,
+    },
+  ];
+}
+
+export async function ipcSyncRssFeeds(): Promise<number> {
+  if (isTauriRuntime()) {
+    return commands.syncRssFeeds();
+  }
+  return 0;
+}
+
+export async function ipcStartTorrentViaDebrid(
+  libraryId: string,
+  magnetUrl: string,
+  saveDir: string,
+): Promise<DownloadItem_Serialize[]> {
+  if (isTauriRuntime()) {
+    return commands.startTorrentViaDebrid(libraryId, magnetUrl, saveDir);
+  }
+  const state = readPreviewState();
+  const now = Date.now();
+  const created: DownloadItem_Serialize = {
+    id: `debrid-${now}`,
+    libraryId,
+    url: magnetUrl,
+    finalUrl: "https://debrid.example.org/direct/ubuntu.iso",
+    filename: "debrid-transfer.iso",
+    savePath: `${saveDir}\\debrid-transfer.iso`,
+    tempPath: null,
+    category: "others",
+    status: "downloading",
+    totalBytes: 1_048_576_000,
+    downloadedBytes: 0,
+    speedBytesPerSec: 0,
+    resumable: true,
+    etag: null,
+    lastModified: null,
+    mimeType: null,
+    referrer: null,
+    userAgent: null,
+    headersJson: "{}",
+    expectedSha256: null,
+    verifiedHash: null,
+    integrityStatus: "none",
+    errorMessage: null,
+    priority: 0,
+    maxConnections: 8,
+    scheduledFor: null,
+    completedAt: null,
+    createdAt: now,
+    updatedAt: now,
+    sourceKind: "http",
+    torrentInfoHash: null,
+    torrentFilesJson: null,
+    mirrorUrls: [],
+    proxyOverride: null,
+    browserMode: false,
+  };
+  state.downloads = [created, ...state.downloads];
+  writePreviewState(state);
+  return [created];
+}
+
+export async function ipcGetDownloadPreviewInfo(
+  id: string,
+): Promise<DownloadPreviewInfo> {
+  if (isTauriRuntime()) {
+    return commands.getDownloadPreviewInfo(id);
+  }
+  const state = readPreviewState();
+  const item = state.downloads.find((d) => d.id === id);
+  if (!item) throw new Error("Download not found");
+  return {
+    path: item.tempPath ?? item.savePath,
+    isPartial: item.status !== "completed",
+    downloadedBytes: item.downloadedBytes,
+    totalBytes: item.totalBytes ?? null,
+    mimeHint: "video/mp4",
+  };
+}
+
 export async function ipcRefreshDownloadUrl(
   id: string,
   newUrl: string,
@@ -1020,8 +1479,13 @@ export async function ipcRefreshDownloadUrl(
   } catch {
     throw new Error("Enter a valid http:// or https:// URL");
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("Only http:// and https:// URLs are supported");
+  if (
+    parsed.protocol !== "http:" &&
+    parsed.protocol !== "https:" &&
+    parsed.protocol !== "ftp:" &&
+    parsed.protocol !== "ftps:"
+  ) {
+    throw new Error("Only http://, https://, ftp://, and ftps:// URLs are supported");
   }
   const state = readPreviewState();
   const idx = state.downloads.findIndex((d) => d.id === id);
@@ -2346,4 +2810,123 @@ export async function ipcSaveTextExportFile(
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return defaultFilename;
+}
+
+export async function ipcStartRemoteControlServer(
+  port = 6800,
+  useHttps = false,
+  pkcs12Path: string | null = null,
+  pkcs12Password: string | null = null,
+  authToken: string | null = null,
+  deviceName: string | null = null,
+): Promise<RemoteServerStatus> {
+  if (isTauriRuntime()) {
+    return commands.startRemoteControlServer(
+      port,
+      useHttps,
+      pkcs12Path,
+      pkcs12Password,
+      authToken,
+      deviceName,
+    );
+  }
+  const scheme = useHttps ? "https" : "http";
+  const wsScheme = useHttps ? "wss" : "ws";
+  const name = deviceName?.trim() || "DropDock-PC";
+  return {
+    running: true,
+    bindAddr: "0.0.0.0",
+    port,
+    wsPort: port + 1,
+    useHttps,
+    deviceName: name,
+    remoteUiUrl: `${scheme}://127.0.0.1:${port}/remote`,
+    jsonRpcUrl: `${scheme}://127.0.0.1:${port}/jsonrpc`,
+    wsRpcUrl: `${wsScheme}://127.0.0.1:${port + 1}/ws`,
+    mcpUrl: `${scheme}://127.0.0.1:${port}/mcp`,
+  };
+}
+
+export async function ipcGetRemoteServerStatus(): Promise<RemoteServerStatus | null> {
+  if (isTauriRuntime()) {
+    return commands.getRemoteServerStatus();
+  }
+  return null;
+}
+
+export async function ipcGenerateDevicePairingCode(
+  deviceName: string | null = null,
+): Promise<PairingChallenge> {
+  if (isTauriRuntime()) {
+    return commands.generateDevicePairingCode(deviceName);
+  }
+  return {
+    code: "482910",
+    expiresAt: Math.floor(Date.now() / 1000) + 300,
+    hostName: deviceName?.trim() || "DropDock-PC",
+    port: 6800,
+    useHttps: false,
+  };
+}
+
+export async function ipcListPairedDevices(): Promise<PairedDevice[]> {
+  if (isTauriRuntime()) {
+    return commands.listPairedDevices();
+  }
+  return [
+    {
+      id: "preview-pixel-9",
+      name: "Pixel 9 Pro",
+      host: "192.168.1.42",
+      port: 6800,
+      useHttps: false,
+      token: "preview-token",
+      lastSeenAt: Math.floor(Date.now() / 1000),
+      platform: "android",
+    },
+  ];
+}
+
+export async function ipcDiscoverLanDevices(): Promise<DiscoveredDevice[]> {
+  if (isTauriRuntime()) {
+    return commands.discoverLanDevices();
+  }
+  return [
+    {
+      name: "Workstation-LAN",
+      host: "192.168.1.24",
+      port: 6800,
+      useHttps: false,
+      version: "1.3.1",
+      platform: "windows",
+    },
+  ];
+}
+
+export async function ipcSendUrlToDevice(
+  deviceId: string,
+  url: string,
+  filename: string | null = null,
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await commands.sendUrlToDevice(deviceId, url, filename);
+  }
+}
+
+export async function ipcHandoverFileToDevice(
+  deviceId: string,
+  filePath: string,
+): Promise<HandoverRecord> {
+  if (isTauriRuntime()) {
+    return commands.handoverFileToDevice(deviceId, filePath);
+  }
+  return {
+    id: "preview-handover-1",
+    filename: filePath.split(/[\\/]/).pop() || "handover.bin",
+    sizeBytes: 1024,
+    sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    savedPath: filePath,
+    fromDevice: "DropDock-PC",
+    receivedAt: Math.floor(Date.now() / 1000),
+  };
 }

@@ -149,6 +149,78 @@ fn validate_safe_relative_entry_path(raw_name: &str) -> Result<PathBuf, EngineEr
     Ok(clean)
 }
 
+/// Computes a unique sibling extraction directory for an archive, stripping compound extensions like `.tar.gz`.
+fn allocate_extraction_dir(archive_path: &Path) -> PathBuf {
+    let parent = archive_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = archive_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("extracted");
+    let lower = file_name.to_ascii_lowercase();
+    let stem = [
+        ".tar.gz",
+        ".tar.xz",
+        ".tar.bz2",
+        ".tar.zst",
+        ".tgz",
+        ".txz",
+        ".tbz2",
+        ".zip",
+        ".tar",
+        ".7z",
+        ".rar",
+    ]
+    .iter()
+    .find_map(|ext| lower.strip_suffix(ext).map(|prefix| &file_name[..prefix.len()]))
+    .filter(|s| !s.is_empty())
+    .or_else(|| archive_path.file_stem().and_then(|s| s.to_str()))
+    .filter(|s| !s.is_empty())
+    .unwrap_or("extracted");
+
+    let mut dest_dir = parent.join(stem);
+    if dest_dir.exists() {
+        for idx in 1u32..=1_000 {
+            let candidate = parent.join(format!("{stem} ({idx})"));
+            if !candidate.exists() {
+                dest_dir = candidate;
+                break;
+            }
+        }
+    }
+    dest_dir
+}
+
+fn find_7z_executable() -> Option<PathBuf> {
+    if let Ok(custom) = std::env::var("DROPDOCK_7Z_PATH") {
+        let p = PathBuf::from(custom);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    for candidate in [
+        r"C:\Program Files\7-Zip\7z.exe",
+        r"C:\Program Files (x86)\7-Zip\7z.exe",
+    ] {
+        let p = PathBuf::from(candidate);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn find_tar_executable() -> PathBuf {
+    let sys_tar = PathBuf::from(r"C:\Windows\System32\tar.exe");
+    if sys_tar.is_file() {
+        sys_tar
+    } else {
+        PathBuf::from("tar")
+    }
+}
+
 /// Safely extracts a `.zip` archive into a sibling `<stem>/` directory with Zip-Slip protection.
 pub async fn extract_zip_safely(archive_path: &Path) -> Result<Option<PathBuf>, EngineError> {
     if !archive_path.is_file() {
@@ -162,25 +234,7 @@ pub async fn extract_zip_safely(archive_path: &Path) -> Result<Option<PathBuf>, 
         return Ok(None);
     }
 
-    let parent = archive_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let stem = archive_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("extracted");
-    let mut dest_dir = parent.join(stem);
-    if dest_dir.exists() {
-        for idx in 1u32..=1_000 {
-            let candidate = parent.join(format!("{stem} ({idx})"));
-            if !candidate.exists() {
-                dest_dir = candidate;
-                break;
-            }
-        }
-    }
+    let dest_dir = allocate_extraction_dir(archive_path);
 
     let archive_long = to_windows_long_path(archive_path);
     let dest_clone = dest_dir.clone();
@@ -284,7 +338,116 @@ pub async fn extract_zip_safely(archive_path: &Path) -> Result<Option<PathBuf>, 
     .map_err(|err| EngineError::Io(format!("zip extraction task panicked: {err}")))?
 }
 
-/// Executes optional post-download Defender scan and ZIP auto-extraction based on user settings.
+/// Safely extracts `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.bz2`/`.tbz2`, `.7z`, and `.rar` archives into a sibling folder.
+pub async fn extract_archive_safely(archive_path: &Path) -> Result<Option<PathBuf>, EngineError> {
+    if !archive_path.is_file() {
+        return Ok(None);
+    }
+    let lower_name = archive_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if lower_name.ends_with(".zip") {
+        return extract_zip_safely(archive_path).await;
+    }
+
+    let is_tar = [
+        ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst",
+    ]
+    .iter()
+    .any(|ext| lower_name.ends_with(ext));
+    let is_7z_or_rar = lower_name.ends_with(".7z") || lower_name.ends_with(".rar");
+
+    if !is_tar && !is_7z_or_rar {
+        return Ok(None);
+    }
+
+    let dest_dir = allocate_extraction_dir(archive_path);
+    let archive_owned = archive_path.to_path_buf();
+    let dest_clone = dest_dir.clone();
+
+    if is_7z_or_rar && let Some(seven_zip) = find_7z_executable() {
+        let out = tokio::process::Command::new(&seven_zip)
+            .arg("x")
+            .arg("-y")
+            .arg("-bd")
+            .arg(format!("-o{}", dest_clone.display()))
+            .arg(&archive_owned)
+            .output()
+            .await
+            .map_err(|err| EngineError::Io(format!("failed launching 7z.exe: {err}")))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(EngineError::Io(format!(
+                "7z extraction failed: {}",
+                stderr.trim()
+            )));
+        }
+        return Ok(Some(dest_clone));
+    }
+
+    if lower_name.ends_with(".rar") {
+        return Err(EngineError::InvalidInput(
+            "RAR extraction requires 7-Zip (7z.exe) to be installed".to_owned(),
+        ));
+    }
+
+    let tar_exe = find_tar_executable();
+    // Validate archive entries first via `tar -tf` to prevent path traversal
+    let list_out = tokio::process::Command::new(&tar_exe)
+        .arg("-tf")
+        .arg(&archive_owned)
+        .output()
+        .await
+        .map_err(|err| EngineError::Io(format!("failed launching tar.exe: {err}")))?;
+    if !list_out.status.success() {
+        let stderr = String::from_utf8_lossy(&list_out.stderr);
+        return Err(EngineError::InvalidInput(format!(
+            "failed inspecting archive entries: {}",
+            stderr.trim()
+        )));
+    }
+    let listing = String::from_utf8_lossy(&list_out.stdout);
+    let mut entry_count = 0usize;
+    for raw_line in listing.lines() {
+        let entry = raw_line.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        entry_count += 1;
+        if entry_count > MAX_ZIP_ENTRIES {
+            return Err(EngineError::InvalidInput(format!(
+                "archive exceeds maximum allowed entry count ({MAX_ZIP_ENTRIES})"
+            )));
+        }
+        let _ = validate_safe_relative_entry_path(entry)?;
+    }
+
+    std::fs::create_dir_all(to_windows_long_path(&dest_clone))
+        .map_err(|err| EngineError::Io(format!("unable to create extraction folder: {err}")))?;
+
+    let extract_out = tokio::process::Command::new(&tar_exe)
+        .arg("-xf")
+        .arg(&archive_owned)
+        .arg("-C")
+        .arg(&dest_clone)
+        .output()
+        .await
+        .map_err(|err| EngineError::Io(format!("failed launching tar.exe: {err}")))?;
+    if !extract_out.status.success() {
+        let stderr = String::from_utf8_lossy(&extract_out.stderr);
+        return Err(EngineError::Io(format!(
+            "archive extraction failed: {}",
+            stderr.trim()
+        )));
+    }
+
+    Ok(Some(dest_clone))
+}
+
+/// Executes optional post-download Defender scan and archive auto-extraction based on user settings.
 pub async fn execute_post_download_actions(
     save_path: &Path,
     settings: &AppSettings,
@@ -315,14 +478,14 @@ pub async fn execute_post_download_actions(
     }
 
     if settings.auto_extract_archives {
-        match extract_zip_safely(save_path).await {
+        match extract_archive_safely(save_path).await {
             Ok(Some(dir)) => {
-                info!(dest = %dir.display(), "Auto-extracted completed ZIP archive");
+                info!(dest = %dir.display(), "Auto-extracted completed archive");
                 summary.extracted_dir = Some(dir.to_string_lossy().into_owned());
             }
             Ok(None) => {}
             Err(err) => {
-                warn!(error = %err, path = %save_path.display(), "Auto-extract ZIP failed");
+                warn!(error = %err, path = %save_path.display(), "Auto-extract archive failed");
                 summary.extract_error = Some(err.to_string());
             }
         }
@@ -390,6 +553,36 @@ mod tests {
             !escaped_target.exists(),
             "Traversal entry must never write outside target extraction directory"
         );
+    }
+
+    #[tokio::test]
+    async fn extract_archive_safely_extracts_tar_gz_into_sibling_folder() {
+        let tmp = TempDir::new().expect("tempdir");
+        let src_dir = tmp.path().join("payload");
+        std::fs::create_dir_all(src_dir.join("sub")).expect("mkdir");
+        std::fs::write(src_dir.join("sub").join("readme.txt"), b"tar gz ok").expect("write");
+
+        let tgz_path = tmp.path().join("release-v2.tar.gz");
+        let tar_exe = find_tar_executable();
+        let status = tokio::process::Command::new(&tar_exe)
+            .arg("-czf")
+            .arg(&tgz_path)
+            .arg("-C")
+            .arg(&src_dir)
+            .arg("sub")
+            .status()
+            .await
+            .expect("run tar");
+        assert!(status.success(), "tar -czf should succeed on Windows");
+
+        let extracted = extract_archive_safely(&tgz_path)
+            .await
+            .expect("extract tar.gz")
+            .expect("should return extraction dir");
+        assert_eq!(extracted, tmp.path().join("release-v2"));
+        let content = std::fs::read_to_string(extracted.join("sub").join("readme.txt"))
+            .expect("read extracted");
+        assert_eq!(content, "tar gz ok");
     }
 
     #[test]

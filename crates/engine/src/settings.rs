@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::Path;
 
+use crate::debrid::DebridProvider;
 use crate::error::EngineError;
 
 /// Default start behavior when adding a new download.
@@ -32,6 +33,93 @@ pub enum ProxyMode {
     Direct,
 }
 
+/// Optional proxy configuration override used per download or per site rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyOverride {
+    pub mode: ProxyMode,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default = "default_proxy_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+fn default_proxy_port() -> u16 {
+    8080
+}
+
+impl ProxyOverride {
+    pub fn validate(&self) -> Result<(), EngineError> {
+        if matches!(self.mode, ProxyMode::Http | ProxyMode::Socks5) {
+            let host = self.host.trim();
+            if host.is_empty() || host.chars().any(char::is_whitespace) {
+                return Err(EngineError::InvalidInput(
+                    "proxy host is required and cannot contain whitespace for manual proxy mode"
+                        .to_owned(),
+                ));
+            }
+            if self.port == 0 {
+                return Err(EngineError::InvalidInput(
+                    "proxy port must be between 1 and 65535".to_owned(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Domain-scoped network configuration override applied automatically to matching URLs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteNetworkRule {
+    pub id: String,
+    pub domain_pattern: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub max_connections: Option<u8>,
+    #[serde(default)]
+    pub speed_limit_kbps: Option<u64>,
+    #[serde(default)]
+    pub browser_mode: Option<bool>,
+    #[serde(default)]
+    pub user_agent: Option<String>,
+    #[serde(default)]
+    pub referrer: Option<String>,
+    #[serde(default)]
+    pub cookie_header: Option<String>,
+    #[serde(default)]
+    pub proxy_override: Option<ProxyOverride>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Matches a URL's host against enabled `SiteNetworkRule` entries (exact or `*.domain` wildcard).
+pub fn match_site_rule<'a>(raw_url: &str, rules: &'a [SiteNetworkRule]) -> Option<&'a SiteNetworkRule> {
+    let parsed = url::Url::parse(raw_url.trim()).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    rules.iter().find(|rule| {
+        if !rule.enabled {
+            return false;
+        }
+        let pat = rule.domain_pattern.trim().to_ascii_lowercase();
+        if pat.is_empty() {
+            return false;
+        }
+        if let Some(suffix) = pat.strip_prefix("*.") {
+            host == suffix || host.ends_with(&format!(".{suffix}"))
+        } else {
+            host == pat || host.ends_with(&format!(".{pat}"))
+        }
+    })
+}
+
 /// Post-queue power action executed once all queued transfers finish.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +129,31 @@ pub enum QueueCompletionAction {
     Hibernate,
     ShutDown,
     CloseApp,
+}
+
+/// Persistent RSS/Atom torrent feed subscription with regex and size filters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentRssFeed {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_download: bool,
+    #[serde(default)]
+    pub include_regex: Option<String>,
+    #[serde(default)]
+    pub exclude_regex: Option<String>,
+    #[serde(default)]
+    pub min_size_bytes: Option<u64>,
+    #[serde(default)]
+    pub max_size_bytes: Option<u64>,
+    #[serde(default)]
+    pub last_checked_at: Option<i64>,
+    #[serde(default)]
+    pub seen_guids: Vec<String>,
 }
 
 /// Days of the week for scheduled off-peak queue execution.
@@ -89,6 +202,8 @@ pub struct AppSettings {
     pub proxy_port: u16,
     pub proxy_username: Option<String>,
     pub proxy_password: Option<String>,
+    pub browser_mode: bool,
+    pub site_network_rules: Vec<SiteNetworkRule>,
 
     // Schedule
     pub schedule_window_enabled: bool,
@@ -107,6 +222,17 @@ pub struct AppSettings {
     pub torrent_upload_limit_kbps: Option<u64>,
     pub auto_extract_archives: bool,
     pub auto_scan_defender: bool,
+
+    // Advanced Torrent, RSS, Trackers, Blocklist, Metered & Debrid
+    pub torrent_rss_feeds: Vec<TorrentRssFeed>,
+    pub torrent_sequential_default: bool,
+    pub torrent_custom_trackers: Vec<String>,
+    pub torrent_use_public_trackers: bool,
+    pub torrent_ip_blocklist: Vec<String>,
+    pub torrent_seed_ratio_limit_percent: Option<u32>,
+    pub torrent_pause_on_metered: bool,
+    pub debrid_provider: DebridProvider,
+    pub debrid_api_key: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -136,6 +262,8 @@ impl Default for AppSettings {
             proxy_port: 8080,
             proxy_username: None,
             proxy_password: None,
+            browser_mode: false,
+            site_network_rules: Vec::new(),
             schedule_window_enabled: true,
             schedule_start_time: "00:00".to_owned(),
             schedule_stop_time: "06:00".to_owned(),
@@ -158,6 +286,15 @@ impl Default for AppSettings {
             torrent_upload_limit_kbps: None,
             auto_extract_archives: false,
             auto_scan_defender: false,
+            torrent_rss_feeds: Vec::new(),
+            torrent_sequential_default: false,
+            torrent_custom_trackers: Vec::new(),
+            torrent_use_public_trackers: true,
+            torrent_ip_blocklist: Vec::new(),
+            torrent_seed_ratio_limit_percent: None,
+            torrent_pause_on_metered: true,
+            debrid_provider: DebridProvider::None,
+            debrid_api_key: None,
         }
     }
 }
@@ -257,6 +394,30 @@ impl AppSettings {
             return Err(EngineError::InvalidInput(
                 "torrentUploadLimitKbps must be greater than 0 when enabled".to_owned(),
             ));
+        }
+        for rule in &self.site_network_rules {
+            if rule.domain_pattern.trim().is_empty() {
+                return Err(EngineError::InvalidInput(
+                    "siteNetworkRules domainPattern cannot be empty".to_owned(),
+                ));
+            }
+            if let Some(max_conn) = rule.max_connections
+                && !(1..=32).contains(&max_conn)
+            {
+                return Err(EngineError::InvalidInput(
+                    "siteNetworkRules maxConnections must be between 1 and 32".to_owned(),
+                ));
+            }
+            if let Some(limit) = rule.speed_limit_kbps
+                && limit == 0
+            {
+                return Err(EngineError::InvalidInput(
+                    "siteNetworkRules speedLimitKbps must be greater than 0".to_owned(),
+                ));
+            }
+            if let Some(proxy) = &rule.proxy_override {
+                proxy.validate()?;
+            }
         }
         if Path::new(self.temp_cache_path.trim())
             .components()

@@ -90,6 +90,10 @@ pub fn run() -> anyhow::Result<()> {
         }
     }
 
+    engine_runtime.spawn(async {
+        let _ = engine::ensure_all_helpers_ready().await;
+    });
+
     let window_state_flags = StateFlags::all() & !StateFlags::VISIBLE;
     let app = tauri::Builder::default()
         .manage(AppState::new(

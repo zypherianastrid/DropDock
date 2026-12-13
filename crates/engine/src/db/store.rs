@@ -1022,14 +1022,16 @@ fn write_upsert_download(
             resumable, etag, last_modified, mime_type, referrer, user_agent,
             headers_json, expected_sha256, verified_hash, integrity_status,
             error_message, priority, max_connections, scheduled_for, completed_at,
-            created_at, updated_at, source_kind, torrent_info_hash, torrent_files_json
+            created_at, updated_at, source_kind, torrent_info_hash, torrent_files_json,
+            mirror_urls_json, proxy_override_json, browser_mode
         ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7,
             ?8, ?9, ?10, ?11, ?12,
             ?13, ?14, ?15, ?16, ?17, ?18,
             ?19, ?20, ?21, ?22,
             ?23, ?24, ?25, ?26, ?27,
-            ?28, ?29, ?30, ?31, ?32
+            ?28, ?29, ?30, ?31, ?32,
+            ?33, ?34, ?35
         )
         ON CONFLICT(id) DO UPDATE SET
             library_id = excluded.library_id,
@@ -1061,7 +1063,10 @@ fn write_upsert_download(
             updated_at = excluded.updated_at,
             source_kind = excluded.source_kind,
             torrent_info_hash = excluded.torrent_info_hash,
-            torrent_files_json = excluded.torrent_files_json",
+            torrent_files_json = excluded.torrent_files_json,
+            mirror_urls_json = excluded.mirror_urls_json,
+            proxy_override_json = excluded.proxy_override_json,
+            browser_mode = excluded.browser_mode",
         params![
             item.id,
             item.library_id,
@@ -1096,6 +1101,11 @@ fn write_upsert_download(
             item.source_kind.as_str(),
             item.torrent_info_hash,
             item.torrent_files_json,
+            serde_json::to_string(&item.mirror_urls).unwrap_or_else(|_| "[]".to_owned()),
+            item.proxy_override
+                .as_ref()
+                .and_then(|p| serde_json::to_string(p).ok()),
+            i64::from(item.browser_mode),
         ],
     )
     .map_err(map_sqlite)?;
@@ -1569,6 +1579,17 @@ fn map_download_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadItem> {
         source_kind: TransferSourceKind::from_db(&source_kind_str),
         torrent_info_hash: row.get(30)?,
         torrent_files_json: row.get(31)?,
+        mirror_urls: row
+            .get::<_, String>(32)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .unwrap_or_default(),
+        proxy_override: row
+            .get::<_, Option<String>>(33)
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str(&raw).ok()),
+        browser_mode: row.get::<_, i64>(34).unwrap_or(0) != 0,
     })
 }
 
@@ -1579,7 +1600,8 @@ fn read_download(conn: &Connection, id: &str) -> Result<Option<DownloadItem>, En
                 resumable, etag, last_modified, mime_type, referrer, user_agent,
                 headers_json, expected_sha256, verified_hash, integrity_status,
                 error_message, priority, max_connections, scheduled_for, completed_at,
-                created_at, updated_at, source_kind, torrent_info_hash, torrent_files_json
+                created_at, updated_at, source_kind, torrent_info_hash, torrent_files_json,
+                mirror_urls_json, proxy_override_json, browser_mode
          FROM downloads WHERE id = ?1",
         params![id],
         map_download_row,
@@ -1601,7 +1623,8 @@ fn read_downloads(
                     resumable, etag, last_modified, mime_type, referrer, user_agent,
                     headers_json, expected_sha256, verified_hash, integrity_status,
                     error_message, priority, max_connections, scheduled_for, completed_at,
-                    created_at, updated_at, source_kind, torrent_info_hash, torrent_files_json
+                    created_at, updated_at, source_kind, torrent_info_hash, torrent_files_json,
+                    mirror_urls_json, proxy_override_json, browser_mode
              FROM downloads
              WHERE (?1 IS NULL OR library_id = ?1)
                AND (?2 IS NULL OR status = ?2)

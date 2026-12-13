@@ -37,19 +37,31 @@ use crate::power::{
 };
 use crate::probe::{
     ProbeMetadata, RequestHeaders, TransferFailure, apply_request_headers, build_http_client,
-    classify_http_status, classify_http_status_with_body, classify_reqwest_error, probe_url,
-    transfer_backoff,
+    classify_http_status, classify_http_status_with_body, classify_reqwest_error,
+    probe_download_url, resolve_effective_proxy, transfer_backoff,
+    build_http_client_with_proxy,
 };
 use crate::routing::resolve_routing_target;
 use crate::scheduler::is_scheduled_download_due;
 use crate::segment::{SegmentProgressWindow, plan_initial_segments, steal_segment_range};
-use crate::settings::{AppSettings, QueueCompletionAction};
+use crate::settings::{AppSettings, ProxyOverride, QueueCompletionAction, match_site_rule};
 use crate::storage::{storage_stats, trash_or_delete_file};
 use crate::torrent::{
     EnqueueTorrentInput, ProbeTorrentInput, TorrentCoordinator, TorrentProbeMetadata,
     TorrentSessionConfig,
 };
 use crate::writer::WriterHandle;
+
+/// Progressive video/audio preview descriptor for in-progress or completed downloads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadPreviewInfo {
+    pub path: String,
+    pub is_partial: bool,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub mime_hint: String,
+}
 
 /// Input request for enqueuing a download into `DownloadManager`.
 #[derive(Debug, Clone, Deserialize, Type)]
@@ -71,6 +83,15 @@ pub struct EnqueueDownloadInput {
     pub start_paused: bool,
     pub schedule_for_next_window: Option<bool>,
     pub scheduled_for: Option<i64>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub mirror_urls: Option<Vec<String>>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub proxy_override: Option<ProxyOverride>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub browser_mode: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -130,6 +151,7 @@ struct ManagerInner {
     min_free_bytes_override: Mutex<Option<u64>>,
     adaptive_active: AtomicBool,
     battery_paused_ids: AsyncMutex<HashSet<String>>,
+    metered_paused_ids: AsyncMutex<HashSet<String>>,
     had_active_work: AtomicBool,
     countdown: Mutex<Option<CountdownInternal>>,
     shutdown_supervisor: CancellationToken,
@@ -187,6 +209,7 @@ impl DownloadManager {
                 min_free_bytes_override: Mutex::new(None),
                 adaptive_active: AtomicBool::new(false),
                 battery_paused_ids: AsyncMutex::new(HashSet::new()),
+                metered_paused_ids: AsyncMutex::new(HashSet::new()),
                 had_active_work: AtomicBool::new(false),
                 countdown: Mutex::new(None),
                 shutdown_supervisor: CancellationToken::new(),
@@ -446,6 +469,31 @@ impl DownloadManager {
                     let _ = self.resume_download(&id).await;
                 }
             }
+
+            let on_metered = crate::power::is_on_metered_connection();
+            if settings.torrent_pause_on_metered && on_metered {
+                let active_torrents: Vec<String> = self
+                    .inner
+                    .db
+                    .list_downloads(None, Some(DownloadStatus::Downloading), None)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|d| d.source_kind == TransferSourceKind::Torrent)
+                    .map(|d| d.id)
+                    .collect();
+                for id in active_torrents {
+                    let _ = self
+                        .pause_with_reason(&id, Some("Paused on metered connection".to_owned()))
+                        .await;
+                    self.inner.metered_paused_ids.lock().await.insert(id);
+                }
+            } else if !on_metered || !settings.torrent_pause_on_metered {
+                let to_resume: Vec<String> =
+                    self.inner.metered_paused_ids.lock().await.drain().collect();
+                for id in to_resume {
+                    let _ = self.resume_download(&id).await;
+                }
+            }
         }
     }
 
@@ -497,15 +545,46 @@ impl DownloadManager {
         Ok(client)
     }
 
-    /// Probes metadata (`HEAD` / `GET Range: bytes=0-0`) using current proxy settings.
+    async fn get_http_client_for(
+        &self,
+        settings: &AppSettings,
+        proxy_override: Option<&ProxyOverride>,
+    ) -> Result<Client, EngineError> {
+        if let Some(ov) = proxy_override {
+            return build_http_client_with_proxy(settings, Some(ov));
+        }
+        self.get_http_client(settings).await
+    }
+
+    /// Probes metadata (`HEAD` / `GET Range: bytes=0-0` or FTP `SIZE`/`REST`) using current proxy & site rules.
     pub async fn probe_url(
         &self,
         url: &str,
-        headers: RequestHeaders,
+        mut headers: RequestHeaders,
     ) -> Result<ProbeMetadata, EngineError> {
         let settings = self.inner.db.get_settings()?;
-        let client = self.get_http_client(&settings).await?;
-        probe_url(&client, url, &headers).await
+        let site_rule = match_site_rule(url, &settings.site_network_rules);
+        let effective_proxy = resolve_effective_proxy(&settings, site_rule, None);
+        let client = build_http_client_with_proxy(&settings, Some(&effective_proxy))?;
+        headers.browser_mode = headers.browser_mode
+            || site_rule
+                .and_then(|r| r.browser_mode)
+                .unwrap_or(settings.browser_mode);
+        if headers.user_agent.is_none() {
+            headers.user_agent = site_rule.and_then(|r| r.user_agent.clone());
+        }
+        if headers.referrer.is_none() {
+            headers.referrer = site_rule.and_then(|r| r.referrer.clone());
+        }
+        if let Some(cookie) = site_rule.and_then(|r| r.cookie_header.as_deref())
+            && !cookie.trim().is_empty()
+        {
+            headers
+                .custom_headers
+                .entry("Cookie".to_owned())
+                .or_insert_with(|| cookie.trim().to_owned());
+        }
+        probe_download_url(&client, url, &headers).await
     }
 
     pub async fn grab_page_links(
@@ -576,9 +655,25 @@ impl DownloadManager {
     pub async fn start_download_with_headers(
         &self,
         input: EnqueueDownloadInput,
-        custom_headers: HashMap<String, String>,
+        mut custom_headers: HashMap<String, String>,
     ) -> Result<DownloadItem, EngineError> {
-        let valid_url = crate::validate_http_url(&input.url)?;
+        let valid_url = crate::validate_download_url(&input.url)?;
+        if let Some(ref proxy_ov) = input.proxy_override {
+            proxy_ov.validate()?;
+        }
+        let mut mirror_urls: Vec<String> = Vec::new();
+        if let Some(raw_mirrors) = input.mirror_urls {
+            for raw_m in raw_mirrors {
+                let trimmed = raw_m.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let valid_m = crate::validate_download_url(trimmed)?;
+                if valid_m != valid_url && !mirror_urls.contains(&valid_m) {
+                    mirror_urls.push(valid_m);
+                }
+            }
+        }
         let save_dir_trimmed = input.save_dir.trim();
         if save_dir_trimmed.is_empty() {
             return Err(EngineError::InvalidInput(
@@ -587,6 +682,14 @@ impl DownloadManager {
         }
 
         let settings = self.inner.db.get_settings()?;
+        let site_rule = match_site_rule(&valid_url, &settings.site_network_rules);
+        if let Some(cookie) = site_rule.and_then(|r| r.cookie_header.as_deref())
+            && !cookie.trim().is_empty()
+        {
+            custom_headers
+                .entry("Cookie".to_owned())
+                .or_insert_with(|| cookie.trim().to_owned());
+        }
         let now = Utc::now().timestamp_millis();
         let initial_name = input
             .filename_override
@@ -625,10 +728,29 @@ impl DownloadManager {
         let headers_json = serde_json::to_string(&headers_payload)
             .map_err(|err| EngineError::Serialization(err.to_string()))?;
 
-        let max_connections = input
+        let base_conns = input
             .max_connections
             .unwrap_or(settings.connections_per_download)
             .clamp(1, 32);
+        let max_connections = match site_rule.and_then(|r| r.max_connections) {
+            Some(cap) => base_conns.min(cap).clamp(1, 32),
+            None => base_conns,
+        };
+        let effective_browser_mode = input
+            .browser_mode
+            .or_else(|| site_rule.and_then(|r| r.browser_mode))
+            .unwrap_or(settings.browser_mode);
+        let effective_referrer = input
+            .referrer
+            .or_else(|| site_rule.and_then(|r| r.referrer.clone()));
+        let effective_user_agent = input
+            .user_agent
+            .or_else(|| site_rule.and_then(|r| r.user_agent.clone()));
+        let source_kind = if crate::ftp::is_ftp_url(&valid_url) {
+            TransferSourceKind::Ftp
+        } else {
+            TransferSourceKind::Http
+        };
 
         let is_scheduled =
             input.scheduled_for.is_some() || input.schedule_for_next_window.unwrap_or(false);
@@ -664,8 +786,8 @@ impl DownloadManager {
             etag: None,
             last_modified: None,
             mime_type: None,
-            referrer: input.referrer,
-            user_agent: input.user_agent,
+            referrer: effective_referrer,
+            user_agent: effective_user_agent,
             headers_json,
             expected_sha256: input.expected_sha256.map(|s| s.trim().to_ascii_lowercase()),
             verified_hash: None,
@@ -677,9 +799,12 @@ impl DownloadManager {
             completed_at: None,
             created_at: now,
             updated_at: now,
-            source_kind: TransferSourceKind::Http,
+            source_kind,
             torrent_info_hash: None,
             torrent_files_json: None,
+            mirror_urls,
+            proxy_override: input.proxy_override,
+            browser_mode: effective_browser_mode,
         };
 
         let stored = self.inner.db.upsert_download(item)?;
@@ -1142,6 +1267,7 @@ impl DownloadManager {
                     initial_peers: None,
                     priority: Some(existing.priority),
                     start_paused: false,
+                    sequential: None,
                 })
                 .await;
         }
@@ -1167,21 +1293,25 @@ impl DownloadManager {
                 start_paused: false,
                 schedule_for_next_window: Some(false),
                 scheduled_for: None,
+                mirror_urls: (!existing.mirror_urls.is_empty()).then_some(existing.mirror_urls),
+                proxy_override: existing.proxy_override,
+                browser_mode: Some(existing.browser_mode),
             },
             stored_headers.custom_headers,
         )
         .await
     }
 
-    /// Replaces the source URL of an incomplete/failed download while keeping saved `.part` progress,
-    /// segments, filename, and save directory intact, and optionally resumes immediately.
+    /// Replaces the source URL of an incomplete/failed download after probing and validating that the
+    /// remote file matches (`total_bytes`, `etag`, and `resumable` support when bytes exist), keeping
+    /// `.part` progress, segments, filename, and save directory intact.
     pub async fn refresh_download_url(
         &self,
         id: &str,
         new_url: String,
         resume_now: bool,
     ) -> Result<DownloadItem, EngineError> {
-        let valid_url = crate::validate_http_url(&new_url)?;
+        let valid_url = crate::validate_download_url(&new_url)?;
         let Some(existing) = self.inner.db.get_download(id)? else {
             return Err(EngineError::NotFound(format!("download '{id}' not found")));
         };
@@ -1202,8 +1332,48 @@ impl DownloadManager {
         let Some(mut item) = self.inner.db.get_download(id)? else {
             return Err(EngineError::NotFound(format!("download '{id}' not found")));
         };
-        item.url = valid_url;
-        item.final_url = None;
+
+        // Probe the replacement URL and verify file identity before mutating the download record.
+        let settings = self.inner.db.get_settings()?;
+        let site_rule = match_site_rule(&valid_url, &settings.site_network_rules);
+        let effective_proxy = resolve_effective_proxy(&settings, site_rule, item.proxy_override.as_ref());
+        let client = build_http_client_with_proxy(&settings, Some(&effective_proxy))?;
+        let req_headers = extract_request_headers(&item);
+        let probed = probe_download_url(&client, &valid_url, &req_headers).await?;
+
+        if let (Some(expected_size), Some(new_size)) = (item.total_bytes, probed.total_bytes)
+            && expected_size != new_size
+        {
+            return Err(EngineError::Conflict(format!(
+                "new link file size ({new_size} bytes) does not match existing download ({expected_size} bytes)"
+            )));
+        }
+        if let (Some(expected_etag), Some(new_etag)) = (item.etag.as_deref(), probed.etag.as_deref())
+            && expected_etag != new_etag
+        {
+            return Err(EngineError::Conflict(format!(
+                "new link ETag ({new_etag}) does not match existing file ({expected_etag})"
+            )));
+        }
+        if item.downloaded_bytes > 0 && !probed.resumable {
+            return Err(EngineError::Conflict(
+                "new link does not support byte-range resume for partial download".to_owned(),
+            ));
+        }
+
+        item.url = valid_url.clone();
+        item.final_url = Some(probed.final_url);
+        item.source_kind = if crate::ftp::is_ftp_url(&valid_url) {
+            TransferSourceKind::Ftp
+        } else {
+            TransferSourceKind::Http
+        };
+        if item.etag.is_none() {
+            item.etag = probed.etag;
+        }
+        if item.last_modified.is_none() {
+            item.last_modified = probed.last_modified;
+        }
         item.error_message = None;
         item.speed_bytes_per_sec = 0;
         item.status = if resume_now {
@@ -1219,6 +1389,415 @@ impl DownloadManager {
             self.reconcile_queue().await;
         }
         Ok(stored)
+    }
+
+    /// Updates a non-completed download's per-download proxy override.
+    pub async fn update_download_proxy(
+        &self,
+        id: &str,
+        proxy_override: Option<ProxyOverride>,
+    ) -> Result<DownloadItem, EngineError> {
+        if let Some(ref ov) = proxy_override {
+            ov.validate()?;
+        }
+        let Some(mut item) = self.inner.db.get_download(id)? else {
+            return Err(EngineError::NotFound(format!("download '{id}' not found")));
+        };
+        item.proxy_override = proxy_override;
+        item.updated_at = Utc::now().timestamp_millis();
+        let stored = self.inner.db.upsert_download(item)?;
+        self.notify_snapshot();
+        Ok(stored)
+    }
+
+    /// Updates a non-completed download's mirror URLs for multi-source downloading.
+    pub async fn update_download_mirrors(
+        &self,
+        id: &str,
+        mirror_urls: Vec<String>,
+    ) -> Result<DownloadItem, EngineError> {
+        let Some(mut item) = self.inner.db.get_download(id)? else {
+            return Err(EngineError::NotFound(format!("download '{id}' not found")));
+        };
+        let mut cleaned = Vec::new();
+        for raw in mirror_urls {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let valid = crate::validate_download_url(trimmed)?;
+            if valid != item.url && !cleaned.contains(&valid) {
+                cleaned.push(valid);
+            }
+        }
+        item.mirror_urls = cleaned;
+        item.updated_at = Utc::now().timestamp_millis();
+        let stored = self.inner.db.upsert_download(item)?;
+        self.notify_snapshot();
+        Ok(stored)
+    }
+
+    /// Updates a non-completed download's browser-like connection mode flag.
+    pub async fn update_download_browser_mode(
+        &self,
+        id: &str,
+        browser_mode: bool,
+    ) -> Result<DownloadItem, EngineError> {
+        let Some(mut item) = self.inner.db.get_download(id)? else {
+            return Err(EngineError::NotFound(format!("download '{id}' not found")));
+        };
+        item.browser_mode = browser_mode;
+        item.updated_at = Utc::now().timestamp_millis();
+        let stored = self.inner.db.upsert_download(item)?;
+        self.notify_snapshot();
+        Ok(stored)
+    }
+
+    /// Returns a playable file path (`.part` during progressive download or final `save_path`)
+    /// so media downloads can be previewed before completion.
+    pub fn get_download_preview_info(&self, id: &str) -> Result<DownloadPreviewInfo, EngineError> {
+        let Some(item) = self.inner.db.get_download(id)? else {
+            return Err(EngineError::NotFound(format!("download '{id}' not found")));
+        };
+        let ext = Path::new(&item.filename)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let mime_hint = match ext.as_str() {
+            "mp4" | "m4v" => "video/mp4",
+            "webm" => "video/webm",
+            "mkv" => "video/x-matroska",
+            "mov" => "video/quicktime",
+            "mp3" => "audio/mpeg",
+            "opus" => "audio/opus",
+            "flac" => "audio/flac",
+            "wav" => "audio/wav",
+            "m4a" => "audio/mp4",
+            _ => "video/mp4",
+        }
+        .to_owned();
+
+        let final_path = PathBuf::from(&item.save_path);
+        if item.source_kind == TransferSourceKind::Torrent
+            && let Some(ref files_json) = item.torrent_files_json
+            && let Ok(files) = serde_json::from_str::<Vec<TorrentFileEntry>>(files_json)
+        {
+            for f in files.into_iter().filter(|f| f.selected) {
+                let candidate = final_path.join(&f.path);
+                if candidate.exists() {
+                    let f_ext = candidate
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(str::to_ascii_lowercase)
+                        .unwrap_or_default();
+                    if matches!(
+                        f_ext.as_str(),
+                        "mp4" | "m4v" | "webm" | "mkv" | "mov" | "mp3" | "opus" | "flac" | "wav"
+                    ) {
+                        return Ok(DownloadPreviewInfo {
+                            path: candidate.to_string_lossy().into_owned(),
+                            is_partial: item.status != DownloadStatus::Completed,
+                            downloaded_bytes: item.downloaded_bytes,
+                            total_bytes: item.total_bytes,
+                            mime_hint: if matches!(f_ext.as_str(), "mp3" | "opus" | "flac" | "wav") {
+                                format!("audio/{f_ext}")
+                            } else {
+                                "video/mp4".to_owned()
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        if item.status == DownloadStatus::Completed && final_path.exists() {
+            return Ok(DownloadPreviewInfo {
+                path: item.save_path,
+                is_partial: false,
+                downloaded_bytes: item.downloaded_bytes,
+                total_bytes: item.total_bytes,
+                mime_hint,
+            });
+        }
+        if let Some(ref temp) = item.temp_path {
+            let temp_path = PathBuf::from(temp);
+            if temp_path.exists() {
+                return Ok(DownloadPreviewInfo {
+                    path: temp.clone(),
+                    is_partial: true,
+                    downloaded_bytes: item.downloaded_bytes,
+                    total_bytes: item.total_bytes,
+                    mime_hint,
+                });
+            }
+        }
+        Err(EngineError::NotFound(
+            "preview file is not available yet; wait for initial bytes to arrive".to_owned(),
+        ))
+    }
+
+    /// Enqueues and runs a `yt-dlp` (+ `FFmpeg`) video/playlist/channel/audio download.
+    pub async fn start_media_download(
+        &self,
+        input: crate::media::MediaDownloadInput,
+    ) -> Result<DownloadItem, EngineError> {
+        let valid_url = crate::validate_http_url(&input.url)?;
+        let save_dir_trimmed = input.save_dir.trim();
+        if save_dir_trimmed.is_empty() {
+            return Err(EngineError::InvalidInput(
+                "save directory cannot be empty".to_owned(),
+            ));
+        }
+
+        let tools = crate::media::detect_media_tools();
+        if !tools.yt_dlp_available {
+            return Err(EngineError::NotFound(
+                "yt-dlp is not installed on PATH or alongside DropDock".to_owned(),
+            ));
+        }
+
+        let now = Utc::now().timestamp_millis();
+        let ext = if input.audio_only {
+            input.audio_format.yt_dlp_arg().unwrap_or("m4a")
+        } else {
+            "mp4"
+        };
+        let raw_title = input
+            .title_override
+            .as_deref()
+            .map(sanitize_windows_filename)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("media_{now}"));
+        let filename = if raw_title.to_ascii_lowercase().ends_with(&format!(".{ext}")) {
+            raw_title.clone()
+        } else {
+            format!("{raw_title}.{ext}")
+        };
+        let target_dir = PathBuf::from(save_dir_trimmed);
+        let _ = std::fs::create_dir_all(&target_dir);
+        let save_path = deduplicate_path(&target_dir, &filename);
+        let output_template = if input.selected_indices.as_ref().is_some_and(|v| v.len() > 1) {
+            target_dir.join("%(title)s.%(ext)s")
+        } else {
+            save_path.clone()
+        };
+
+        let item = DownloadItem {
+            id: Uuid::new_v4().to_string(),
+            library_id: input.library_id.clone(),
+            url: valid_url,
+            final_url: None,
+            filename,
+            save_path: save_path.to_string_lossy().into_owned(),
+            temp_path: None,
+            category: Category::Media,
+            status: if input.start_paused {
+                DownloadStatus::Paused
+            } else {
+                DownloadStatus::Downloading
+            },
+            total_bytes: Some(100),
+            downloaded_bytes: 0,
+            speed_bytes_per_sec: 0,
+            resumable: false,
+            etag: None,
+            last_modified: None,
+            mime_type: None,
+            referrer: None,
+            user_agent: None,
+            headers_json: "{}".to_owned(),
+            expected_sha256: None,
+            verified_hash: None,
+            integrity_status: IntegrityStatus::None,
+            error_message: None,
+            priority: 0,
+            max_connections: 1,
+            scheduled_for: None,
+            completed_at: None,
+            created_at: now,
+            updated_at: now,
+            source_kind: TransferSourceKind::Http,
+            torrent_info_hash: None,
+            torrent_files_json: None,
+            mirror_urls: Vec::new(),
+            proxy_override: None,
+            browser_mode: true,
+        };
+
+        let stored = self.inner.db.upsert_download(item)?;
+        self.notify_snapshot();
+
+        if !input.start_paused {
+            let mgr = self.clone();
+            let dl_id = stored.id.clone();
+            let cancel = CancellationToken::new();
+            let (_done_tx, done_rx) = watch::channel(false);
+            {
+                let mut active = self.inner.active.lock().await;
+                active.insert(
+                    dl_id.clone(),
+                    ActiveTransfer {
+                        cancel: cancel.clone(),
+                        done_rx,
+                        allocated_connections: 1,
+                    },
+                );
+            }
+            self.inner.runtime.spawn(async move {
+                let mut last_pct = 0_u64;
+                let res = crate::media::run_ytdlp_download(
+                    &input,
+                    &output_template,
+                    cancel,
+                    |pct| {
+                        let rounded = pct.round() as u64;
+                        if rounded > last_pct {
+                            last_pct = rounded;
+                            if let Ok(Some(mut cur)) = mgr.inner.db.get_download(&dl_id) {
+                                cur.downloaded_bytes = rounded.min(100);
+                                cur.updated_at = Utc::now().timestamp_millis();
+                                let _ = mgr.inner.db.upsert_download(cur);
+                                mgr.notify_snapshot();
+                            }
+                        }
+                    },
+                )
+                .await;
+
+                {
+                    let mut active = mgr.inner.active.lock().await;
+                    active.remove(&dl_id);
+                }
+                if let Ok(Some(mut cur)) = mgr.inner.db.get_download(&dl_id) {
+                    match res {
+                        Ok(()) => {
+                            cur.status = DownloadStatus::Completed;
+                            cur.downloaded_bytes = cur.total_bytes.unwrap_or(100);
+                            cur.completed_at = Some(Utc::now().timestamp_millis());
+                            cur.error_message = None;
+                        }
+                        Err(err) => {
+                            cur.status = DownloadStatus::Failed;
+                            cur.error_message = Some(err.to_string());
+                        }
+                    }
+                    cur.speed_bytes_per_sec = 0;
+                    cur.updated_at = Utc::now().timestamp_millis();
+                    let _ = mgr.inner.db.upsert_download(cur);
+                    mgr.notify_snapshot();
+                }
+            });
+        }
+
+        Ok(stored)
+    }
+
+    /// Fetches and evaluates a single torrent RSS/Atom feed without mutating settings.
+    pub async fn preview_rss_feed(
+        &self,
+        feed: crate::settings::TorrentRssFeed,
+    ) -> Result<Vec<crate::rss::RssFeedEntry>, EngineError> {
+        crate::rss::fetch_rss_feed(&feed).await
+    }
+
+    /// Polls all enabled RSS feeds, auto-downloads matching unseen items, and updates `seen_guids`.
+    pub async fn sync_rss_feeds(&self) -> Result<u32, EngineError> {
+        let mut settings = self.inner.db.get_settings()?;
+        let default_dir = self
+            .inner
+            .db
+            .list_libraries()?
+            .into_iter()
+            .find(|l| l.id == settings.active_library_id)
+            .map(|l| l.root_dir)
+            .unwrap_or_else(|| ".".to_owned());
+
+        let mut added_count = 0_u32;
+        let now = Utc::now().timestamp_millis();
+
+        for feed in &mut settings.torrent_rss_feeds {
+            if !feed.enabled {
+                continue;
+            }
+            let Ok(entries) = crate::rss::fetch_rss_feed(feed).await else {
+                continue;
+            };
+            feed.last_checked_at = Some(now);
+            for entry in entries {
+                if !entry.matched_filter || feed.seen_guids.contains(&entry.guid) {
+                    continue;
+                }
+                feed.seen_guids.push(entry.guid.clone());
+                if feed.auto_download {
+                    let input = EnqueueTorrentInput {
+                        library_id: settings.active_library_id.clone(),
+                        source: entry.torrent_url.clone(),
+                        torrent_bytes_base64: None,
+                        save_dir: default_dir.clone(),
+                        selected_file_indices: None,
+                        initial_peers: None,
+                        priority: None,
+                        start_paused: false,
+                        sequential: Some(settings.torrent_sequential_default),
+                    };
+                    if self.start_torrent(input).await.is_ok() {
+                        added_count += 1;
+                    }
+                }
+            }
+            if feed.seen_guids.len() > 500 {
+                let drain_len = feed.seen_guids.len() - 500;
+                feed.seen_guids.drain(..drain_len);
+            }
+        }
+
+        self.inner.db.update_settings(settings)?;
+        self.notify_snapshot();
+        Ok(added_count)
+    }
+
+    /// Resolves a magnet/torrent through the configured Debrid service (Real-Debrid / AllDebrid / TorBox)
+    /// and enqueues the resulting direct HTTPS downloads into DropDock's multi-segment engine.
+    pub async fn start_torrent_via_debrid(
+        &self,
+        library_id: String,
+        magnet_url: String,
+        save_dir: String,
+    ) -> Result<Vec<DownloadItem>, EngineError> {
+        let settings = self.inner.db.get_settings()?;
+        let api_key = settings.debrid_api_key.as_deref().unwrap_or("");
+        let resolved =
+            crate::debrid::resolve_magnet_via_debrid(settings.debrid_provider, api_key, &magnet_url)
+                .await?;
+
+        let mut created = Vec::with_capacity(resolved.len());
+        for link in resolved {
+            let item = self
+                .start_download(EnqueueDownloadInput {
+                    library_id: library_id.clone(),
+                    url: link.download_url,
+                    filename_override: Some(link.filename),
+                    save_dir: save_dir.clone(),
+                    category: None,
+                    apply_routing: Some(true),
+                    referrer: None,
+                    user_agent: None,
+                    basic_auth_username: None,
+                    basic_auth_password: None,
+                    expected_sha256: None,
+                    max_connections: None,
+                    priority: None,
+                    start_paused: false,
+                    schedule_for_next_window: Some(false),
+                    scheduled_for: None,
+                    mirror_urls: None,
+                    proxy_override: None,
+                    browser_mode: None,
+                })
+                .await?;
+            created.push(item);
+        }
+        Ok(created)
     }
 
     /// Updates a non-completed download's category and final destination directory without interrupting streaming.
@@ -1422,7 +2001,13 @@ impl DownloadManager {
             return;
         }
 
-        let client = match self.get_http_client(&settings).await {
+        let site_rule = match_site_rule(&item.url, &settings.site_network_rules);
+        if let Some(limit) = site_rule.and_then(|r| r.speed_limit_kbps) {
+            self.inner.speed_limiter.set_download_limit_kbps(&item.id, Some(limit));
+        }
+        let effective_proxy =
+            resolve_effective_proxy(&settings, site_rule, item.proxy_override.as_ref());
+        let client = match self.get_http_client_for(&settings, Some(&effective_proxy)).await {
             Ok(c) => c,
             Err(err) => {
                 self.fail_transfer(&mut item, err.to_string());
@@ -1430,7 +2015,15 @@ impl DownloadManager {
             }
         };
 
-        let req_headers = extract_request_headers(&item);
+        let mut req_headers = extract_request_headers(&item);
+        if let Some(cookie) = site_rule.and_then(|r| r.cookie_header.as_deref())
+            && !cookie.trim().is_empty()
+        {
+            req_headers
+                .custom_headers
+                .entry("Cookie".to_owned())
+                .or_insert_with(|| cookie.trim().to_owned());
+        }
 
         // Transition to Probing
         self.sync_destination_from_db(&mut item);
@@ -1445,7 +2038,7 @@ impl DownloadManager {
                 self.pause_transfer_state(&mut item, None);
                 return;
             }
-            res = probe_url(&client, &item.url, &req_headers) => {
+            res = probe_download_url(&client, &item.url, &req_headers) => {
                 match res {
                     Ok(meta) => meta,
                     Err(err) => {
@@ -1612,7 +2205,7 @@ impl DownloadManager {
                         let _ = tokio::fs::remove_file(to_windows_long_path(Path::new(temp))).await;
                     }
                     item.downloaded_bytes = 0;
-                    match probe_url(&client, &item.url, &req_headers).await {
+                    match probe_download_url(&client, &item.url, &req_headers).await {
                         Ok(refreshed) => {
                             active_probe = refreshed;
                             item.final_url = Some(active_probe.final_url.clone());
@@ -1775,10 +2368,18 @@ impl DownloadManager {
             }
         });
 
+        let mut sources = vec![probe.final_url.clone()];
+        for mirror in &item.mirror_urls {
+            if !sources.contains(mirror) {
+                sources.push(mirror.clone());
+            }
+        }
+
         let worker_ctx = Arc::new(WorkerContext {
             download_id: item.id.clone(),
             client: client.clone(),
             url: probe.final_url.clone(),
+            sources,
             headers: req_headers.clone(),
             etag: item.etag.clone(),
             last_modified: item.last_modified.clone(),
@@ -2060,6 +2661,7 @@ struct WorkerContext {
     download_id: String,
     client: Client,
     url: String,
+    sources: Vec<String>,
     headers: RequestHeaders,
     etag: Option<String>,
     last_modified: Option<String>,
@@ -2239,6 +2841,121 @@ async fn attempt_segment_once(
     ctx: Arc<WorkerContext>,
     seg_idx: u32,
 ) -> Result<(), TransferFailure> {
+    let source_count = ctx.sources.len().max(1);
+    let start_idx = (seg_idx as usize) % source_count;
+    let mut last_err: Option<TransferFailure> = None;
+
+    for offset in 0..source_count {
+        let source_url = ctx
+            .sources
+            .get((start_idx + offset) % source_count)
+            .unwrap_or(&ctx.url);
+        let res = if crate::ftp::is_ftp_url(source_url) {
+            attempt_ftp_segment_once(ctx.clone(), seg_idx, source_url).await
+        } else {
+            attempt_http_segment_once(ctx.clone(), seg_idx, source_url).await
+        };
+        match res {
+            Ok(()) => return Ok(()),
+            Err(TransferFailure::Cancelled) => return Err(TransferFailure::Cancelled),
+            Err(TransferFailure::RestartFromZero(msg)) => {
+                return Err(TransferFailure::RestartFromZero(msg));
+            }
+            Err(err) if offset + 1 < source_count => {
+                last_err = Some(err);
+                continue;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| TransferFailure::Fatal(EngineError::Io("no download sources available".to_owned()))))
+}
+
+async fn attempt_ftp_segment_once(
+    ctx: Arc<WorkerContext>,
+    seg_idx: u32,
+    source_url: &str,
+) -> Result<(), TransferFailure> {
+    let (start_byte, current_offset, end_byte) = {
+        let guard = ctx.windows.lock().await;
+        let Some(live) = guard.iter().find(|w| w.segment_index == seg_idx) else {
+            return Ok(());
+        };
+        (live.start_byte, live.current_offset, live.end_byte)
+    };
+    if ctx.known_total.is_some() && end_byte > 0 && current_offset > end_byte {
+        return Ok(());
+    }
+    if ctx.cancel.is_cancelled() {
+        return Err(TransferFailure::Cancelled);
+    }
+
+    let writer = Arc::new(ctx.writer.clone());
+    let limiter = Arc::new(ctx.speed_limiter.clone());
+    let end_opt = if ctx.resumable && end_byte > 0 {
+        Some(end_byte)
+    } else {
+        None
+    };
+
+    let mut prev_downloaded = 0_u64;
+    let windows_ref = ctx.windows.clone();
+    let total_ref = ctx.total_written.clone();
+    let seg_speeds_ref = ctx.seg_speeds.clone();
+    let mut last_tick = Instant::now();
+    let mut bytes_since_tick = 0_u64;
+
+    let _written = crate::ftp::download_ftp_range(
+        &ctx.download_id,
+        source_url,
+        current_offset,
+        end_opt,
+        writer,
+        limiter,
+        ctx.cancel.clone(),
+        |cum_bytes| {
+            let delta = cum_bytes.saturating_sub(prev_downloaded);
+            prev_downloaded = cum_bytes;
+            if delta > 0 {
+                total_ref.fetch_add(delta, Ordering::Relaxed);
+                bytes_since_tick += delta;
+                if let Ok(mut guard) = windows_ref.try_lock()
+                    && let Some(win) = guard.iter_mut().find(|w| w.segment_index == seg_idx)
+                {
+                    win.current_offset = current_offset + cum_bytes;
+                }
+                let elapsed = last_tick.elapsed().as_secs_f64();
+                if elapsed >= 0.25 {
+                    let speed = (bytes_since_tick as f64 / elapsed) as u64;
+                    if let Ok(mut map) = seg_speeds_ref.lock() {
+                        map.insert(seg_idx, speed);
+                    }
+                    last_tick = Instant::now();
+                    bytes_since_tick = 0;
+                }
+            }
+        },
+    )
+    .await?;
+
+    let mut guard = ctx.windows.lock().await;
+    if let Some(win) = guard.iter_mut().find(|w| w.segment_index == seg_idx) {
+        win.current_offset = current_offset + prev_downloaded;
+        win.completed = true;
+    }
+    if let Ok(mut map) = ctx.seg_speeds.lock() {
+        map.insert(seg_idx, 0);
+    }
+    let _ = start_byte;
+    Ok(())
+}
+
+async fn attempt_http_segment_once(
+    ctx: Arc<WorkerContext>,
+    seg_idx: u32,
+    source_url: &str,
+) -> Result<(), TransferFailure> {
     let (start_byte, mut current_offset, mut end_byte) = {
         let guard = ctx.windows.lock().await;
         let Some(live) = guard.iter().find(|w| w.segment_index == seg_idx) else {
@@ -2254,7 +2971,7 @@ async fn attempt_segment_once(
         return Err(TransferFailure::Cancelled);
     }
 
-    let mut req = apply_request_headers(ctx.client.get(&ctx.url), &ctx.headers);
+    let mut req = apply_request_headers(ctx.client.get(source_url), &ctx.headers);
     if ctx.resumable && end_byte > 0 {
         req = req.header(RANGE, format!("bytes={current_offset}-{end_byte}"));
         if current_offset > start_byte
@@ -2451,6 +3168,7 @@ fn extract_request_headers(item: &DownloadItem) -> RequestHeaders {
         basic_auth_username: stored.basic_auth_username,
         basic_auth_password: stored.basic_auth_password,
         custom_headers: stored.custom_headers,
+        browser_mode: item.browser_mode,
     }
 }
 
@@ -2597,6 +3315,7 @@ mod tests {
                 initial_peers: Some(vec![peer_addr]),
                 priority: None,
                 start_paused: false,
+                sequential: None,
             })
             .await
             .expect("start torrent");
@@ -2703,6 +3422,9 @@ mod tests {
             source_kind: TransferSourceKind::Http,
             torrent_info_hash: None,
             torrent_files_json: None,
+            mirror_urls: Vec::new(),
+            proxy_override: None,
+            browser_mode: false,
         };
         db.upsert_download(seeded).expect("seed download");
 
@@ -2795,6 +3517,9 @@ mod tests {
             source_kind: TransferSourceKind::Http,
             torrent_info_hash: None,
             torrent_files_json: None,
+            mirror_urls: Vec::new(),
+            proxy_override: None,
+            browser_mode: false,
         };
         db.upsert_download(seeded).expect("seed");
 
@@ -2804,6 +3529,215 @@ mod tests {
             .expect("schedule download");
         assert_eq!(scheduled.status, DownloadStatus::Scheduled);
         assert_eq!(scheduled.speed_bytes_per_sec, 0);
+
+        manager.inner.shutdown_supervisor.cancel();
+        db.shutdown().expect("shutdown");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn site_rules_proxy_precedence_and_browser_mode_headers_apply() {
+        use crate::settings::{ProxyMode, SiteNetworkRule};
+
+        let mut settings = AppSettings::default();
+        settings.proxy_mode = ProxyMode::Direct;
+        settings.site_network_rules = vec![SiteNetworkRule {
+            id: "rule-1".to_owned(),
+            domain_pattern: "*.example.org".to_owned(),
+            enabled: true,
+            max_connections: Some(4),
+            speed_limit_kbps: Some(512),
+            browser_mode: Some(true),
+            user_agent: None,
+            referrer: Some("https://example.org/".to_owned()),
+            cookie_header: Some("session=abc".to_owned()),
+            proxy_override: Some(ProxyOverride {
+                mode: ProxyMode::Http,
+                host: "127.0.0.1".to_owned(),
+                port: 8888,
+                username: None,
+                password: None,
+            }),
+        }];
+
+        let matched = match_site_rule("https://cdn.example.org/file.zip", &settings.site_network_rules)
+            .expect("wildcard rule should match");
+        assert_eq!(matched.id, "rule-1");
+
+        // Site rule wins over global
+        let site_eff = resolve_effective_proxy(&settings, Some(matched), None);
+        assert_eq!(site_eff.mode, ProxyMode::Http);
+        assert_eq!(site_eff.port, 8888);
+
+        // Per-download override wins over site rule
+        let dl_ov = ProxyOverride {
+            mode: ProxyMode::Socks5,
+            host: "127.0.0.1".to_owned(),
+            port: 1080,
+            username: None,
+            password: None,
+        };
+        let dl_eff = resolve_effective_proxy(&settings, Some(matched), Some(&dl_ov));
+        assert_eq!(dl_eff.mode, ProxyMode::Socks5);
+        assert_eq!(dl_eff.port, 1080);
+
+        // Browser mode injects Chrome UA and Sec-Fetch headers
+        let client = Client::new();
+        let req = apply_request_headers(
+            client.get("https://cdn.example.org/file.zip"),
+            &RequestHeaders {
+                browser_mode: true,
+                ..Default::default()
+            },
+        )
+        .build()
+        .unwrap();
+        assert!(
+            req.headers()
+                .get(reqwest::header::USER_AGENT)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("Chrome/")
+        );
+        assert_eq!(req.headers().get("Sec-Fetch-Dest").unwrap(), "document");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn refresh_download_url_validates_file_identity_before_resuming() {
+        use axum::{Router, http::header, response::IntoResponse, routing::get};
+        use tokio::net::TcpListener;
+
+        let app = Router::new()
+            .route(
+                "/same.bin",
+                get(|| async {
+                    (
+                        [
+                            (header::CONTENT_LENGTH, "1024"),
+                            (header::ACCEPT_RANGES, "bytes"),
+                            (header::ETAG, "\"etag-match\""),
+                        ],
+                        vec![b'A'; 1024],
+                    )
+                        .into_response()
+                }),
+            )
+            .route(
+                "/wrong-size.bin",
+                get(|| async {
+                    (
+                        [
+                            (header::CONTENT_LENGTH, "2048"),
+                            (header::ACCEPT_RANGES, "bytes"),
+                            (header::ETAG, "\"etag-match\""),
+                        ],
+                        vec![b'B'; 2048],
+                    )
+                        .into_response()
+                }),
+            )
+            .route(
+                "/wrong-etag.bin",
+                get(|| async {
+                    (
+                        [
+                            (header::CONTENT_LENGTH, "1024"),
+                            (header::ACCEPT_RANGES, "bytes"),
+                            (header::ETAG, "\"etag-other\""),
+                        ],
+                        vec![b'C'; 1024],
+                    )
+                        .into_response()
+                }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = DbConfig {
+            db_path: tmp.path().join("dropdock.db"),
+            default_downloads_dir: tmp.path().join("Downloads"),
+            default_cache_dir: tmp.path().join("Cache"),
+        };
+        let (db, _) = DbHandle::open(cfg).expect("open db");
+        let manager = DownloadManager::new(db.clone(), tokio::runtime::Handle::current());
+
+        let seeded = DownloadItem {
+            id: "dl-refresh-val".to_owned(),
+            library_id: "default".to_owned(),
+            url: format!("http://127.0.0.1:{}/expired.bin", addr.port()),
+            final_url: None,
+            filename: "file.bin".to_owned(),
+            save_path: tmp.path().join("Downloads/file.bin").to_string_lossy().into_owned(),
+            temp_path: None,
+            category: Category::Others,
+            status: DownloadStatus::Failed,
+            total_bytes: Some(1024),
+            downloaded_bytes: 256,
+            speed_bytes_per_sec: 0,
+            resumable: true,
+            etag: Some("\"etag-match\"".to_owned()),
+            last_modified: None,
+            mime_type: None,
+            referrer: None,
+            user_agent: None,
+            headers_json: "{}".to_owned(),
+            expected_sha256: None,
+            verified_hash: None,
+            integrity_status: IntegrityStatus::None,
+            error_message: Some("HTTP 403 expired".to_owned()),
+            priority: 0,
+            max_connections: 4,
+            scheduled_for: None,
+            completed_at: None,
+            created_at: 1000,
+            updated_at: 1000,
+            source_kind: TransferSourceKind::Http,
+            torrent_info_hash: None,
+            torrent_files_json: None,
+            mirror_urls: Vec::new(),
+            proxy_override: None,
+            browser_mode: false,
+        };
+        db.upsert_download(seeded).expect("seed");
+
+        // Mismatched size -> rejected
+        let size_err = manager
+            .refresh_download_url(
+                "dl-refresh-val",
+                format!("http://127.0.0.1:{}/wrong-size.bin", addr.port()),
+                false,
+            )
+            .await
+            .unwrap_err();
+        assert!(size_err.to_string().contains("does not match"));
+
+        // Mismatched ETag -> rejected
+        let etag_err = manager
+            .refresh_download_url(
+                "dl-refresh-val",
+                format!("http://127.0.0.1:{}/wrong-etag.bin", addr.port()),
+                false,
+            )
+            .await
+            .unwrap_err();
+        assert!(etag_err.to_string().contains("ETag"));
+
+        // Matching size & ETag -> accepted
+        let ok = manager
+            .refresh_download_url(
+                "dl-refresh-val",
+                format!("http://127.0.0.1:{}/same.bin", addr.port()),
+                false,
+            )
+            .await
+            .expect("matching refresh should succeed");
+        assert_eq!(ok.status, DownloadStatus::Paused);
+        assert_eq!(ok.downloaded_bytes, 256);
 
         manager.inner.shutdown_supervisor.cancel();
         db.shutdown().expect("shutdown");

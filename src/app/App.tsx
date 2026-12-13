@@ -221,6 +221,19 @@ export interface AppProps {
   locationHook?: BaseLocationHook;
 }
 
+function isMiniWindowContext(): boolean {
+  if (typeof window === "undefined") return false;
+  const internals = (
+    window as unknown as {
+      __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } };
+    }
+  ).__TAURI_INTERNALS__;
+  if (internals?.metadata?.currentWindow?.label === "mini") {
+    return true;
+  }
+  return window.location.hash.startsWith("#/mini");
+}
+
 export function App({ locationHook = useHashLocation }: AppProps) {
   useTheme();
   useInitializeAppData();
@@ -228,6 +241,7 @@ export function App({ locationHook = useHashLocation }: AppProps) {
     name: "DropDock",
     version: APP_VERSION,
   });
+  const miniWindow = isMiniWindowContext();
 
   useEffect(() => {
     let active = true;
@@ -237,12 +251,18 @@ export function App({ locationHook = useHashLocation }: AppProps) {
       })
       .catch(() => {});
 
-    if (!window.location.hash.startsWith("#/mini")) {
+    if (!miniWindow) {
       void showMainWindow().catch(() => {});
     }
 
+    const disableContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("contextmenu", disableContextMenu);
+
     return () => {
       active = false;
+      window.removeEventListener("contextmenu", disableContextMenu);
     };
   }, []);
 
@@ -251,9 +271,13 @@ export function App({ locationHook = useHashLocation }: AppProps) {
       <LazyMotion features={domMax}>
         <MotionConfig reducedMotion="user">
           <ErrorBoundary>
-            <Router hook={locationHook}>
-              <AppRoutes metadata={metadata} />
-            </Router>
+            {miniWindow ? (
+              <MiniWindowPage />
+            ) : (
+              <Router hook={locationHook}>
+                <AppRoutes metadata={metadata} />
+              </Router>
+            )}
             <ToastRegion />
           </ErrorBoundary>
         </MotionConfig>

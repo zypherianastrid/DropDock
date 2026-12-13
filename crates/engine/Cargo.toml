@@ -6,6 +6,7 @@ license.workspace = true
 description = "Pure Rust download engine for DropDock (no Tauri dependency)"
 
 [dependencies]
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
 backon = { version = "1.7", default-features = false, features = ["std", "tokio-sleep"] }
 base64 = { version = "0.23", default-features = false, features = ["std"] }
 bytes = { version = "1.12", default-features = false, features = ["std"] }
@@ -18,6 +19,7 @@ httpdate = { version = "1.0", default-features = false }
 librqbit = { version = "9.1", default-features = false, features = ["default-tls"] }
 md-5 = { version = "0.11", default-features = false }
 mime_guess = { version = "2.0", default-features = false, features = ["rev-mappings"] }
+native-tls = { version = "0.2", default-features = false }
 percent-encoding = { version = "2.3", default-features = false }
 regex = { version = "1.13", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy", "http2", "socks", "stream", "charset"] }
@@ -30,7 +32,8 @@ sha1 = { version = "0.11", default-features = false }
 sha2 = { version = "0.11", default-features = false }
 specta = { version = "=2.0.0-rc.29", default-features = false, features = ["derive", "std"] }
 thiserror = { version = "2", default-features = false }
-tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "fs", "io-util", "time", "sync", "net"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "fs", "io-util", "io-std", "time", "sync", "net", "process"] }
+tokio-native-tls = { version = "0.3", default-features = false }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 url = { version = "2.5", default-features = false }
@@ -46,6 +49,5 @@ winreg = { version = "0.56", default-features = false }
 windows = { version = "0.62", default-features = false, features = ["Win32_Foundation", "Win32_Security", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Power", "Win32_System_Shutdown", "Win32_System_Threading"] }
 
 [dev-dependencies]
-axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
 tempfile = { version = "3", default-features = false }
 tower-http = { version = "0.7", default-features = false, features = ["fs"] }

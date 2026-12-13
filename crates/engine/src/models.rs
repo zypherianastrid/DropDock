@@ -141,12 +141,13 @@ impl IntegrityStatus {
     }
 }
 
-/// Transfer transport backend (`http` multi-segment range or `torrent` peer swarm).
+/// Transfer transport backend (`http` multi-segment range, `ftp`/`ftps`, or `torrent` peer swarm).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum TransferSourceKind {
     #[default]
     Http,
+    Ftp,
     Torrent,
 }
 
@@ -154,12 +155,14 @@ impl TransferSourceKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Http => "http",
+            Self::Ftp => "ftp",
             Self::Torrent => "torrent",
         }
     }
 
     pub fn from_db(value: &str) -> Self {
         match value {
+            "ftp" => Self::Ftp,
             "torrent" => Self::Torrent,
             _ => Self::Http,
         }
@@ -231,6 +234,15 @@ pub struct DownloadItem {
     #[serde(default)]
     #[specta(optional)]
     pub torrent_files_json: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub mirror_urls: Vec<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub proxy_override: Option<crate::settings::ProxyOverride>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub browser_mode: bool,
 }
 
 /// Segment lifecycle state for multi-range transfers.

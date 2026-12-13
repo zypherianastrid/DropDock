@@ -2,12 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   EnqueueDownloadInput_Deserialize,
+  MediaAudioFormat,
+  MediaProbeResult,
+  MediaToolsStatus,
   ProbeMetadata_Serialize,
+  ProxyMode,
+  ProxyOverride,
   RoutingDecision_Serialize,
   TorrentProbeMetadata,
 } from "../../lib/bindings";
 import { formatBytes } from "../../lib/format";
-import { isTauriRuntime } from "../../lib/ipc";
+import { ipcResolveGoogleDriveUrl, isTauriRuntime } from "../../lib/ipc";
 import { useDownloadsData } from "../../lib/useAppData";
 import { useAppStore } from "../../stores/appStore";
 import {
@@ -22,6 +27,7 @@ import {
   IconHubOutline,
   NumberStepper,
   SegmentedControl,
+  Select,
   Switch,
   TextField,
 } from "../../ui";
@@ -47,7 +53,7 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-type AddMode = "single" | "batch";
+type AddMode = "single" | "batch" | "media";
 type StartBehavior = "start" | "paused" | "schedule";
 
 export function AddNewDownloadDialog() {
@@ -65,6 +71,10 @@ export function AddNewDownloadDialog() {
   const resolveRoutingPreview = useAppStore((s) => s.resolveRoutingPreview);
   const startDownload = useAppStore((s) => s.startDownload);
   const startTorrent = useAppStore((s) => s.startTorrent);
+  const startTorrentViaDebrid = useAppStore((s) => s.startTorrentViaDebrid);
+  const detectMediaTools = useAppStore((s) => s.detectMediaTools);
+  const probeMediaUrl = useAppStore((s) => s.probeMediaUrl);
+  const startMediaDownload = useAppStore((s) => s.startMediaDownload);
   const pickTorrentFile = useAppStore((s) => s.pickTorrentFile);
   const pickFolder = useAppStore((s) => s.pickFolder);
   const parseUrlsBatch = useAppStore((s) => s.parseUrlsBatch);
@@ -118,6 +128,29 @@ export function AddNewDownloadDialog() {
     settings.connectionsPerDownload,
   );
   const [priority, setPriority] = useState(0);
+  const [mirrorUrlsText, setMirrorUrlsText] = useState("");
+  const [proxyOverrideMode, setProxyOverrideMode] = useState<"global" | ProxyMode>("global");
+  const [proxyOverrideHost, setProxyOverrideHost] = useState("");
+  const [proxyOverridePort, setProxyOverridePort] = useState("8080");
+  const [browserMode, setBrowserMode] = useState(Boolean(settings.browserMode));
+  const [mediaTools, setMediaTools] = useState<MediaToolsStatus | null>(null);
+  const [mediaProbe, setMediaProbe] = useState<MediaProbeResult | null>(null);
+  const [mediaProbing, setMediaProbing] = useState(false);
+  const [mediaProbeError, setMediaProbeError] = useState<string | null>(null);
+  const [mediaFormatId, setMediaFormatId] = useState<string>("best");
+  const [mediaSelectedEntries, setMediaSelectedEntries] = useState<number[]>([]);
+  const [mediaDownloadSubs, setMediaDownloadSubs] = useState(false);
+  const [mediaSubLangs, setMediaSubLangs] = useState("en,id");
+  const [mediaEmbedSubs, setMediaEmbedSubs] = useState(false);
+  const [mediaAudioOnly, setMediaAudioOnly] = useState(false);
+  const [mediaAudioFormat, setMediaAudioFormat] =
+    useState<MediaAudioFormat>("mp3");
+  const [mediaCookiesBrowser, setMediaCookiesBrowser] = useState<string>("none");
+  const [mediaCookiesHeader, setMediaCookiesHeader] = useState("");
+  const [torrentSequential, setTorrentSequential] = useState(
+    Boolean(settings.torrentSequentialDefault),
+  );
+  const [useDebridService, setUseDebridService] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // Sync modal open defaults whenever opened with initial URLs or schedule flag
@@ -139,6 +172,25 @@ export function AddNewDownloadDialog() {
     setExpectedSha256("");
     setMaxConnections(settings.connectionsPerDownload);
     setPriority(0);
+    setMirrorUrlsText("");
+    setProxyOverrideMode("global");
+    setProxyOverrideHost("");
+    setProxyOverridePort("8080");
+    setBrowserMode(Boolean(settings.browserMode));
+    setMediaProbe(null);
+    setMediaProbeError(null);
+    setMediaFormatId("best");
+    setMediaSelectedEntries([]);
+    setMediaDownloadSubs(false);
+    setMediaSubLangs("en,id");
+    setMediaEmbedSubs(false);
+    setMediaAudioOnly(false);
+    setMediaAudioFormat("mp3");
+    setMediaCookiesBrowser("none");
+    setMediaCookiesHeader("");
+    setTorrentSequential(Boolean(settings.torrentSequentialDefault));
+    setUseDebridService(false);
+    void detectMediaTools().then(setMediaTools).catch(() => {});
     setApplyRouting(true);
     setShowMoreOptions(false);
     setStartBehavior(
@@ -248,7 +300,12 @@ export function AddNewDownloadDialog() {
 
       try {
         const parsed = new URL(trimmed);
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        if (
+          parsed.protocol !== "http:" &&
+          parsed.protocol !== "https:" &&
+          parsed.protocol !== "ftp:" &&
+          parsed.protocol !== "ftps:"
+        ) {
           return;
         }
       } catch {
@@ -375,6 +432,17 @@ export function AddNewDownloadDialog() {
       return;
     }
     setSingleUrl(val);
+    if (/drive\.google\.com|docs\.google\.com/i.test(val)) {
+      void ipcResolveGoogleDriveUrl(val).then((resolved) => {
+        if (resolved?.directUrl) {
+          setSingleUrl(resolved.directUrl);
+          addToast({
+            title: t("grabber.gdriveResolved", { fileId: resolved.fileId }),
+            tone: "info",
+          });
+        }
+      });
+    }
   };
 
   const handlePickTauriTorrentFile = async () => {
@@ -481,25 +549,86 @@ export function AddNewDownloadDialog() {
         startPaused: startBehavior === "paused",
         scheduleForNextWindow: startBehavior === "schedule",
         scheduledFor: null,
+        mirrorUrls: mirrorUrlsText
+          .split(/[\n,]+/)
+          .map((u) => u.trim())
+          .filter(Boolean),
+        proxyOverride:
+          proxyOverrideMode === "global"
+            ? null
+            : ({
+                mode: proxyOverrideMode,
+                host: proxyOverrideHost.trim(),
+                port: Number.parseInt(proxyOverridePort, 10) || 8080,
+              } satisfies ProxyOverride),
+        browserMode,
       };
 
-      if (mode === "single" && isTorrentTarget) {
-        const created = await startTorrent({
+      if (mode === "media") {
+        const url = targetUrlsForSubmit[0];
+        if (!url) return;
+        const created = await startMediaDownload({
           libraryId: activeLibraryId,
-          source: singleUrl.trim() || "upload.torrent",
-          torrentBytesBase64,
+          url,
           saveDir: effectiveSaveDir,
-          selectedFileIndices: torrentProbe?.files.length
-            ? selectedFileIndices
-            : null,
-          initialPeers: null,
-          priority,
+          titleOverride:
+            filenameOverride.trim() || mediaProbe?.title || null,
+          formatId:
+            mediaFormatId && mediaFormatId !== "best" ? mediaFormatId : null,
+          selectedIndices:
+            mediaProbe?.entries.length && mediaSelectedEntries.length > 0
+              ? mediaSelectedEntries
+              : null,
+          downloadSubtitles: mediaDownloadSubs,
+          subtitleLangs: mediaSubLangs.trim() || null,
+          embedSubtitles: mediaEmbedSubs,
+          audioOnly: mediaAudioOnly,
+          audioFormat: mediaAudioFormat,
+          cookiesFromBrowser:
+            mediaCookiesBrowser !== "none" ? mediaCookiesBrowser : null,
+          cookiesHeader: mediaCookiesHeader.trim() || null,
           startPaused: startBehavior === "paused",
         });
         addToast({
           title: t("addUrl.addedToast", { name: created.filename }),
           tone: "success",
         });
+      } else if (mode === "single" && isTorrentTarget) {
+        if (
+          useDebridService &&
+          settings.debridProvider &&
+          settings.debridProvider !== "none"
+        ) {
+          const debridItems = await startTorrentViaDebrid(
+            activeLibraryId,
+            singleUrl.trim(),
+            effectiveSaveDir,
+          );
+          addToast({
+            title: t("addUrl.addedToast", {
+              name: debridItems[0]?.filename ?? "Debrid",
+            }),
+            tone: "success",
+          });
+        } else {
+          const created = await startTorrent({
+            libraryId: activeLibraryId,
+            source: singleUrl.trim() || "upload.torrent",
+            torrentBytesBase64,
+            saveDir: effectiveSaveDir,
+            selectedFileIndices: torrentProbe?.files.length
+              ? selectedFileIndices
+              : null,
+            initialPeers: null,
+            priority,
+            startPaused: startBehavior === "paused",
+            sequential: torrentSequential,
+          });
+          addToast({
+            title: t("addUrl.addedToast", { name: created.filename }),
+            tone: "success",
+          });
+        }
       } else if (mode === "single") {
         const url = targetUrlsForSubmit[0];
         if (!url) return;
@@ -607,10 +736,197 @@ export function AddNewDownloadDialog() {
           options={[
             { value: "single", label: t("addUrl.singleMode") },
             { value: "batch", label: t("addUrl.batchMode") },
+            { value: "media", label: t("addUrl.mediaMode") },
           ]}
         />
 
-        {mode === "single" ? (
+        {mode === "media" ? (
+          <div className="flex flex-col gap-gutter-md">
+            <div className="flex flex-wrap items-center gap-gutter-xs">
+              <Badge variant={mediaTools?.ytDlpAvailable ? "success" : "warning"}>
+                {mediaTools?.ytDlpAvailable
+                  ? t("addUrl.mediaYtDlpReady")
+                  : t("addUrl.mediaYtDlpMissing")}
+              </Badge>
+              <Badge variant={mediaTools?.ffmpegAvailable ? "success" : "warning"}>
+                {mediaTools?.ffmpegAvailable
+                  ? t("addUrl.mediaFfmpegReady")
+                  : t("addUrl.mediaFfmpegMissing")}
+              </Badge>
+            </div>
+
+            <div className="flex items-end gap-gutter-sm">
+              <div className="flex-1 min-w-0">
+                <TextField
+                  label={t("addUrl.mediaUrlLabel")}
+                  type="text"
+                  mono
+                  value={singleUrl}
+                  onChange={setSingleUrl}
+                  placeholder="https://www.youtube.com/watch?v=... | playlist | @channel"
+                />
+              </div>
+              <Button
+                variant="secondary"
+                isDisabled={mediaProbing || !singleUrl.trim()}
+                onPress={() => {
+                  setMediaProbing(true);
+                  setMediaProbeError(null);
+                  const browser =
+                    mediaCookiesBrowser !== "none" ? mediaCookiesBrowser : null;
+                  void probeMediaUrl(singleUrl.trim(), browser)
+                    .then((res) => {
+                      setMediaProbe(res);
+                      setMediaSelectedEntries(res.entries.map((e) => e.index));
+                      if (res.subtitleLangs.length > 0) {
+                        setMediaSubLangs(res.subtitleLangs.slice(0, 3).join(","));
+                      }
+                    })
+                    .catch((err) => {
+                      setMediaProbeError(
+                        err instanceof Error ? err.message : String(err),
+                      );
+                    })
+                    .finally(() => setMediaProbing(false));
+                }}
+              >
+                {mediaProbing
+                  ? t("addUrl.mediaProbing")
+                  : t("addUrl.mediaProbeAction")}
+              </Button>
+            </div>
+
+            {mediaProbeError ? (
+              <p className="font-body text-body-sm text-dd-error">
+                {mediaProbeError}
+              </p>
+            ) : null}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+              <Select<string>
+                label={t("addUrl.mediaCookiesBrowser")}
+                selectedKey={mediaCookiesBrowser}
+                onSelectionChange={setMediaCookiesBrowser}
+                options={[
+                  { id: "none", label: t("addUrl.mediaCookiesNone") },
+                  { id: "chrome", label: "Chrome" },
+                  { id: "edge", label: "Microsoft Edge" },
+                  { id: "firefox", label: "Firefox" },
+                  { id: "brave", label: "Brave" },
+                  { id: "opera", label: "Opera" },
+                  { id: "vivaldi", label: "Vivaldi" },
+                ]}
+              />
+              <TextField
+                label={t("addUrl.mediaCookiesHeader")}
+                mono
+                value={mediaCookiesHeader}
+                onChange={setMediaCookiesHeader}
+                placeholder="session_id=...; token=..."
+              />
+            </div>
+
+            {mediaProbe ? (
+              <div className="p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border flex flex-col gap-gutter-sm">
+                <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+                  <span className="font-title text-title-sm text-dd-text truncate">
+                    {mediaProbe.title}
+                  </span>
+                  {mediaProbe.isChannel ? (
+                    <Badge variant="neutral">{t("addUrl.mediaChannelBadge")}</Badge>
+                  ) : mediaProbe.isPlaylist ? (
+                    <Badge variant="neutral">{t("addUrl.mediaPlaylistBadge")}</Badge>
+                  ) : null}
+                </div>
+
+                {mediaProbe.entries.length > 0 ? (
+                  <div className="max-h-40 overflow-y-auto dd-scroll-region rounded border border-dd-border bg-dd-surface divide-y divide-dd-border">
+                    {mediaProbe.entries.map((entry) => {
+                      const checked = mediaSelectedEntries.includes(entry.index);
+                      return (
+                        <div
+                          key={`${entry.index}-${entry.id}`}
+                          className="px-gutter-sm py-1 flex items-center gap-gutter-sm"
+                        >
+                          <Checkbox
+                            aria-label={entry.title}
+                            label={`${entry.index}. ${entry.title}`}
+                            isSelected={checked}
+                            onChange={(next) => {
+                              setMediaSelectedEntries((prev) =>
+                                next
+                                  ? [...prev, entry.index]
+                                  : prev.filter((idx) => idx !== entry.index),
+                              );
+                            }}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
+              <Select<string>
+                label={t("addUrl.mediaQualityLabel")}
+                selectedKey={mediaFormatId}
+                onSelectionChange={setMediaFormatId}
+                isDisabled={mediaAudioOnly}
+                options={[
+                  { id: "best", label: t("addUrl.mediaQualityBest") },
+                  ...(mediaProbe?.formats ?? []).map((f) => ({
+                    id: f.formatId,
+                    label: f.label,
+                  })),
+                ]}
+              />
+              <Select<MediaAudioFormat>
+                label={t("addUrl.mediaAudioFormatLabel")}
+                selectedKey={mediaAudioFormat}
+                onSelectionChange={setMediaAudioFormat}
+                isDisabled={!mediaAudioOnly}
+                options={[
+                  { id: "original", label: t("addUrl.mediaAudioOriginal") },
+                  { id: "mp3", label: "MP3 (FFmpeg)" },
+                  { id: "opus", label: "Opus (FFmpeg)" },
+                  { id: "flac", label: "FLAC (FFmpeg)" },
+                ]}
+              />
+              <Switch
+                label={t("addUrl.mediaAudioOnly")}
+                isSelected={mediaAudioOnly}
+                onChange={setMediaAudioOnly}
+              />
+              <Switch
+                label={t("addUrl.mediaDownloadSubtitles")}
+                isSelected={mediaDownloadSubs}
+                onChange={setMediaDownloadSubs}
+              />
+              {mediaDownloadSubs ? (
+                <>
+                  <TextField
+                    label={t("addUrl.mediaSubtitleLangs")}
+                    mono
+                    value={mediaSubLangs}
+                    onChange={setMediaSubLangs}
+                    placeholder="en,id"
+                  />
+                  {!mediaAudioOnly ? (
+                    <div className="flex items-end pb-1">
+                      <Switch
+                        label={t("addUrl.mediaEmbedSubtitles")}
+                        isSelected={mediaEmbedSubs}
+                        onChange={setMediaEmbedSubs}
+                      />
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          </div>
+        ) : mode === "single" ? (
           <>
             <div className="flex items-end gap-gutter-sm">
               <TextField
@@ -652,6 +968,24 @@ export function AddNewDownloadDialog() {
             </div>
 
             {/* Detected File Metadata Card */}
+            {isTorrentTarget ? (
+              <div className="flex flex-wrap items-center justify-between gap-gutter-md px-gutter-md py-gutter-sm rounded-lg bg-dd-surface-low border border-dd-border">
+                <Switch
+                  label={t("addUrl.torrentSequentialLabel")}
+                  isSelected={torrentSequential}
+                  onChange={setTorrentSequential}
+                />
+                {settings.debridProvider && settings.debridProvider !== "none" ? (
+                  <Switch
+                    label={t("addUrl.useDebridLabel", {
+                      provider: settings.debridProvider,
+                    })}
+                    isSelected={useDebridService}
+                    onChange={setUseDebridService}
+                  />
+                ) : null}
+              </div>
+            ) : null}
             <div className="flex flex-col gap-gutter-sm p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
               <div className="flex items-center justify-between gap-gutter-md">
                 <div className="flex items-center gap-gutter-md min-w-0">
@@ -964,6 +1298,55 @@ export function AddNewDownloadDialog() {
                   </span>
                 ) : null}
               </div>
+              {mode === "single" ? (
+                <div className="md:col-span-2">
+                  <TextField
+                    label={t("addUrl.mirrorsLabel")}
+                    mono
+                    value={mirrorUrlsText}
+                    onChange={setMirrorUrlsText}
+                    placeholder={t("addUrl.mirrorsPlaceholder")}
+                  />
+                </div>
+              ) : null}
+              <Select<"global" | ProxyMode>
+                label={t("addUrl.proxyOverrideLabel")}
+                selectedKey={proxyOverrideMode}
+                onSelectionChange={setProxyOverrideMode}
+                options={[
+                  { id: "global", label: t("addUrl.proxyGlobal") },
+                  { id: "direct", label: t("settings.bandwidth.proxyDirect") },
+                  { id: "system", label: t("settings.bandwidth.proxySystem") },
+                  { id: "http", label: t("settings.bandwidth.proxyHttp") },
+                  { id: "socks5", label: t("settings.bandwidth.proxySocks5") },
+                ]}
+              />
+              <div className="flex items-end pb-1">
+                <Switch
+                  label={t("addUrl.browserModeLabel")}
+                  isSelected={browserMode}
+                  onChange={setBrowserMode}
+                />
+              </div>
+              {proxyOverrideMode === "http" || proxyOverrideMode === "socks5" ? (
+                <>
+                  <TextField
+                    label={t("settings.bandwidth.proxyHost")}
+                    mono
+                    value={proxyOverrideHost}
+                    onChange={setProxyOverrideHost}
+                    placeholder="127.0.0.1"
+                  />
+                  <TextField
+                    label={t("settings.bandwidth.proxyPort")}
+                    mono
+                    inputMode="numeric"
+                    value={proxyOverridePort}
+                    onChange={setProxyOverridePort}
+                    placeholder="8080"
+                  />
+                </>
+              ) : null}
               <NumberStepper
                 label={t("addUrl.priorityLabel")}
                 minValue={-10}

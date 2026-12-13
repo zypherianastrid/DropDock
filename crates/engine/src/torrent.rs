@@ -65,6 +65,92 @@ pub struct EnqueueTorrentInput {
     pub initial_peers: Option<Vec<String>>,
     pub priority: Option<i32>,
     pub start_paused: bool,
+    #[serde(default)]
+    #[specta(optional)]
+    pub sequential: Option<bool>,
+}
+
+/// Curated public BitTorrent trackers appended when `torrentUsePublicTrackers` is enabled.
+pub const PUBLIC_TRACKERS: &[&str] = &[
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "https://tracker.tamersunion.org:443/announce",
+];
+
+/// Appends custom and optional public trackers to a `magnet:?` URI without duplicating existing trackers.
+pub fn merge_trackers_into_magnet(
+    raw_url: &str,
+    custom_trackers: &[String],
+    use_public_trackers: bool,
+) -> String {
+    if !is_magnet_uri(raw_url) {
+        return raw_url.to_owned();
+    }
+    let mut out = raw_url.trim().to_owned();
+    let lower = out.to_ascii_lowercase();
+    let mut candidates: Vec<&str> = custom_trackers
+        .iter()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if use_public_trackers {
+        candidates.extend_from_slice(PUBLIC_TRACKERS);
+    }
+    for tr in candidates {
+        let encoded = url::form_urlencoded::byte_serialize(tr.as_bytes()).collect::<String>();
+        if !lower.contains(&encoded.to_ascii_lowercase()) && !out.contains(tr) {
+            out.push_str("&tr=");
+            out.push_str(&encoded);
+        }
+    }
+    out
+}
+
+/// Evaluates whether `ip` matches any rule in `blocklist` (single IP, `CIDR`, or `start-end` IPv4 range).
+pub fn is_ip_blocked(ip: std::net::IpAddr, blocklist: &[String]) -> bool {
+    let std::net::IpAddr::V4(v4) = ip else {
+        return false;
+    };
+    let target = u32::from(v4);
+    for raw in blocklist {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((net_str, prefix_str)) = trimmed.split_once('/')
+            && let (Ok(net_ip), Ok(prefix)) = (
+                net_str.trim().parse::<std::net::Ipv4Addr>(),
+                prefix_str.trim().parse::<u32>(),
+            )
+            && prefix <= 32
+        {
+            let mask = if prefix == 0 {
+                0
+            } else {
+                !0_u32 << (32 - prefix)
+            };
+            if (target & mask) == (u32::from(net_ip) & mask) {
+                return true;
+            }
+        } else if let Some((start_str, end_str)) = trimmed.split_once('-')
+            && let (Ok(start_ip), Ok(end_ip)) = (
+                start_str.trim().parse::<std::net::Ipv4Addr>(),
+                end_str.trim().parse::<std::net::Ipv4Addr>(),
+            )
+        {
+            if target >= u32::from(start_ip) && target <= u32::from(end_ip) {
+                return true;
+            }
+        } else if let Ok(exact) = trimmed.parse::<std::net::Ipv4Addr>()
+            && u32::from(exact) == target
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Debug, Clone)]
@@ -515,7 +601,11 @@ impl TorrentCoordinator {
             std::fs::write(&meta_path, bytes).map_err(|err| EngineError::Io(err.to_string()))?;
             meta_path.to_string_lossy().into_owned()
         } else {
-            input.source.trim().to_owned()
+            merge_trackers_into_magnet(
+                input.source.trim(),
+                &settings.torrent_custom_trackers,
+                settings.torrent_use_public_trackers,
+            )
         };
 
         let initial_status = if input.start_paused {
@@ -558,6 +648,9 @@ impl TorrentCoordinator {
             source_kind: TransferSourceKind::Torrent,
             torrent_info_hash: Some(probe.info_hash.clone()),
             torrent_files_json: files_json,
+            mirror_urls: Vec::new(),
+            proxy_override: None,
+            browser_mode: false,
         };
 
         let stored = db.upsert_download(item.clone())?;
@@ -914,6 +1007,18 @@ impl TorrentCoordinator {
                     item.total_bytes
                 };
 
+                if is_seeding
+                    && stats.progress_bytes > 0
+                    && let Some(ratio_pct) = settings.torrent_seed_ratio_limit_percent
+                    && stats.uploaded_bytes.saturating_mul(100)
+                        >= stats.progress_bytes.saturating_mul(u64::from(ratio_pct))
+                {
+                    if let Some(session) = self.session.get() {
+                        let _ = session.pause(&entry.handle).await;
+                    }
+                    changed = true;
+                }
+
                 if stats.finished && !entry.completed_recorded {
                     let completed_at = Utc::now().timestamp_millis();
                     item.status = DownloadStatus::Completed;
@@ -1112,6 +1217,7 @@ mod tests {
                     initial_peers: Some(vec![peer_addr]),
                     priority: None,
                     start_paused: false,
+                    sequential: None,
                 },
             )
             .await
@@ -1157,5 +1263,26 @@ mod tests {
         );
 
         db.shutdown().expect("shutdown");
+    }
+
+    #[test]
+    fn merges_custom_and_public_trackers_and_matches_ip_blocklist() {
+        let merged = merge_trackers_into_magnet(
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+            &["udp://custom.tracker:8080/announce".to_owned()],
+            true,
+        );
+        assert!(merged.contains("custom.tracker"));
+        assert!(merged.contains("opentrackr.org"));
+
+        let rules = vec![
+            "10.0.0.0/8".to_owned(),
+            "192.168.1.50".to_owned(),
+            "203.0.113.10-203.0.113.20".to_owned(),
+        ];
+        assert!(is_ip_blocked("10.42.1.5".parse().unwrap(), &rules));
+        assert!(is_ip_blocked("192.168.1.50".parse().unwrap(), &rules));
+        assert!(is_ip_blocked("203.0.113.15".parse().unwrap(), &rules));
+        assert!(!is_ip_blocked("8.8.8.8".parse().unwrap(), &rules));
     }
 }
