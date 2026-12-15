@@ -69,7 +69,8 @@ pub use limiter::SpeedLimitCoordinator;
 pub use manager::{DownloadManager, DownloadPreviewInfo, EnqueueDownloadInput};
 pub use media::{
     MediaAudioFormat, MediaDownloadInput, MediaFormatOption, MediaPlaylistEntry, MediaProbeResult,
-    MediaToolsStatus, detect_media_tools, probe_media_url,
+    MediaToolsStatus, detect_media_tools, is_video_page_url, normalize_video_filename_hint,
+    probe_media_url,
 };
 pub use models::{
     Category, DownloadHistoryItem, DownloadItem, DownloadStatus, EngineSnapshot, IntegrityStatus,
@@ -165,7 +166,7 @@ mod tests {
     fn engine_info_reports_workspace_version() {
         let info = engine_info();
         assert_eq!(info.name, "DropDock Engine");
-        assert_eq!(info.version, "1.4.0");
+        assert_eq!(info.version, "1.4.1");
     }
 
     #[test]

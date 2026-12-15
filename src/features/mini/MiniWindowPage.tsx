@@ -14,6 +14,7 @@ import { formatBytes, formatSpeed } from "../../lib/format";
 import {
   ipcGetDownloadDetail,
   ipcGetMiniWindowState,
+  ipcResizeMiniWindowHeight,
   isTauriRuntime,
 } from "../../lib/ipc";
 import { minimizeMiniWindow } from "../../lib/tauri";
@@ -100,10 +101,14 @@ export function MiniWindowPage() {
   const [saveDir, setSaveDir] = useState("");
   const [editingPathInline, setEditingPathInline] = useState(false);
   const [rememberExtension, setRememberExtension] = useState(false);
+  const [mediaQuality, setMediaQuality] = useState<string>("best");
   const [submitting, setSubmitting] = useState(false);
   const [windowPhase, setWindowPhase] = useState<"open" | "closing">("open");
 
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const lastResizedHeightRef = useRef<number>(0);
   const customDirEditedRef = useRef(false);
   const progressCustomDirRef = useRef<Record<string, boolean>>({});
   const lastDetectedAtRef = useRef<number | null>(null);
@@ -243,6 +248,8 @@ export function MiniWindowPage() {
               probing: false,
               source: "manual",
               detectedAt: Date.now(),
+              isVideoPage: false,
+              qualityOptions: [],
             };
             applyMiniState({
               mode: "detected",
@@ -458,10 +465,14 @@ export function MiniWindowPage() {
     try {
       const targetDir =
         saveDir.trim() || payload.saveDir || activeLibrary?.rootDir || "";
+      const isMp3 = Boolean(payload.isVideoPage && mediaQuality === "mp3");
+      const effectiveFilename = isMp3
+        ? payload.filename.replace(/\.[^.]+$/, ".mp3")
+        : payload.filename;
       const input: EnqueueDownloadInput_Deserialize = {
         libraryId: activeLibraryId,
         url: payload.url,
-        filenameOverride: payload.filename,
+        filenameOverride: effectiveFilename,
         saveDir: targetDir,
         category,
         applyRouting: false,
@@ -475,6 +486,7 @@ export function MiniWindowPage() {
         startPaused: false,
         scheduleForNextWindow: later,
         scheduledFor: null,
+        mediaQuality: payload.isVideoPage ? mediaQuality : null,
       };
       const created = await acceptDetectedDownload(input, rememberExtension);
       if (later) {
@@ -681,15 +693,123 @@ export function MiniWindowPage() {
     [handleCancel, scheduleDownload],
   );
 
-  const ext = payload ? extractExtensionFromFilename(payload.filename) : null;
-  const categoryName = t(`sidebar.${category}`);
+  const isMp3Selected = Boolean(payload?.isVideoPage && mediaQuality === "mp3");
+  const effectiveDetectedFilename = payload
+    ? isMp3Selected
+      ? payload.filename.replace(/\.[^.]+$/, ".mp3")
+      : payload.filename
+    : "";
+  const effectiveContentType = isMp3Selected
+    ? "audio/mpeg"
+    : (payload?.contentType ?? null);
+  const selectedQualityOption = payload?.qualityOptions?.find(
+    (q) => q.id === mediaQuality,
+  );
+  const effectiveTotalBytes =
+    selectedQualityOption?.sizeBytes ?? payload?.totalBytes ?? null;
+  const ext = payload
+    ? extractExtensionFromFilename(effectiveDetectedFilename)
+    : null;
+  const categoryName = isMp3Selected
+    ? t("categories.audio", { defaultValue: "Audio" })
+    : t(`sidebar.${category}`);
   const host = payload ? extractHost(payload.url) : "";
-  const sizeText = payload?.totalBytes
-    ? formatBytes(payload.totalBytes, locale)
+  const sizeText = effectiveTotalBytes
+    ? formatBytes(effectiveTotalBytes, locale)
     : t("downloads.row.unknownSize");
   const detectedMeta = payload
-    ? resolveFileTypeMeta(payload.filename, payload.contentType, category)
+    ? resolveFileTypeMeta(
+        effectiveDetectedFilename,
+        effectiveContentType,
+        category,
+      )
     : null;
+  const detectedCategoryOptions = useMemo(
+    () =>
+      categoryOptions.map((opt) =>
+        isMp3Selected && opt.id === "media"
+          ? { ...opt, label: t("categories.audio", { defaultValue: "Audio" }) }
+          : opt,
+      ),
+    [categoryOptions, isMp3Selected, t],
+  );
+  const qualitySelectOptions = useMemo(() => {
+    const probed = payload?.qualityOptions;
+    if (probed && probed.length > 0) {
+      return probed.map((q) => ({
+        id: q.id,
+        label: q.sizeBytes
+          ? `${q.label} · ${formatBytes(q.sizeBytes, locale)}`
+          : q.label,
+      }));
+    }
+    return [
+      {
+        id: "best",
+        label: t("mini.qualityBest", { defaultValue: "Best Video (Auto MP4)" }),
+      },
+      { id: "1080", label: "1080p Full HD (MP4)" },
+      { id: "720", label: "720p HD (MP4)" },
+      { id: "480", label: "480p SD (MP4)" },
+      { id: "360", label: "360p (MP4)" },
+      {
+        id: "mp3",
+        label: t("mini.qualityMp3", { defaultValue: "Audio Only (MP3)" }),
+      },
+    ];
+  }, [locale, payload?.qualityOptions, t]);
+
+  const handleQualityChange = (nextKey: string) => {
+    setMediaQuality(nextKey);
+    if (!customDirEditedRef.current && payload) {
+      const sep = saveDir.includes("/") ? "/" : "\\";
+      if (nextKey === "mp3") {
+        setCategory("media");
+        if (/[\\/]video$/i.test(saveDir)) {
+          setSaveDir(saveDir.replace(/[\\/]video$/i, `${sep}Audio`));
+        } else if (!/[\\/]audio$/i.test(saveDir)) {
+          setSaveDir(`${saveDir.replace(/[\\/]+$/, "")}${sep}Audio`);
+        }
+      } else {
+        setSaveDir(payload.saveDir);
+        setCategory(payload.category);
+      }
+    }
+  };
+
+  useEffect(() => {
+    const headerEl = headerRef.current;
+    const stageEl = stageRef.current;
+    if (!headerEl || !stageEl || typeof ResizeObserver === "undefined") return;
+    const syncHeight = () => {
+      const h =
+        Math.ceil(
+          headerEl.getBoundingClientRect().height +
+            stageEl.getBoundingClientRect().height,
+        ) + 2;
+      if (h >= 200 && Math.abs(h - lastResizedHeightRef.current) >= 1) {
+        lastResizedHeightRef.current = h;
+        void ipcResizeMiniWindowHeight(h);
+      }
+    };
+    const rafId = requestAnimationFrame(syncHeight);
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(stageEl);
+    if (stageEl.firstElementChild) {
+      ro.observe(stageEl.firstElementChild);
+    }
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [
+    effectiveMode,
+    payload?.url,
+    payload?.isVideoPage,
+    trackedSegments.length,
+    trackedDownload?.status,
+    trackedDownload?.errorMessage,
+  ]);
 
   const headerTitle =
     effectiveMode === "completed"
@@ -706,6 +826,7 @@ export function MiniWindowPage() {
       className={`dd-mini-shell ${windowPhase === "open" ? "dd-mini-shell--animate-enter" : ""} h-screen w-screen bg-dd-surface text-dd-text flex flex-col overflow-hidden`}
     >
       <header
+        ref={headerRef}
         data-tauri-drag-region
         className="h-9 pl-gutter-lg pr-0 bg-dd-surface-low border-b border-dd-border flex items-center justify-between shrink-0"
       >
@@ -745,8 +866,9 @@ export function MiniWindowPage() {
       </header>
 
       <div
+        ref={stageRef}
         key={effectiveMode ?? (payload ? "detected" : "empty")}
-        className="dd-mini-stage flex-1 min-h-0 flex flex-col"
+        className="dd-mini-stage shrink-0 flex flex-col"
       >
         {effectiveMode === "progress" && trackedDownload ? (
           <MiniProgressView
@@ -800,19 +922,19 @@ export function MiniWindowPage() {
         ) : (
           <div
             data-testid="mini-detected-body"
-            className="flex-1 min-h-0 px-gutter-lg pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-md overflow-hidden"
+            className="shrink-0 px-gutter-lg pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-md overflow-hidden"
           >
             {/* Detected File Card */}
             <div className="flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
               <div className="flex items-center gap-gutter-md min-w-0">
                 <CategoryIcon
                   category={category}
-                  filename={payload.filename}
-                  mimeType={payload.contentType}
+                  filename={effectiveDetectedFilename}
+                  mimeType={effectiveContentType}
                 />
                 <div className="flex flex-col min-w-0">
                   <span className="font-title text-title-sm text-dd-text truncate">
-                    {payload.filename}
+                    {effectiveDetectedFilename}
                   </span>
                   <span className="font-mono text-mono-xs text-dd-text-muted tabular-nums truncate">
                     {sizeText} · {detectedMeta?.typeLabel ?? categoryName} ·{" "}
@@ -846,13 +968,22 @@ export function MiniWindowPage() {
               value={payload.url}
             />
 
+            {payload.isVideoPage ? (
+              <Select
+                label={t("mini.qualityLabel", { defaultValue: "Quality & Format" })}
+                selectedKey={mediaQuality}
+                onSelectionChange={(key) => handleQualityChange(String(key))}
+                options={qualitySelectOptions}
+              />
+            ) : null}
+
             {/* Category & Save As */}
             <div className="grid grid-cols-3 gap-gutter-md">
               <Select
                 label={t("mini.categoryLabel")}
                 selectedKey={category}
                 onSelectionChange={handleCategoryChange}
-                options={categoryOptions}
+                options={detectedCategoryOptions}
               />
 
               <div className="col-span-2 flex flex-col gap-gutter-xs">
@@ -1049,7 +1180,7 @@ function MiniProgressView({
   return (
     <div
       data-testid="mini-progress-body"
-      className="flex-1 min-h-0 px-gutter-lg pt-gutter-lg pb-gutter-xl flex flex-col gap-gutter-md overflow-hidden"
+      className="shrink-0 px-gutter-lg pt-gutter-lg pb-gutter-lg flex flex-col gap-gutter-md overflow-hidden"
     >
       <div className="shrink-0 flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
         <div className="flex items-center gap-gutter-md min-w-0">
@@ -1128,26 +1259,28 @@ function MiniProgressView({
         aria-label={t("mini.saveAsLabel")}
         className="border-0 p-0 m-0 min-w-0 shrink-0 flex items-center gap-gutter-xs"
       >
-        <Tooltip content={currentSaveDir || download.savePath} placement="top">
-          <Button
-            data-testid="mini-save-to-btn"
-            variant="secondary"
-            size="sm"
-            className="flex-1 min-w-0 h-8 px-gutter-sm py-0 justify-start overflow-hidden"
-            onPress={onOpenSaveFolder}
-          >
-            <IconFolder
-              aria-hidden="true"
-              className="w-5 h-5 text-folder-blue shrink-0"
-            />
-            <span className="text-dd-text-muted shrink-0">
-              {t("mini.saveToLabel")}
-            </span>
-            <span className="font-mono text-mono-xs text-dd-text truncate min-w-0">
-              {folderDisplayName}
-            </span>
-          </Button>
-        </Tooltip>
+        <div className="flex-1 min-w-0 flex [&>span]:flex-1 [&>span]:min-w-0">
+          <Tooltip content={currentSaveDir || download.savePath} placement="top">
+            <Button
+              data-testid="mini-save-to-btn"
+              variant="secondary"
+              size="sm"
+              className="w-full min-w-0 h-8 px-gutter-sm py-0 justify-start overflow-hidden"
+              onPress={onOpenSaveFolder}
+            >
+              <IconFolder
+                aria-hidden="true"
+                className="w-5 h-5 text-folder-blue shrink-0"
+              />
+              <span className="text-dd-text-muted shrink-0">
+                {t("mini.saveToLabel")}
+              </span>
+              <span className="font-mono text-mono-xs text-dd-text truncate min-w-0">
+                {folderDisplayName}
+              </span>
+            </Button>
+          </Tooltip>
+        </div>
 
         <Tooltip content={t("mini.browse")} placement="top">
           <Button
@@ -1418,7 +1551,7 @@ function MiniCompletedView({
   return (
     <div
       data-testid="mini-completed-body"
-      className="flex-1 min-h-0 px-gutter-lg pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-md overflow-hidden"
+      className="shrink-0 px-gutter-lg pt-gutter-lg pb-gutter-md flex flex-col gap-gutter-md overflow-hidden"
     >
       <div className="flex items-center justify-between gap-gutter-md p-gutter-md rounded-lg bg-dd-surface-low border border-dd-border">
         <div className="flex items-center gap-gutter-md min-w-0">

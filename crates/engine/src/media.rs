@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,107 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::EngineError;
+
+const DIRECT_MEDIA_EXTENSIONS: &[&str] = &[
+    ".mp4", ".webm", ".mkv", ".mov", ".m4v", ".avi", ".flv", ".wmv", ".ts",
+    ".m4a", ".mp3", ".opus", ".flac", ".wav", ".ogg", ".aac",
+];
+
+/// Returns `true` when `raw_url` (or `source == Some("floating-video-button")`) represents a
+/// video-hosting webpage (e.g. YouTube, Vimeo, TikTok, Twitch) rather than a direct media binary,
+/// so DropDock routes it through `yt-dlp` instead of downloading raw HTML.
+pub fn is_video_page_url(raw_url: &str, source: Option<&str>) -> bool {
+    let Ok(parsed) = url::Url::parse(raw_url.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let path_lower = parsed.path().to_ascii_lowercase();
+    if DIRECT_MEDIA_EXTENSIONS
+        .iter()
+        .any(|ext| path_lower.ends_with(ext))
+    {
+        return false;
+    }
+    if source == Some("floating-video-button") {
+        return true;
+    }
+    let Some(host) = parsed.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    let host = host.trim_start_matches("www.");
+    if matches!(
+        host,
+        "youtube.com"
+            | "m.youtube.com"
+            | "music.youtube.com"
+            | "youtu.be"
+            | "youtube-nocookie.com"
+            | "vimeo.com"
+            | "player.vimeo.com"
+            | "dailymotion.com"
+            | "dai.ly"
+            | "twitch.tv"
+            | "clips.twitch.tv"
+            | "tiktok.com"
+            | "bilibili.com"
+            | "b23.tv"
+            | "fb.watch"
+            | "rumble.com"
+            | "odysee.com"
+    ) {
+        return true;
+    }
+    if (host.ends_with(".youtube.com") || host.ends_with(".tiktok.com"))
+        && !path_lower.is_empty()
+    {
+        return true;
+    }
+    if (host == "facebook.com" || host == "m.facebook.com")
+        && (path_lower.contains("/watch")
+            || path_lower.contains("/reel")
+            || path_lower.contains("/videos"))
+    {
+        return true;
+    }
+    if host == "instagram.com"
+        && (path_lower.starts_with("/reel/")
+            || path_lower.starts_with("/p/")
+            || path_lower.starts_with("/tv/"))
+    {
+        return true;
+    }
+    if (host == "x.com" || host == "twitter.com") && path_lower.contains("/status/") {
+        return true;
+    }
+    false
+}
+
+/// Cleans a page title into a safe `.mp4` filename hint for video downloads.
+pub fn normalize_video_filename_hint(raw_title: Option<&str>) -> String {
+    let stripped = raw_title
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches(" - YouTube")
+        .trim_end_matches(" | YouTube")
+        .trim();
+    let cleaned = crate::filename::sanitize_windows_filename(stripped);
+    if cleaned.is_empty() || cleaned.eq_ignore_ascii_case("download.bin") {
+        return "video.mp4".to_owned();
+    }
+    let lower = cleaned.to_ascii_lowercase();
+    if lower.ends_with(".mp4")
+        || lower.ends_with(".mkv")
+        || lower.ends_with(".webm")
+        || lower.ends_with(".m4a")
+        || lower.ends_with(".mp3")
+    {
+        cleaned
+    } else {
+        format!("{cleaned}.mp4")
+    }
+}
 
 /// Audio conversion target when downloading audio-only media via yt-dlp + FFmpeg.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
@@ -383,6 +484,55 @@ pub async fn probe_media_url(
     parse_ytdlp_probe_json(&valid_url, &stdout)
 }
 
+/// Structured live telemetry emitted by `run_ytdlp_download`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MediaProgressUpdate {
+    pub percent: f64,
+    pub downloaded_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub speed_bps: Option<u64>,
+}
+
+/// Parses `DROPDOCK_PROG|<downloaded>|<total>|<speed>|<pct>` or standard `yt-dlp --newline` progress lines.
+pub fn parse_ytdlp_progress_update(line: &str) -> Option<MediaProgressUpdate> {
+    if let Some(rest) = line.strip_prefix("DROPDOCK_PROG|") {
+        let mut parts = rest.split('|');
+        let dl = parts.next().and_then(|s| s.trim().parse::<u64>().ok());
+        let total = parts
+            .next()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .map(|v| v.max(0.0) as u64)
+            .filter(|&v| v > 0);
+        let speed = parts
+            .next()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .map(|v| v.max(0.0) as u64);
+        let pct_raw = parts
+            .next()
+            .and_then(|s| s.trim().trim_end_matches('%').trim().parse::<f64>().ok());
+        let percent = pct_raw
+            .or_else(|| {
+                dl.zip(total)
+                    .map(|(d, t)| ((d as f64) / (t as f64) * 100.0).clamp(0.0, 100.0))
+            })
+            .unwrap_or(0.0)
+            .clamp(0.0, 100.0);
+        return Some(MediaProgressUpdate {
+            percent,
+            downloaded_bytes: dl,
+            total_bytes: total,
+            speed_bps: speed,
+        });
+    }
+    let (pct, speed) = parse_ytdlp_progress_line(line)?;
+    Some(MediaProgressUpdate {
+        percent: pct,
+        downloaded_bytes: None,
+        total_bytes: None,
+        speed_bps: speed,
+    })
+}
+
 /// Builds `yt-dlp` CLI arguments for downloading video/playlist/channel with FFmpeg subtitles and audio conversion.
 pub fn build_ytdlp_download_args(
     opts: &MediaDownloadInput,
@@ -391,6 +541,11 @@ pub fn build_ytdlp_download_args(
 ) -> Vec<String> {
     let mut args = vec![
         "--newline".to_owned(),
+        "--progress".to_owned(),
+        "--progress-template".to_owned(),
+        "download:DROPDOCK_PROG|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(progress.speed)s|%(progress._percent_str)s".to_owned(),
+        "--concurrent-fragments".to_owned(),
+        "4".to_owned(),
         "--no-warnings".to_owned(),
         "-o".to_owned(),
         output_template.to_string_lossy().into_owned(),
@@ -411,11 +566,14 @@ pub fn build_ytdlp_download_args(
         args.push(browser.to_owned());
     }
 
-    if let Some(cookie_hdr) = opts
-        .cookies_header
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    let is_youtube = opts.url.to_ascii_lowercase().contains("youtube.com")
+        || opts.url.to_ascii_lowercase().contains("youtu.be");
+    if !is_youtube
+        && let Some(cookie_hdr) = opts
+            .cookies_header
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     {
         args.push("--add-header".to_owned());
         args.push(format!("Cookie:{cookie_hdr}"));
@@ -437,17 +595,13 @@ pub fn build_ytdlp_download_args(
             args.push("--audio-format".to_owned());
             args.push(fmt.to_owned());
         }
-    } else if let Some(fmt) = opts
-        .format_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        args.push("-f".to_owned());
-        args.push(format!("{fmt}+bestaudio/best/{fmt}"));
     } else {
+        if ffmpeg_path.is_some() {
+            args.push("--merge-output-format".to_owned());
+            args.push("mp4".to_owned());
+        }
         args.push("-f".to_owned());
-        args.push("bestvideo+bestaudio/best".to_owned());
+        args.push(format_selector_for_options(opts, ffmpeg_path.is_some()));
     }
 
     if opts.download_subtitles {
@@ -481,7 +635,7 @@ pub fn parse_ytdlp_progress_line(line: &str) -> Option<(f64, Option<u64>)> {
     Some((pct, None))
 }
 
-/// Executes a `yt-dlp` (+ `FFmpeg`) download task with cancellation and progress callbacks.
+/// Executes a `yt-dlp` (+ `FFmpeg`) download task with cancellation and rich progress callbacks.
 pub async fn run_ytdlp_download<F>(
     opts: &MediaDownloadInput,
     output_template: &Path,
@@ -489,14 +643,14 @@ pub async fn run_ytdlp_download<F>(
     mut on_progress: F,
 ) -> Result<(), EngineError>
 where
-    F: FnMut(f64) + Send,
+    F: FnMut(MediaProgressUpdate) + Send,
 {
     let ytdlp = ensure_ytdlp_installed().await?;
     let mut tools = detect_media_tools();
-    if tools.ffmpeg_path.is_none() && (opts.audio_only || opts.embed_subtitles) {
-        if let Ok(ff) = crate::helpers::ensure_ffmpeg_ready().await {
-            tools.ffmpeg_path = Some(ff);
-        }
+    if tools.ffmpeg_path.is_none()
+        && let Ok(ff) = crate::helpers::ensure_ffmpeg_ready().await
+    {
+        tools.ffmpeg_path = Some(ff);
     }
     let args = build_ytdlp_download_args(opts, output_template, tools.ffmpeg_path.as_deref());
 
@@ -516,6 +670,19 @@ where
         .spawn()
         .map_err(|err| EngineError::Io(format!("failed to start yt-dlp: {err}")))?;
 
+    let stderr_handle = child.stderr.take().map(|err_pipe| {
+        tokio::spawn(async move {
+            let mut err_lines = Vec::new();
+            let mut reader = BufReader::new(err_pipe).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                if err_lines.len() < 20 {
+                    err_lines.push(line);
+                }
+            }
+            err_lines.join("\n")
+        })
+    });
+
     let stdout = child.stdout.take();
     if let Some(out) = stdout {
         let mut lines = BufReader::new(out).lines();
@@ -528,8 +695,8 @@ where
                 res = lines.next_line() => {
                     match res {
                         Ok(Some(line)) => {
-                            if let Some((pct, _)) = parse_ytdlp_progress_line(&line) {
-                                on_progress(pct);
+                            if let Some(update) = parse_ytdlp_progress_update(&line) {
+                                on_progress(update);
                             }
                         }
                         Ok(None) => break,
@@ -544,11 +711,222 @@ where
         .wait()
         .await
         .map_err(|err| EngineError::Io(format!("failed waiting for yt-dlp: {err}")))?;
+    let stderr_msg = match stderr_handle {
+        Some(h) => h.await.unwrap_or_default(),
+        None => String::new(),
+    };
     if !status.success() {
-        return Err(EngineError::Io(format!(
-            "yt-dlp exited with status {}",
-            status.code().unwrap_or(-1)
-        )));
+        let detail = stderr_msg.trim();
+        return Err(EngineError::Io(if detail.is_empty() {
+            format!("yt-dlp exited with status {}", status.code().unwrap_or(-1))
+        } else {
+            detail.to_owned()
+        }));
+    }
+    Ok(())
+}
+
+/// Builds the `yt-dlp -f` format selector for resolution caps (`360`..`1080`), audio-only, or best quality.
+pub fn format_selector_for_options(opts: &MediaDownloadInput, has_ffmpeg: bool) -> String {
+    if opts.audio_only {
+        return "bestaudio[ext=m4a]/bestaudio/best".to_owned();
+    }
+    if let Some(fmt) = opts
+        .format_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("best"))
+    {
+        if fmt.chars().all(|c| c.is_ascii_digit()) {
+            return if has_ffmpeg {
+                format!(
+                    "bestvideo[height<={fmt}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={fmt}]+bestaudio/best[height<={fmt}]/best"
+                )
+            } else {
+                format!("b[height<={fmt}][ext=mp4]/b[height<={fmt}]/best")
+            };
+        }
+        return if has_ffmpeg {
+            format!("{fmt}+bestaudio/best/{fmt}")
+        } else {
+            format!("{fmt}/best[ext=mp4]/best")
+        };
+    }
+    if has_ffmpeg {
+        "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best".to_owned()
+    } else {
+        "b[ext=mp4]/b/bestvideo+bestaudio/best".to_owned()
+    }
+}
+
+/// Direct HTTP/HTTPS stream resolved by `yt-dlp -j` for multi-segment downloading.
+#[derive(Debug, Clone)]
+pub struct ResolvedMediaStream {
+    pub url: String,
+    pub ext: String,
+    pub total_bytes: Option<u64>,
+    pub headers: Vec<(String, String)>,
+}
+
+/// Resolved direct stream set for a single media URL.
+#[derive(Debug, Clone)]
+pub struct ResolvedYtdlpDownload {
+    pub streams: Vec<ResolvedMediaStream>,
+}
+
+fn parse_stream_entry(val: &serde_json::Value) -> Option<ResolvedMediaStream> {
+    let url = val.get("url")?.as_str()?.trim().to_owned();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return None;
+    }
+    let protocol = val
+        .get("protocol")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https")
+        .to_ascii_lowercase();
+    if protocol != "http" && protocol != "https" {
+        return None;
+    }
+    let ext = val
+        .get("ext")
+        .and_then(|v| v.as_str())
+        .unwrap_or("mp4")
+        .to_owned();
+    let total_bytes = val
+        .get("filesize")
+        .and_then(|v| v.as_u64())
+        .or_else(|| val.get("filesize_approx").and_then(|v| v.as_u64()));
+    let mut headers = Vec::new();
+    if let Some(obj) = val.get("http_headers").and_then(|v| v.as_object()) {
+        for (k, v) in obj {
+            if let Some(s) = v.as_str() {
+                headers.push((k.clone(), s.to_owned()));
+            }
+        }
+    }
+    Some(ResolvedMediaStream {
+        url,
+        ext,
+        total_bytes,
+        headers,
+    })
+}
+
+/// Resolves direct video/audio HTTP stream URLs via `yt-dlp -j` for DropDock's multi-segment downloader.
+pub async fn resolve_ytdlp_streams(
+    opts: &MediaDownloadInput,
+    has_ffmpeg: bool,
+) -> Result<ResolvedYtdlpDownload, EngineError> {
+    if opts.download_subtitles || opts.selected_indices.as_ref().is_some_and(|v| !v.is_empty()) {
+        return Err(EngineError::InvalidInput(
+            "multi-segment resolver applies only to single media without subtitles".to_owned(),
+        ));
+    }
+    let ytdlp = ensure_ytdlp_installed().await?;
+    let selector = format_selector_for_options(opts, has_ffmpeg);
+    let mut cmd = Command::new(&ytdlp);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    if is_unified_tools_binary(&ytdlp) {
+        cmd.arg("yt-dlp");
+    }
+    cmd.arg("-j")
+        .arg("--no-warnings")
+        .arg("--no-playlist")
+        .arg("-f")
+        .arg(&selector);
+    if let Some(browser) = opts
+        .cookies_from_browser
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        cmd.arg("--cookies-from-browser").arg(browser);
+    }
+    cmd.arg(opts.url.trim());
+
+    let output = tokio::time::timeout(std::time::Duration::from_secs(30), cmd.output())
+        .await
+        .map_err(|_| EngineError::Io("yt-dlp stream resolution timed out".to_owned()))?
+        .map_err(|err| EngineError::Io(format!("failed to invoke yt-dlp -j: {err}")))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(EngineError::Io(if stderr.is_empty() {
+            "yt-dlp -j failed".to_owned()
+        } else {
+            stderr
+        }));
+    }
+
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|err| EngineError::Io(format!("invalid yt-dlp -j output: {err}")))?;
+
+    let streams = if let Some(arr) = json.get("requested_formats").and_then(|v| v.as_array()) {
+        if arr.is_empty() {
+            return Err(EngineError::Io("empty requested_formats".to_owned()));
+        }
+        arr.iter()
+            .map(parse_stream_entry)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| EngineError::Io("non-HTTP stream protocol in requested_formats".to_owned()))?
+    } else {
+        vec![
+            parse_stream_entry(&json)
+                .ok_or_else(|| EngineError::Io("non-HTTP stream protocol at root".to_owned()))?,
+        ]
+    };
+
+    Ok(ResolvedYtdlpDownload { streams })
+}
+
+/// Merges downloaded video + audio streams into MP4, or converts a single audio stream to MP3 via FFmpeg.
+pub async fn merge_media_streams_with_ffmpeg(
+    ffmpeg_path: &str,
+    inputs: &[PathBuf],
+    output_path: &Path,
+    audio_only_mp3: bool,
+) -> Result<(), EngineError> {
+    let mut cmd = Command::new(ffmpeg_path);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    if is_unified_tools_binary(ffmpeg_path) {
+        cmd.arg("ffmpeg");
+    }
+    cmd.arg("-y").arg("-loglevel").arg("error");
+    for inp in inputs {
+        cmd.arg("-i").arg(inp);
+    }
+    if audio_only_mp3 {
+        cmd.arg("-vn")
+            .arg("-codec:a")
+            .arg("libmp3lame")
+            .arg("-q:a")
+            .arg("2");
+    } else if inputs.len() >= 2 {
+        cmd.arg("-c").arg("copy").arg("-movflags").arg("+faststart");
+    } else {
+        cmd.arg("-c").arg("copy");
+    }
+    cmd.arg(output_path);
+
+    let output = cmd
+        .output()
+        .await
+        .map_err(|err| EngineError::Io(format!("failed to invoke ffmpeg: {err}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(EngineError::Io(if stderr.is_empty() {
+            "ffmpeg merge failed".to_owned()
+        } else {
+            stderr
+        }));
     }
     Ok(())
 }
@@ -631,5 +1009,71 @@ mod tests {
     fn parses_ytdlp_progress_percentage() {
         let (pct, _) = parse_ytdlp_progress_line("[download]  42.5% of ~  120.00MiB at    4.50MiB/s ETA 00:15").unwrap();
         assert!((pct - 42.5).abs() < 0.01);
+
+        let rich = parse_ytdlp_progress_update("DROPDOCK_PROG|1048576|2097152|524288.0| 50.0%").unwrap();
+        assert_eq!(rich.downloaded_bytes, Some(1_048_576));
+        assert_eq!(rich.total_bytes, Some(2_097_152));
+        assert_eq!(rich.speed_bps, Some(524_288));
+        assert!((rich.percent - 50.0).abs() < 0.01);
+
+        let fallback = parse_ytdlp_progress_update("[download]  75.0% of ~  10.00MiB at  1.00MiB/s").unwrap();
+        assert!((fallback.percent - 75.0).abs() < 0.01);
+        assert_eq!(fallback.downloaded_bytes, None);
+    }
+
+    #[test]
+    fn builds_ytdlp_args_for_youtube_without_cookie_header_leak() {
+        let opts = MediaDownloadInput {
+            library_id: "default".to_owned(),
+            url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".to_owned(),
+            save_dir: "C:\\Downloads".to_owned(),
+            title_override: None,
+            format_id: None,
+            selected_indices: None,
+            download_subtitles: false,
+            subtitle_langs: None,
+            embed_subtitles: false,
+            audio_only: false,
+            audio_format: MediaAudioFormat::Original,
+            cookies_from_browser: None,
+            cookies_header: Some("SID=secret".to_owned()),
+            start_paused: false,
+        };
+        let args = build_ytdlp_download_args(
+            &opts,
+            Path::new("C:\\Downloads\\video.mp4"),
+            Some("C:\\tools\\ffmpeg.exe"),
+        );
+        assert!(!args.iter().any(|a| a.contains("SID=secret")));
+        assert!(args.contains(&"--merge-output-format".to_owned()));
+        assert!(args.contains(&"mp4".to_owned()));
+
+        let args_no_ff = build_ytdlp_download_args(
+            &opts,
+            Path::new("C:\\Downloads\\video.mp4"),
+            None,
+        );
+        assert!(!args_no_ff.contains(&"--merge-output-format".to_owned()));
+        assert!(args_no_ff.contains(&"b[ext=mp4]/b/bestvideo+bestaudio/best".to_owned()));
+
+        let mut opts_720 = opts.clone();
+        opts_720.format_id = Some("720".to_owned());
+        let sel_720 = format_selector_for_options(&opts_720, true);
+        assert!(sel_720.contains("height<=720"));
+        let sel_720_no_ff = format_selector_for_options(&opts_720, false);
+        assert!(sel_720_no_ff.starts_with("b[height<=720]"));
+    }
+
+    #[test]
+    fn detects_video_page_urls_and_normalizes_youtube_titles() {
+        assert!(is_video_page_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ", None));
+        assert!(is_video_page_url("https://youtu.be/dQw4w9WgXcQ", None));
+        assert!(is_video_page_url("https://example.org/player", Some("floating-video-button")));
+        assert!(!is_video_page_url("https://cdn.example.org/demo.mp4", Some("floating-video-button")));
+        assert!(!is_video_page_url("https://example.org/installer.exe", None));
+        assert_eq!(
+            normalize_video_filename_hint(Some("Rick Astley - Never Gonna Give You Up - YouTube")),
+            "Rick Astley - Never Gonna Give You Up.mp4"
+        );
     }
 }

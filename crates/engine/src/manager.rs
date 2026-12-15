@@ -92,6 +92,9 @@ pub struct EnqueueDownloadInput {
     #[serde(default)]
     #[specta(optional)]
     pub browser_mode: Option<bool>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub media_quality: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1296,6 +1299,7 @@ impl DownloadManager {
                 mirror_urls: (!existing.mirror_urls.is_empty()).then_some(existing.mirror_urls),
                 proxy_override: existing.proxy_override,
                 browser_mode: Some(existing.browser_mode),
+                media_quality: None,
             },
             stored_headers.custom_headers,
         )
@@ -1549,12 +1553,7 @@ impl DownloadManager {
             ));
         }
 
-        let tools = crate::media::detect_media_tools();
-        if !tools.yt_dlp_available {
-            return Err(EngineError::NotFound(
-                "yt-dlp is not installed on PATH or alongside DropDock".to_owned(),
-            ));
-        }
+        let _ = crate::helpers::ensure_ytdlp_ready().await?;
 
         let now = Utc::now().timestamp_millis();
         let ext = if input.audio_only {
@@ -1582,6 +1581,12 @@ impl DownloadManager {
             save_path.clone()
         };
 
+        let configured_conns = self
+            .inner
+            .db
+            .get_settings()
+            .map(|s| s.connections_per_download.clamp(2, 8))
+            .unwrap_or(4);
         let item = DownloadItem {
             id: Uuid::new_v4().to_string(),
             library_id: input.library_id.clone(),
@@ -1599,7 +1604,7 @@ impl DownloadManager {
             total_bytes: Some(100),
             downloaded_bytes: 0,
             speed_bytes_per_sec: 0,
-            resumable: false,
+            resumable: true,
             etag: None,
             last_modified: None,
             mime_type: None,
@@ -1611,7 +1616,7 @@ impl DownloadManager {
             integrity_status: IntegrityStatus::None,
             error_message: None,
             priority: 0,
-            max_connections: 1,
+            max_connections: configured_conns,
             scheduled_for: None,
             completed_at: None,
             created_at: now,
@@ -1625,6 +1630,24 @@ impl DownloadManager {
         };
 
         let stored = self.inner.db.upsert_download(item)?;
+        let _ = self.inner.db.upsert_segments(
+            &stored.id,
+            vec![SegmentItem {
+                id: 0,
+                download_id: stored.id.clone(),
+                segment_index: 0,
+                start_byte: 0,
+                end_byte: 0,
+                downloaded_bytes: 0,
+                status: if input.start_paused {
+                    SegmentStatus::Paused
+                } else {
+                    SegmentStatus::Active
+                },
+                speed_bytes_per_sec: 0,
+                error_message: None,
+            }],
+        );
         self.notify_snapshot();
 
         if !input.start_paused {
@@ -1644,25 +1667,79 @@ impl DownloadManager {
                 );
             }
             self.inner.runtime.spawn(async move {
-                let mut last_pct = 0_u64;
-                let res = crate::media::run_ytdlp_download(
+                let multi_res = Self::run_multi_segment_media_download(
+                    &mgr,
+                    &dl_id,
                     &input,
-                    &output_template,
-                    cancel,
-                    |pct| {
-                        let rounded = pct.round() as u64;
-                        if rounded > last_pct {
-                            last_pct = rounded;
-                            if let Ok(Some(mut cur)) = mgr.inner.db.get_download(&dl_id) {
-                                cur.downloaded_bytes = rounded.min(100);
-                                cur.updated_at = Utc::now().timestamp_millis();
-                                let _ = mgr.inner.db.upsert_download(cur);
-                                mgr.notify_snapshot();
-                            }
-                        }
-                    },
+                    &save_path,
+                    configured_conns,
+                    cancel.clone(),
                 )
                 .await;
+
+                let res = match multi_res {
+                    Ok(()) => Ok(()),
+                    Err(_) if !cancel.is_cancelled() && input.selected_indices.as_ref().is_none_or(|v| v.is_empty()) => {
+                        let mut last_tick = std::time::Instant::now()
+                            .checked_sub(Duration::from_millis(300))
+                            .unwrap_or_else(std::time::Instant::now);
+                        crate::media::run_ytdlp_download(
+                            &input,
+                            &output_template,
+                            cancel,
+                            |prog| {
+                                let now_instant = std::time::Instant::now();
+                                if now_instant.duration_since(last_tick) >= Duration::from_millis(200)
+                                    || prog.percent >= 100.0
+                                {
+                                    last_tick = now_instant;
+                                    if let Ok(Some(mut cur)) = mgr.inner.db.get_download(&dl_id) {
+                                        if let (Some(dl), Some(tot)) = (prog.downloaded_bytes, prog.total_bytes) {
+                                            cur.total_bytes = Some(tot);
+                                            cur.downloaded_bytes = dl.min(tot);
+                                        } else {
+                                            let rounded = prog.percent.round() as u64;
+                                            cur.total_bytes = Some(cur.total_bytes.unwrap_or(100));
+                                            cur.downloaded_bytes = rounded.min(cur.total_bytes.unwrap_or(100));
+                                        }
+                                        if let Some(spd) = prog.speed_bps {
+                                            cur.speed_bytes_per_sec = spd;
+                                        }
+                                        cur.updated_at = Utc::now().timestamp_millis();
+                                        let seg_end = cur.total_bytes.unwrap_or(0).saturating_sub(1);
+                                        let seg_dl = cur.downloaded_bytes;
+                                        let seg_speed = cur.speed_bytes_per_sec;
+                                        let seg_done = cur
+                                            .total_bytes
+                                            .is_some_and(|t| t > 0 && seg_dl >= t);
+                                        let _ = mgr.inner.db.upsert_download(cur);
+                                        let _ = mgr.inner.db.upsert_segments(
+                                            &dl_id,
+                                            vec![SegmentItem {
+                                                id: 0,
+                                                download_id: dl_id.clone(),
+                                                segment_index: 0,
+                                                start_byte: 0,
+                                                end_byte: seg_end,
+                                                downloaded_bytes: seg_dl,
+                                                status: if seg_done {
+                                                    SegmentStatus::Completed
+                                                } else {
+                                                    SegmentStatus::Active
+                                                },
+                                                speed_bytes_per_sec: seg_speed,
+                                                error_message: None,
+                                            }],
+                                        );
+                                        mgr.notify_snapshot();
+                                    }
+                                }
+                            },
+                        )
+                        .await
+                    }
+                    Err(err) => Err(err),
+                };
 
                 {
                     let mut active = mgr.inner.active.lock().await;
@@ -1671,8 +1748,22 @@ impl DownloadManager {
                 if let Ok(Some(mut cur)) = mgr.inner.db.get_download(&dl_id) {
                     match res {
                         Ok(()) => {
+                            let actual_size = std::fs::metadata(&save_path)
+                                .map(|m| m.len())
+                                .ok()
+                                .filter(|&s| s > 0);
+                            if let Some(sz) = actual_size {
+                                cur.total_bytes = Some(sz);
+                                cur.downloaded_bytes = sz;
+                            } else {
+                                cur.downloaded_bytes = cur.total_bytes.unwrap_or(100);
+                            }
+                            cur.mime_type = Some(if input.audio_only {
+                                "audio/mpeg".to_owned()
+                            } else {
+                                "video/mp4".to_owned()
+                            });
                             cur.status = DownloadStatus::Completed;
-                            cur.downloaded_bytes = cur.total_bytes.unwrap_or(100);
                             cur.completed_at = Some(Utc::now().timestamp_millis());
                             cur.error_message = None;
                         }
@@ -1683,6 +1774,52 @@ impl DownloadManager {
                     }
                     cur.speed_bytes_per_sec = 0;
                     cur.updated_at = Utc::now().timestamp_millis();
+                    let existing_segs = mgr.inner.db.list_segments(&dl_id).unwrap_or_default();
+                    if existing_segs.len() <= 1 {
+                        let final_seg_end = cur
+                            .total_bytes
+                            .unwrap_or(cur.downloaded_bytes)
+                            .saturating_sub(1);
+                        let final_seg_dl = cur.downloaded_bytes;
+                        let final_seg_status = if cur.status == DownloadStatus::Completed {
+                            SegmentStatus::Completed
+                        } else {
+                            SegmentStatus::Failed
+                        };
+                        let final_seg_err = cur.error_message.clone();
+                        let _ = mgr.inner.db.upsert_segments(
+                            &dl_id,
+                            vec![SegmentItem {
+                                id: 0,
+                                download_id: dl_id.clone(),
+                                segment_index: 0,
+                                start_byte: 0,
+                                end_byte: final_seg_end,
+                                downloaded_bytes: final_seg_dl,
+                                status: final_seg_status,
+                                speed_bytes_per_sec: 0,
+                                error_message: final_seg_err,
+                            }],
+                        );
+                    } else {
+                        let done_segs = existing_segs
+                            .into_iter()
+                            .map(|mut s| {
+                                s.speed_bytes_per_sec = 0;
+                                if cur.status == DownloadStatus::Completed {
+                                    s.status = SegmentStatus::Completed;
+                                    let span = s.end_byte.saturating_sub(s.start_byte) + 1;
+                                    if s.downloaded_bytes < span {
+                                        s.downloaded_bytes = span;
+                                    }
+                                } else if s.status == SegmentStatus::Active {
+                                    s.status = SegmentStatus::Failed;
+                                }
+                                s
+                            })
+                            .collect();
+                        let _ = mgr.inner.db.upsert_segments(&dl_id, done_segs);
+                    }
                     let _ = mgr.inner.db.upsert_download(cur);
                     mgr.notify_snapshot();
                 }
@@ -1690,6 +1827,303 @@ impl DownloadManager {
         }
 
         Ok(stored)
+    }
+
+    async fn run_multi_segment_media_download(
+        mgr: &DownloadManager,
+        dl_id: &str,
+        input: &crate::media::MediaDownloadInput,
+        save_path: &Path,
+        total_conns: u8,
+        cancel: CancellationToken,
+    ) -> Result<(), EngineError> {
+        let mut tools = crate::media::detect_media_tools();
+        if tools.ffmpeg_path.is_none()
+            && let Ok(ff) = crate::helpers::ensure_ffmpeg_ready().await
+        {
+            tools.ffmpeg_path = Some(ff);
+        }
+        let resolved =
+            crate::media::resolve_ytdlp_streams(input, tools.ffmpeg_path.is_some()).await?;
+        if resolved.streams.is_empty() || (resolved.streams.len() > 1 && tools.ffmpeg_path.is_none()) {
+            return Err(EngineError::Io("falling back to yt-dlp process".to_owned()));
+        }
+
+        let settings = mgr.inner.db.get_settings().unwrap_or_default();
+        let client = build_http_client(&settings)?;
+
+        // Probe every stream for exact byte length + 206 byte-range support.
+        let mut stream_sizes = Vec::with_capacity(resolved.streams.len());
+        for s in &resolved.streams {
+            let mut req = client.get(&s.url).header(RANGE, "bytes=0-0");
+            for (k, v) in &s.headers {
+                if !k.eq_ignore_ascii_case("range") {
+                    req = req.header(k.as_str(), v.as_str());
+                }
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| EngineError::Io(format!("range probe failed: {e}")))?;
+            if resp.status() != StatusCode::PARTIAL_CONTENT {
+                return Err(EngineError::Io(format!(
+                    "stream returned {} instead of 206 Partial Content",
+                    resp.status()
+                )));
+            }
+            let total = resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|cr| cr.split('/').nth(1))
+                .and_then(|n| n.trim().parse::<u64>().ok())
+                .or(s.total_bytes)
+                .filter(|&n| n > 0)
+                .ok_or_else(|| EngineError::Io("unknown stream content length".to_owned()))?;
+            stream_sizes.push(total);
+        }
+
+        let combined_total: u64 = stream_sizes.iter().sum();
+        let conns = (total_conns as usize).clamp(2, 8);
+        let stream_seg_counts: Vec<usize> = if resolved.streams.len() == 1 {
+            vec![conns]
+        } else {
+            let audio_segs = if conns >= 4 { 2 } else { 1 };
+            let video_segs = (conns - audio_segs).max(2);
+            let mut counts = vec![video_segs, audio_segs];
+            counts.resize(resolved.streams.len(), 1);
+            counts
+        };
+
+        struct SegWorkerPlan {
+            seg_idx: u32,
+            stream_idx: usize,
+            start_byte: u64,
+            end_byte: u64,
+            downloaded: Arc<AtomicU64>,
+            speed: Arc<AtomicU64>,
+            done: Arc<AtomicBool>,
+        }
+
+        let mut writers = Vec::with_capacity(resolved.streams.len());
+        let mut part_paths = Vec::with_capacity(resolved.streams.len());
+        let mut plans = Vec::new();
+        let mut next_seg_idx = 0_u32;
+
+        for (s_idx, (s, &s_len)) in resolved.streams.iter().zip(stream_sizes.iter()).enumerate() {
+            let p_path = PathBuf::from(format!(
+                "{}.stream{}.{}.dropdock.part",
+                save_path.to_string_lossy(),
+                s_idx,
+                s.ext
+            ));
+            let handle = WriterHandle::open(&p_path, Some(s_len)).await?;
+            writers.push(handle);
+            part_paths.push(p_path);
+
+            let n_segs = stream_seg_counts[s_idx].min((s_len / 65_536).max(1) as usize).max(1);
+            let chunk = s_len / (n_segs as u64);
+            for k in 0..n_segs {
+                let start = (k as u64) * chunk;
+                let end = if k + 1 == n_segs {
+                    s_len - 1
+                } else {
+                    ((k + 1) as u64) * chunk - 1
+                };
+                plans.push(SegWorkerPlan {
+                    seg_idx: next_seg_idx,
+                    stream_idx: s_idx,
+                    start_byte: start,
+                    end_byte: end,
+                    downloaded: Arc::new(AtomicU64::new(0)),
+                    speed: Arc::new(AtomicU64::new(0)),
+                    done: Arc::new(AtomicBool::new(false)),
+                });
+                next_seg_idx += 1;
+            }
+        }
+
+        let initial_segs: Vec<SegmentItem> = plans
+            .iter()
+            .map(|p| SegmentItem {
+                id: 0,
+                download_id: dl_id.to_owned(),
+                segment_index: p.seg_idx,
+                start_byte: p.start_byte,
+                end_byte: p.end_byte,
+                downloaded_bytes: 0,
+                status: SegmentStatus::Active,
+                speed_bytes_per_sec: 0,
+                error_message: None,
+            })
+            .collect();
+        let _ = mgr.inner.db.upsert_segments(dl_id, initial_segs);
+        if let Ok(Some(mut cur)) = mgr.inner.db.get_download(dl_id) {
+            cur.total_bytes = Some(combined_total);
+            cur.max_connections = plans.len() as u8;
+            cur.resumable = true;
+            cur.updated_at = Utc::now().timestamp_millis();
+            let _ = mgr.inner.db.upsert_download(cur);
+            mgr.notify_snapshot();
+        }
+
+        let mut worker_handles = Vec::with_capacity(plans.len());
+        for p in &plans {
+            let stream_url = resolved.streams[p.stream_idx].url.clone();
+            let stream_headers = resolved.streams[p.stream_idx].headers.clone();
+            let writer = writers[p.stream_idx].writer.clone();
+            let client = client.clone();
+            let cancel = cancel.clone();
+            let limiter = mgr.inner.speed_limiter.clone();
+            let dl_key = dl_id.to_owned();
+            let start = p.start_byte;
+            let end = p.end_byte;
+            let dl_counter = Arc::clone(&p.downloaded);
+            let spd_counter = Arc::clone(&p.speed);
+            let done_flag = Arc::clone(&p.done);
+
+            worker_handles.push(tokio::spawn(async move {
+                let mut req = client
+                    .get(&stream_url)
+                    .header(RANGE, format!("bytes={start}-{end}"));
+                for (k, v) in &stream_headers {
+                    if !k.eq_ignore_ascii_case("range") {
+                        req = req.header(k.as_str(), v.as_str());
+                    }
+                }
+                let resp = req
+                    .send()
+                    .await
+                    .map_err(|e| EngineError::Io(format!("segment request failed: {e}")))?;
+                if !resp.status().is_success() {
+                    return Err(EngineError::Io(format!("segment HTTP {}", resp.status())));
+                }
+                let mut stream = resp.bytes_stream();
+                let mut offset = start;
+                let mut win_bytes = 0_u64;
+                let mut win_started = Instant::now();
+                loop {
+                    tokio::select! {
+                        _ = cancel.cancelled() => {
+                            return Err(EngineError::Conflict("media download cancelled".to_owned()));
+                        }
+                        chunk_opt = stream.next() => {
+                            match chunk_opt {
+                                Some(Ok(chunk)) => {
+                                    if !chunk.is_empty() {
+                                        let len = chunk.len() as u64;
+                                        if !limiter.acquire_for(&dl_key, len as usize, &cancel).await {
+                                            return Err(EngineError::Conflict("media download cancelled".to_owned()));
+                                        }
+                                        writer.write_at(offset, chunk).await?;
+                                        offset += len;
+                                        dl_counter.fetch_add(len, Ordering::Relaxed);
+                                        win_bytes += len;
+                                        let elapsed = win_started.elapsed();
+                                        if elapsed >= Duration::from_millis(350) {
+                                            let bps = ((win_bytes as f64) / elapsed.as_secs_f64()).round() as u64;
+                                            spd_counter.store(bps, Ordering::Relaxed);
+                                            win_bytes = 0;
+                                            win_started = Instant::now();
+                                        }
+                                    }
+                                }
+                                Some(Err(err)) => {
+                                    return Err(EngineError::Io(format!("segment stream error: {err}")));
+                                }
+                                None => break,
+                            }
+                        }
+                    }
+                }
+                spd_counter.store(0, Ordering::Relaxed);
+                done_flag.store(true, Ordering::Release);
+                Ok::<(), EngineError>(())
+            }));
+        }
+
+        // Progress reporter loop every 200ms until all workers complete
+        let mut ticker = tokio::time::interval(Duration::from_millis(200));
+        loop {
+            ticker.tick().await;
+            let all_done = plans.iter().all(|p| p.done.load(Ordering::Acquire));
+            let total_dl: u64 = plans.iter().map(|p| p.downloaded.load(Ordering::Relaxed)).sum();
+            let total_spd: u64 = plans.iter().map(|p| p.speed.load(Ordering::Relaxed)).sum();
+            let segs: Vec<SegmentItem> = plans
+                .iter()
+                .map(|p| SegmentItem {
+                    id: 0,
+                    download_id: dl_id.to_owned(),
+                    segment_index: p.seg_idx,
+                    start_byte: p.start_byte,
+                    end_byte: p.end_byte,
+                    downloaded_bytes: p.downloaded.load(Ordering::Relaxed),
+                    status: if p.done.load(Ordering::Acquire) {
+                        SegmentStatus::Completed
+                    } else {
+                        SegmentStatus::Active
+                    },
+                    speed_bytes_per_sec: p.speed.load(Ordering::Relaxed),
+                    error_message: None,
+                })
+                .collect();
+            let _ = mgr.inner.db.upsert_segments(dl_id, segs);
+            if let Ok(Some(mut cur)) = mgr.inner.db.get_download(dl_id) {
+                cur.total_bytes = Some(combined_total);
+                cur.downloaded_bytes = total_dl.min(combined_total);
+                cur.speed_bytes_per_sec = total_spd;
+                cur.updated_at = Utc::now().timestamp_millis();
+                let _ = mgr.inner.db.upsert_download(cur);
+                mgr.notify_snapshot();
+            }
+            if all_done || cancel.is_cancelled() || worker_handles.iter().all(|h| h.is_finished()) {
+                break;
+            }
+        }
+
+        for h in worker_handles {
+            match h.await {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    for p in &part_paths {
+                        let _ = tokio::fs::remove_file(p).await;
+                    }
+                    return Err(err);
+                }
+                Err(err) => {
+                    for p in &part_paths {
+                        let _ = tokio::fs::remove_file(p).await;
+                    }
+                    return Err(EngineError::Io(format!("segment join failed: {err}")));
+                }
+            }
+        }
+        for w in writers {
+            w.finish().await?;
+        }
+
+        if input.audio_only && input.audio_format == crate::media::MediaAudioFormat::Mp3 {
+            let ff = tools
+                .ffmpeg_path
+                .as_deref()
+                .ok_or_else(|| EngineError::Io("ffmpeg unavailable for mp3 conversion".to_owned()))?;
+            crate::media::merge_media_streams_with_ffmpeg(ff, &part_paths, save_path, true).await?;
+        } else if part_paths.len() >= 2 {
+            let ff = tools
+                .ffmpeg_path
+                .as_deref()
+                .ok_or_else(|| EngineError::Io("ffmpeg unavailable for muxing".to_owned()))?;
+            crate::media::merge_media_streams_with_ffmpeg(ff, &part_paths, save_path, false).await?;
+        } else if let Some(src) = part_paths.first() {
+            let _ = tokio::fs::remove_file(save_path).await;
+            tokio::fs::rename(src, save_path)
+                .await
+                .map_err(|e| EngineError::Io(format!("failed moving output file: {e}")))?;
+        }
+        for p in &part_paths {
+            let _ = tokio::fs::remove_file(p).await;
+        }
+        Ok(())
     }
 
     /// Fetches and evaluates a single torrent RSS/Atom feed without mutating settings.
@@ -1793,6 +2227,7 @@ impl DownloadManager {
                     mirror_urls: None,
                     proxy_override: None,
                     browser_mode: None,
+                    media_quality: None,
                 })
                 .await?;
             created.push(item);
@@ -3738,6 +4173,87 @@ mod tests {
             .expect("matching refresh should succeed");
         assert_eq!(ok.status, DownloadStatus::Paused);
         assert_eq!(ok.downloaded_bytes, 256);
+
+        manager.inner.shutdown_supervisor.cancel();
+        db.shutdown().expect("shutdown");
+    }
+
+    #[tokio::test]
+    #[ignore = "live network test against YouTube + PyPI imageio-ffmpeg CDN"]
+    async fn live_youtube_media_download() {
+        let ffmpeg = crate::helpers::ensure_ffmpeg_ready()
+            .await
+            .expect("ensure_ffmpeg_ready should succeed");
+        assert!(std::path::Path::new(&ffmpeg).exists());
+
+        let tmp = TempDir::new().expect("tempdir");
+        let downloads_dir = tmp.path().join("Downloads");
+        let cfg = DbConfig {
+            db_path: tmp.path().join("dropdock.db"),
+            default_downloads_dir: downloads_dir.clone(),
+            default_cache_dir: tmp.path().join("Cache"),
+        };
+        let (db, _) = DbHandle::open(cfg).expect("open db");
+        let manager = DownloadManager::new(db.clone(), tokio::runtime::Handle::current());
+
+        let item = manager
+            .start_media_download(crate::media::MediaDownloadInput {
+                library_id: "default".to_owned(),
+                url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".to_owned(),
+                save_dir: downloads_dir.to_string_lossy().into_owned(),
+                title_override: Some("Me at the zoo - YouTube".to_owned()),
+                format_id: None,
+                selected_indices: None,
+                download_subtitles: false,
+                subtitle_langs: None,
+                embed_subtitles: false,
+                audio_only: false,
+                audio_format: crate::media::MediaAudioFormat::Original,
+                cookies_from_browser: None,
+                cookies_header: None,
+                start_paused: false,
+            })
+            .await
+            .expect("start_media_download should enqueue");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        let final_item = loop {
+            let cur = db.get_download(&item.id).expect("db get").expect("item exists");
+            if cur.status == DownloadStatus::Completed || cur.status == DownloadStatus::Failed {
+                break cur;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for youtube download (last progress: {}/ {:?}, speed: {})",
+                cur.downloaded_bytes,
+                cur.total_bytes,
+                cur.speed_bytes_per_sec
+            );
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        };
+
+        assert_eq!(
+            final_item.status,
+            DownloadStatus::Completed,
+            "download failed: {:?}",
+            final_item.error_message
+        );
+        let save_path = std::path::PathBuf::from(&final_item.save_path);
+        assert!(save_path.exists(), "output file missing: {:?}", save_path);
+        let bytes = std::fs::read(&save_path).expect("read downloaded mp4");
+        assert!(bytes.len() > 100_000, "unexpected small file size: {}", bytes.len());
+        let prefix = String::from_utf8_lossy(&bytes[..bytes.len().min(64)]).to_ascii_lowercase();
+        assert!(!prefix.contains("<html") && !prefix.contains("<!doctype"), "downloaded HTML instead of video!");
+        assert_eq!(Some(final_item.downloaded_bytes), final_item.total_bytes);
+        let segs = db.list_segments(&item.id).expect("list segments");
+        assert!(
+            segs.len() >= 2,
+            "expected multi-segment YouTube download (>=2 segments), got {}",
+            segs.len()
+        );
+        assert!(segs.iter().all(|s| s.status == SegmentStatus::Completed));
+        let seg_sum: u64 = segs.iter().map(|s| s.downloaded_bytes).sum();
+        assert!(seg_sum > 100_000, "unexpected low segment sum: {seg_sum}");
 
         manager.inner.shutdown_supervisor.cancel();
         db.shutdown().expect("shutdown");

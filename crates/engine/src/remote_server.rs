@@ -204,6 +204,7 @@ async fn api_add_download(
         mirror_urls: None,
         proxy_override: None,
         browser_mode: None,
+        media_quality: None,
     };
     match state.manager.start_download(input).await {
         Ok(created) => json_response(

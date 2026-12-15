@@ -1099,7 +1099,15 @@ export async function ipcUpdateDownloadProxy(
   if (!existing) throw new Error("Download not found");
   const updated: DownloadItem_Serialize = {
     ...existing,
-    proxyOverride,
+    proxyOverride: proxyOverride
+      ? {
+          mode: proxyOverride.mode,
+          host: proxyOverride.host ?? "",
+          port: proxyOverride.port ?? 8080,
+          username: proxyOverride.username ?? null,
+          password: proxyOverride.password ?? null,
+        }
+      : null,
     updatedAt: Date.now(),
   };
   state.downloads[idx] = updated;
@@ -2240,8 +2248,16 @@ export async function ipcOpenDetectedMiniWindow(url: string): Promise<void> {
     probing: false,
     source: "clipboard",
     detectedAt: Date.now(),
+    isVideoPage: false,
+    qualityOptions: [],
   };
   writePreviewState(state);
+}
+
+export async function ipcResizeMiniWindowHeight(height: number): Promise<void> {
+  if (isTauriRuntime()) {
+    await commands.resizeMiniWindowHeight(height);
+  }
 }
 
 export async function ipcDismissMiniWindow(): Promise<void> {

@@ -14,7 +14,7 @@
 
 ### Built With Core Stack
 
-[![Release](https://img.shields.io/badge/Release-v1.4.0-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.4.1-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -325,6 +325,18 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
+### 15. Multi-Segment YouTube Downloader, Resolution Selector & Content-Fitted Mini Window (`v1.4.1`)
+
+![DropDock Mini Window Multi-Segment YouTube Progress](docs/screenshots/15-mini-progress-8seg.png)
+
+![DropDock Video Quality & Format Selector](docs/screenshots/16-mini-detected-video-quality.png)
+
+- **True Multi-Segment YouTube & Media Downloads:** Resolves direct HTTP video/audio streams via `yt-dlp -j`, probes `206 Partial Content` byte ranges, downloads segments concurrently through DropDock's multi-segment engine (`8 / 8` active segments), and muxes into `.mp4` or converts to `.mp3` via PyPI-provisioned `FFmpeg` (with automatic `yt-dlp` fallback for HLS/non-range streams).
+- **Live Quality, Size, Icon & Category Switching:** Choose **Best**, **1080p**, **720p**, **480p**, **360p**, or **Audio Only (MP3)** right in `File Detected` — file size, icon (`Video` / `Audio`), extension (`.mp4` / `.mp3`), and save location update live as you switch.
+- **Refined Mini Window & Video Overlay Button:** Content-fitted auto-height (`ResizeObserver`), natural non-always-on-top window stacking, full-width destination rail, and a non-sticky **Download** button anchored cleanly to the top-right corner of HTML5 `<video>` players.
+
+---
+
 ## Architecture & Technology Stack
 
 | Layer | Technologies & Responsibility |
@@ -339,7 +351,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.4.0_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.4.1_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 

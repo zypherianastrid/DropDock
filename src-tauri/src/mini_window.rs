@@ -222,15 +222,48 @@ pub fn interpolate_rect(from: MiniRect, to: MiniRect, progress: f64) -> MiniRect
     }
 }
 
+/// Computes the logical `(width, height)` for `MiniWindowMode::Progress` from active segment count
+/// and error-banner visibility so the mini window fits tightly without blank footer space.
+pub fn mini_progress_height_for_state(segment_count: usize, has_error: bool) -> f64 {
+    let visible_rows = segment_count.clamp(1, 6) as f64;
+    let base = 416.0 + visible_rows * 26.0;
+    if has_error { base + 36.0 } else { base }
+}
+
 fn mini_dimensions_for_mode(mode: MiniWindowMode) -> (f64, f64) {
     match mode {
         // Measured natural Detected content height is ~366 CSS px (footer bottom)
         // at 468 px width; 384 px leaves a small bottom inset (~12 px padding +
         // ~6 px safety) instead of the previous ~59 px blank area.
         MiniWindowMode::Detected => (468.0, 384.0),
-        MiniWindowMode::Progress => (468.0, 564.0),
+        MiniWindowMode::Progress => (468.0, mini_progress_height_for_state(1, false)),
         MiniWindowMode::Completed => (448.0, 264.0),
     }
+}
+
+fn mini_dimensions_for_app_state(app: &AppHandle, mode: MiniWindowMode) -> (f64, f64) {
+    if mode != MiniWindowMode::Progress {
+        return mini_dimensions_for_mode(mode);
+    }
+    let state = app.state::<AppState>();
+    let (seg_count, has_error) = state
+        .mini_state
+        .lock()
+        .ok()
+        .and_then(|g| {
+            g.as_ref().map(|s| {
+                let err = s
+                    .download
+                    .as_ref()
+                    .is_some_and(|d| {
+                        d.status == DownloadStatus::Failed
+                            && d.error_message.as_ref().is_some_and(|m| !m.trim().is_empty())
+                    });
+                (s.segments.len(), err)
+            })
+        })
+        .unwrap_or((1, false));
+    (468.0, mini_progress_height_for_state(seg_count, has_error))
 }
 
 /// Active view mode presented inside the secondary floating mini window (`#/mini`).
@@ -254,6 +287,16 @@ pub struct MiniWindowState {
     pub segments: Vec<SegmentItem>,
 }
 
+/// Selectable video/audio quality option with probed size metadata for video-page detections.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedQualityOption {
+    pub id: String,
+    pub label: String,
+    pub size_bytes: Option<u64>,
+    pub is_audio: bool,
+}
+
 /// Metadata payload shown inside the on-demand Download Detected mini window (`#/mini`).
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -272,6 +315,10 @@ pub struct DetectedDownloadPayload {
     pub probing: bool,
     pub source: String,
     pub detected_at: i64,
+    #[serde(default)]
+    pub is_video_page: bool,
+    #[serde(default)]
+    pub quality_options: Vec<DetectedQualityOption>,
 }
 
 fn current_epoch_ms() -> i64 {
@@ -317,11 +364,12 @@ fn build_initial_payload(
         mime_hint.as_deref(),
     );
 
+    let is_video_page = engine::is_video_page_url(&valid_url, Some(&source));
     Ok(DetectedDownloadPayload {
         url: valid_url,
         filename,
         total_bytes: size_hint,
-        resumable: false,
+        resumable: is_video_page,
         content_type: mime_hint,
         etag: None,
         header_sha256: None,
@@ -332,6 +380,8 @@ fn build_initial_payload(
         probing: true,
         source,
         detected_at: current_epoch_ms(),
+        is_video_page,
+        quality_options: Vec::new(),
     })
 }
 
@@ -384,7 +434,7 @@ fn present_mini_window_on_main_thread(app: &AppHandle) {
         return;
     };
     let desired = read_desired_presentation();
-    let (width, height) = mini_dimensions_for_mode(desired.mode);
+    let (width, height) = mini_dimensions_for_app_state(app, desired.mode);
 
     let _ = win.set_title(&desired.title);
     // Always unminimize BEFORE sizing/positioning so Win32 never ignores geometry on an iconic HWND.
@@ -393,7 +443,7 @@ fn present_mini_window_on_main_thread(app: &AppHandle) {
     }
     let _ = win.set_size(Size::Logical(LogicalSize::new(width, height)));
     position_center(app, &win, width, height);
-    let _ = win.set_always_on_top(true);
+    let _ = win.set_always_on_top(false);
     let _ = win.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
     let _ = win.show();
     if desired.focus {
@@ -461,7 +511,7 @@ fn spawn_resize_animation(
         if let Some(w) = app_for_open.get_webview_window(MINI_WINDOW_LABEL) {
             let desired = read_desired_presentation();
             let _ = w.set_title(&desired.title);
-            let _ = w.set_always_on_top(true);
+            let _ = w.set_always_on_top(false);
             let _ = w.set_skip_taskbar(mini_skip_taskbar_for_visibility(true));
             let _ = w.show();
             if desired.focus {
@@ -574,7 +624,7 @@ fn ensure_and_show_mini_window(
     let epoch = MINI_GATE.begin_open();
     update_desired_presentation(title, mode, focus);
 
-    let (width, height) = mini_dimensions_for_mode(mode);
+    let (width, height) = mini_dimensions_for_app_state(app, mode);
     let (target_rect, _) = compute_centered_rect(app, width, height);
 
     if let Some(existing) = app.get_webview_window(MINI_WINDOW_LABEL) {
@@ -612,7 +662,7 @@ fn ensure_and_show_mini_window(
     .decorations(false)
     .resizable(false)
     .minimizable(true)
-    .always_on_top(true)
+    .always_on_top(false)
     .skip_taskbar(false)
     .visible(false)
     .build()
@@ -885,6 +935,101 @@ pub fn sync_mini_window_progress(app: &AppHandle, downloads: &[DownloadItem]) {
     let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-state", &updated_state);
 }
 
+/// Resizes the floating mini window to match its rendered DOM content height (zero bottom whitespace).
+pub fn resize_mini_window_to_content_height(app: &AppHandle, height: f64) {
+    if !height.is_finite() || height <= 0.0 {
+        return;
+    }
+    let Some(win) = app.get_webview_window(MINI_WINDOW_LABEL) else {
+        return;
+    };
+    if !win.is_visible().unwrap_or(false) && !MINI_GATE.should_commit_show() {
+        return;
+    }
+    let desired = read_desired_presentation();
+    let (width, _) = mini_dimensions_for_mode(desired.mode);
+    let target_h = height.clamp(220.0, 720.0).ceil();
+    if let Ok(scale) = win.scale_factor()
+        && let Ok(sz) = win.inner_size()
+    {
+        let cur_logical_h = (sz.height as f64) / scale.max(0.5);
+        if (cur_logical_h - target_h).abs() <= 1.5 {
+            return;
+        }
+    }
+    let win_clone = win.clone();
+    // Bump open epoch so any in-flight open/mode resize animation yields to the exact content height.
+    let _ = MINI_GATE.begin_open();
+    let _ = app.run_on_main_thread(move || {
+        let _ = win_clone.set_size(Size::Logical(LogicalSize::new(width, target_h)));
+    });
+}
+
+fn build_quality_options(media_meta: &engine::MediaProbeResult) -> Vec<DetectedQualityOption> {
+    let best_audio_bytes = media_meta
+        .formats
+        .iter()
+        .filter(|f| !f.has_video && f.has_audio)
+        .filter_map(|f| f.filesize_bytes)
+        .max();
+
+    let size_for_cap = |cap_height: Option<u32>| -> Option<u64> {
+        let best_vid = media_meta
+            .formats
+            .iter()
+            .filter(|f| f.has_video && cap_height.is_none_or(|cap| f.height.is_some_and(|h| h <= cap)))
+            .max_by_key(|f| {
+                (
+                    f.height.unwrap_or(0),
+                    u8::from(f.ext.eq_ignore_ascii_case("mp4")),
+                    f.filesize_bytes.unwrap_or(0),
+                )
+            })?;
+        if best_vid.has_audio {
+            best_vid.filesize_bytes
+        } else {
+            best_vid
+                .filesize_bytes
+                .map(|v| v.saturating_add(best_audio_bytes.unwrap_or(0)))
+        }
+    };
+
+    let mut out = vec![DetectedQualityOption {
+        id: "best".to_owned(),
+        label: "Best Video (Auto MP4)".to_owned(),
+        size_bytes: size_for_cap(None),
+        is_audio: false,
+    }];
+
+    for (id, cap, label) in [
+        ("1080", 1080_u32, "1080p Full HD (MP4)"),
+        ("720", 720_u32, "720p HD (MP4)"),
+        ("480", 480_u32, "480p SD (MP4)"),
+        ("360", 360_u32, "360p (MP4)"),
+    ] {
+        if media_meta
+            .formats
+            .iter()
+            .any(|f| f.has_video && f.height.is_some_and(|h| h <= cap))
+        {
+            out.push(DetectedQualityOption {
+                id: id.to_owned(),
+                label: label.to_owned(),
+                size_bytes: size_for_cap(Some(cap)),
+                is_audio: false,
+            });
+        }
+    }
+
+    out.push(DetectedQualityOption {
+        id: "mp3".to_owned(),
+        label: "Audio Only (MP3)".to_owned(),
+        size_bytes: best_audio_bytes,
+        is_audio: true,
+    });
+    out
+}
+
 /// Immediately opens (or refreshes) the on-demand secondary Mini Window (`#/mini`) centered
 /// in the primary work area and asynchronously enriches it via HTTP probe.
 pub fn open_mini_window_for_url(app: &AppHandle, url: String, source: &str) -> Result<(), String> {
@@ -904,16 +1049,27 @@ pub fn open_mini_window_for_url_with_hint(
     source: &str,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let preferred_name = filename_hint
+    let is_video_page = engine::is_video_page_url(&url, Some(source));
+    let raw_hint = filename_hint
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    let preferred_name = if is_video_page {
+        Some(engine::normalize_video_filename_hint(raw_hint.as_deref()))
+    } else {
+        raw_hint
+    };
+    let effective_mime_hint = if is_video_page {
+        Some("video/mp4".to_owned())
+    } else {
+        mime_hint
+    };
     let initial = build_initial_payload(
         &state,
         url,
         preferred_name.clone(),
-        mime_hint,
+        effective_mime_hint,
         size_hint,
         source.to_owned(),
     )?;
@@ -945,10 +1101,89 @@ pub fn open_mini_window_for_url_with_hint(
         let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://detected-download", &initial);
     }
 
-    // Asynchronously probe HTTP metadata so window appears < 500ms while metadata resolves live
+    // Asynchronously probe metadata so window appears < 500ms while metadata resolves live
     let app_handle = app.clone();
+    let is_video_source = engine::is_video_page_url(&probe_url, Some(source));
     tauri::async_runtime::spawn(async move {
         let state = app_handle.state::<AppState>();
+        if is_video_source {
+            let updated = match engine::probe_media_url(&probe_url, None).await {
+                Ok(media_meta) => {
+                    let vid_name = engine::normalize_video_filename_hint(Some(&media_meta.title));
+                    let quality_options = build_quality_options(&media_meta);
+                    let est_bytes = quality_options
+                        .first()
+                        .and_then(|q| q.size_bytes)
+                        .or_else(|| {
+                            media_meta
+                                .formats
+                                .iter()
+                                .filter_map(|f| f.filesize_bytes)
+                                .max()
+                        })
+                        .or(initial.total_bytes);
+                    let settings = state.db.get_settings().ok();
+                    let libs = state.db.list_libraries().unwrap_or_default();
+                    let lib_root = settings
+                        .and_then(|s| libs.into_iter().find(|l| l.id == s.active_library_id))
+                        .map(|l| PathBuf::from(l.root_dir))
+                        .unwrap_or_else(|| state.default_downloads_dir.clone());
+                    let rules = state.db.list_rules().unwrap_or_default();
+                    let decision = resolve_routing_target(
+                        &rules,
+                        &lib_root,
+                        &probe_url,
+                        &vid_name,
+                        est_bytes,
+                        Some("video/mp4"),
+                    );
+                    DetectedDownloadPayload {
+                        url: probe_url,
+                        filename: vid_name,
+                        total_bytes: est_bytes,
+                        resumable: true,
+                        content_type: Some("video/mp4".to_owned()),
+                        etag: None,
+                        header_sha256: None,
+                        category: decision.category,
+                        save_dir: decision.target_dir,
+                        matched_rule_id: decision.matched_rule_id,
+                        matched_rule_name: decision.matched_rule_name,
+                        probing: false,
+                        source: initial.source.clone(),
+                        detected_at,
+                        is_video_page: true,
+                        quality_options,
+                    }
+                }
+                Err(err) => {
+                    warn!(error = %err, url = %probe_url, "Mini window media probe fell back to page title");
+                    let mut fallback = initial;
+                    fallback.probing = false;
+                    fallback
+                }
+            };
+            let mut should_emit = true;
+            if let Ok(mut pending) = state.pending_detected.lock() {
+                if pending.as_ref().is_some_and(|cur| cur.detected_at > detected_at) {
+                    should_emit = false;
+                } else {
+                    *pending = Some(updated.clone());
+                }
+            }
+            if should_emit && app_handle.get_webview_window(MINI_WINDOW_LABEL).is_some() {
+                let next_mini = MiniWindowState {
+                    mode: MiniWindowMode::Detected,
+                    detected: Some(updated.clone()),
+                    download_id: None,
+                    download: None,
+                    segments: Vec::new(),
+                };
+                publish_mini_state(&app_handle, &next_mini);
+                let _ = app_handle.emit_to(MINI_WINDOW_LABEL, "dropdock://detected-download", &updated);
+            }
+            return;
+        }
         let probe_res = state
             .manager
             .probe_url(&probe_url, RequestHeaders::default())
@@ -1000,6 +1235,8 @@ pub fn open_mini_window_for_url_with_hint(
                     probing: false,
                     source: initial.source.clone(),
                     detected_at,
+                    is_video_page: false,
+                    quality_options: Vec::new(),
                 }
             }
             Err(err) => {
@@ -1079,6 +1316,9 @@ mod tests {
             source_kind: engine::TransferSourceKind::Http,
             torrent_info_hash: None,
             torrent_files_json: None,
+            mirror_urls: Vec::new(),
+            proxy_override: None,
+            browser_mode: false,
         }
     }
 
@@ -1238,5 +1478,83 @@ mod tests {
         ];
         let picked = resolve_tray_mini_target(&downloads, Some("dl-old")).unwrap();
         assert_eq!(picked.id, "dl-queue");
+    }
+
+    #[test]
+    fn progress_height_scales_with_segment_count_and_error() {
+        let h0 = mini_progress_height_for_state(0, false);
+        let h1 = mini_progress_height_for_state(1, false);
+        let h4 = mini_progress_height_for_state(4, false);
+        let h6 = mini_progress_height_for_state(6, false);
+        let h12 = mini_progress_height_for_state(12, false);
+        assert_eq!(h0, h1);
+        assert!(h1 < 460.0, "1-segment mini window should be compact, got {h1}");
+        assert!(h4 > h1 && h6 > h4);
+        assert_eq!(h6, h12);
+        assert!(mini_progress_height_for_state(1, true) > h1);
+    }
+
+    #[test]
+    fn build_quality_options_computes_per_resolution_and_mp3_sizes() {
+        let probe = engine::MediaProbeResult {
+            url: "https://youtube.com/watch?v=abc".to_owned(),
+            title: "Demo".to_owned(),
+            extractor: Some("Youtube".to_owned()),
+            duration_secs: Some(120),
+            thumbnail: None,
+            is_playlist: false,
+            is_channel: false,
+            subtitle_langs: Vec::new(),
+            formats: vec![
+                engine::MediaFormatOption {
+                    format_id: "137".to_owned(),
+                    label: "1080p".to_owned(),
+                    ext: "mp4".to_owned(),
+                    height: Some(1080),
+                    fps: Some(60),
+                    has_video: true,
+                    has_audio: false,
+                    filesize_bytes: Some(100_000_000),
+                },
+                engine::MediaFormatOption {
+                    format_id: "136".to_owned(),
+                    label: "720p".to_owned(),
+                    ext: "mp4".to_owned(),
+                    height: Some(720),
+                    fps: Some(30),
+                    has_video: true,
+                    has_audio: false,
+                    filesize_bytes: Some(50_000_000),
+                },
+                engine::MediaFormatOption {
+                    format_id: "18".to_owned(),
+                    label: "360p".to_owned(),
+                    ext: "mp4".to_owned(),
+                    height: Some(360),
+                    fps: Some(30),
+                    has_video: true,
+                    has_audio: true,
+                    filesize_bytes: Some(20_000_000),
+                },
+                engine::MediaFormatOption {
+                    format_id: "140".to_owned(),
+                    label: "m4a".to_owned(),
+                    ext: "m4a".to_owned(),
+                    height: None,
+                    fps: None,
+                    has_video: false,
+                    has_audio: true,
+                    filesize_bytes: Some(5_000_000),
+                },
+            ],
+            entries: Vec::new(),
+        };
+        let opts = build_quality_options(&probe);
+        let find = |id: &str| opts.iter().find(|o| o.id == id).unwrap().size_bytes;
+        assert_eq!(find("best"), Some(105_000_000));
+        assert_eq!(find("1080"), Some(105_000_000));
+        assert_eq!(find("720"), Some(55_000_000));
+        assert_eq!(find("360"), Some(20_000_000));
+        assert_eq!(find("mp3"), Some(5_000_000));
     }
 }

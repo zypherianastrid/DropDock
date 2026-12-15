@@ -181,6 +181,11 @@ impl AppState {
 }
 
 #[tauri::command]
+pub fn resize_mini_window_height(app: tauri::AppHandle, height: f64) {
+    crate::mini_window::resize_mini_window_to_content_height(&app, height);
+}
+
+#[tauri::command]
 pub fn get_app_metadata() -> AppMetadata {
     let info = engine::engine_info();
     AppMetadata {
@@ -407,11 +412,57 @@ pub async fn accept_detected_download(
         }
     }
 
-    let item = state
-        .manager
-        .start_download_with_headers(input, custom_headers)
-        .await
-        .map_err(|err| err.to_string())?;
+    let detected_source = state
+        .pending_detected
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|p| p.source.clone()));
+
+    let is_mp3 = input
+        .media_quality
+        .as_deref()
+        .is_some_and(|q| q.eq_ignore_ascii_case("mp3"));
+    let item = if engine::is_video_page_url(&input.url, detected_source.as_deref()) {
+        let title_hint = input
+            .filename_override
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| engine::normalize_video_filename_hint(Some(s)));
+        state
+            .manager
+            .start_media_download(MediaDownloadInput {
+                library_id: input.library_id.clone(),
+                url: input.url.clone(),
+                save_dir: input.save_dir.clone(),
+                title_override: title_hint,
+                format_id: if is_mp3 {
+                    None
+                } else {
+                    input.media_quality.clone().or_else(|| Some("best".to_owned()))
+                },
+                selected_indices: None,
+                download_subtitles: false,
+                subtitle_langs: None,
+                embed_subtitles: false,
+                audio_only: is_mp3,
+                audio_format: if is_mp3 {
+                    engine::MediaAudioFormat::Mp3
+                } else {
+                    engine::MediaAudioFormat::Original
+                },
+                cookies_from_browser: None,
+                cookies_header: custom_headers.get("Cookie").cloned(),
+                start_paused: input.start_paused,
+            })
+            .await
+            .map_err(|err| err.to_string())?
+    } else {
+        state
+            .manager
+            .start_download_with_headers(input, custom_headers)
+            .await
+            .map_err(|err| err.to_string())?
+    };
     state.publish_snapshot();
     if let Ok(mut pending) = state.pending_detected.lock() {
         *pending = None;
@@ -671,11 +722,51 @@ pub async fn start_download(
     let should_open_progress = !input.start_paused
         && !input.schedule_for_next_window.unwrap_or(false)
         && input.scheduled_for.is_none();
-    let item = state
-        .manager
-        .start_download(input)
-        .await
-        .map_err(|err| err.to_string())?;
+    let is_mp3 = input
+        .media_quality
+        .as_deref()
+        .is_some_and(|q| q.eq_ignore_ascii_case("mp3"));
+    let item = if engine::is_video_page_url(&input.url, None) {
+        let title_hint = input
+            .filename_override
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| engine::normalize_video_filename_hint(Some(s)));
+        state
+            .manager
+            .start_media_download(MediaDownloadInput {
+                library_id: input.library_id.clone(),
+                url: input.url.clone(),
+                save_dir: input.save_dir.clone(),
+                title_override: title_hint,
+                format_id: if is_mp3 {
+                    None
+                } else {
+                    input.media_quality.clone().or_else(|| Some("best".to_owned()))
+                },
+                selected_indices: None,
+                download_subtitles: false,
+                subtitle_langs: None,
+                embed_subtitles: false,
+                audio_only: is_mp3,
+                audio_format: if is_mp3 {
+                    engine::MediaAudioFormat::Mp3
+                } else {
+                    engine::MediaAudioFormat::Original
+                },
+                cookies_from_browser: None,
+                cookies_header: None,
+                start_paused: input.start_paused,
+            })
+            .await
+            .map_err(|err| err.to_string())?
+    } else {
+        state
+            .manager
+            .start_download(input)
+            .await
+            .map_err(|err| err.to_string())?
+    };
     state.publish_snapshot();
     if should_open_progress {
         let _ = open_mini_window_for_download(&app, item.id.clone());
@@ -1669,6 +1760,7 @@ pub fn build_specta_builder() -> Builder<tauri::Wry> {
         .dangerously_cast_bigints_to_number()
         .commands(collect_commands![
             get_app_metadata,
+            resize_mini_window_height,
             get_default_downloads_dir,
             get_storage_info,
             set_run_in_background,
@@ -1876,6 +1968,9 @@ mod tests {
                 source_kind: engine::TransferSourceKind::Torrent,
                 torrent_info_hash: Some("abc".to_owned()),
                 torrent_files_json: None,
+                mirror_urls: Vec::new(),
+                proxy_override: None,
+                browser_mode: false,
             }],
             aggregate_speed_bytes_per_sec: 100,
             active_connections: 12,

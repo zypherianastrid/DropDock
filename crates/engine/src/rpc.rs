@@ -265,6 +265,7 @@ pub async fn handle_json_rpc_request(
                 mirror_urls,
                 proxy_override: None,
                 browser_mode: None,
+                media_quality: None,
             };
 
             match manager.start_download(input).await {

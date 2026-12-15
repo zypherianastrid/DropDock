@@ -67,7 +67,7 @@
     }
     host = document.createElement("div");
     host.id = HOST_ID;
-    host.style.position = "fixed";
+    host.style.position = "absolute";
     host.style.zIndex = "2147483647";
     host.style.display = "none";
     host.style.pointerEvents = "auto";
@@ -101,7 +101,7 @@
 
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.textContent = "Download Video";
+    btn.textContent = "Download";
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -110,11 +110,14 @@
           ? activeVideo.currentSrc
           : window.location.href;
       try {
+        const pageTitle = (document.title || "")
+          .replace(/\s*[-|]\s*YouTube\s*$/i, "")
+          .trim();
         const maybe = runtime.sendMessage?.(
           {
             type: "enqueue_video_url",
             url: isHttpUrl(window.location.href) ? window.location.href : targetUrl,
-            title: document.title || null,
+            title: pageTitle || null,
           },
           () => {
             void runtime.lastError;
@@ -123,9 +126,9 @@
         if (maybe && typeof maybe.catch === "function") {
           void maybe.catch(() => {});
         }
-        btn.textContent = "Sent to DropDock";
+        btn.textContent = "Sent";
         window.setTimeout(() => {
-          btn.textContent = "Download Video";
+          btn.textContent = "Download";
         }, 1800);
       } catch {
         // Ignore transient runtime disconnection
@@ -150,19 +153,72 @@
     return { host, btn };
   }
 
+  function scheduleHide() {
+    if (hideTimer !== null) {
+      window.clearTimeout(hideTimer);
+    }
+    hideTimer = window.setTimeout(() => {
+      const host = document.getElementById(HOST_ID) as HTMLDivElement | null;
+      if (host) host.style.display = "none";
+      hideTimer = null;
+    }, 250);
+  }
+
   function positionForVideo(video: HTMLVideoElement) {
     const rect = video.getBoundingClientRect();
-    if (rect.width < 180 || rect.height < 100) return;
-    const { host } = ensureFloatingButton();
-    activeVideo = video;
+    if (
+      rect.width < 180 ||
+      rect.height < 100 ||
+      rect.bottom <= 20 ||
+      rect.top >= window.innerHeight
+    ) {
+      const existing = document.getElementById(HOST_ID) as HTMLDivElement | null;
+      if (existing) existing.style.display = "none";
+      return;
+    }
+    const { host, btn } = ensureFloatingButton();
+    if (activeVideo !== video) {
+      activeVideo = video;
+      if (!video.dataset.dropdockHoverBound) {
+        video.dataset.dropdockHoverBound = "1";
+        video.addEventListener("mouseleave", scheduleHide);
+      }
+    }
     if (hideTimer !== null) {
       window.clearTimeout(hideTimer);
       hideTimer = null;
     }
-    host.style.top = `${Math.max(8, rect.top + 10)}px`;
-    host.style.left = `${Math.max(8, rect.right - 146)}px`;
     host.style.display = "block";
+    const btnWidth = btn.offsetWidth || 82;
+    host.style.top = `${Math.round(rect.top + window.scrollY + 12)}px`;
+    host.style.left = `${Math.round(rect.right + window.scrollX - btnWidth - 12)}px`;
   }
+
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (activeVideo) {
+        const host = document.getElementById(HOST_ID) as HTMLDivElement | null;
+        if (host && host.style.display !== "none") {
+          positionForVideo(activeVideo);
+        }
+      }
+    },
+    { passive: true },
+  );
+
+  window.addEventListener(
+    "resize",
+    () => {
+      if (activeVideo) {
+        const host = document.getElementById(HOST_ID) as HTMLDivElement | null;
+        if (host && host.style.display !== "none") {
+          positionForVideo(activeVideo);
+        }
+      }
+    },
+    { passive: true },
+  );
 
   document.addEventListener(
     "mouseover",

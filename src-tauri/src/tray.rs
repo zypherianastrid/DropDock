@@ -433,6 +433,9 @@ mod tests {
             source_kind: engine::TransferSourceKind::Http,
             torrent_info_hash: None,
             torrent_files_json: None,
+            mirror_urls: Vec::new(),
+            proxy_override: None,
+            browser_mode: false,
         }
     }
 

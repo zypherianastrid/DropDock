@@ -6,7 +6,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use engine::{
-    DefaultDownloadBehavior, EnqueueDownloadInput, infer_filename_from_url, validate_http_url,
+    DefaultDownloadBehavior, EnqueueDownloadInput, MediaAudioFormat, MediaDownloadInput,
+    infer_filename_from_url, is_video_page_url, normalize_video_filename_hint, validate_http_url,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -1307,6 +1308,13 @@ async fn process_pipe_request(
                 };
             }
 
+            let is_video_page = is_video_page_url(&valid_url, Some(&source));
+            let filename = if is_video_page {
+                Some(normalize_video_filename_hint(filename.as_deref()))
+            } else {
+                filename
+            };
+
             if settings.ask_where_to_save
                 || settings.default_download_behavior == DefaultDownloadBehavior::AskEachTime
             {
@@ -1375,6 +1383,52 @@ async fn process_pipe_request(
             let start_paused =
                 settings.default_download_behavior == DefaultDownloadBehavior::AddPaused;
 
+            if is_video_page {
+                let media_res = state
+                    .manager
+                    .start_media_download(MediaDownloadInput {
+                        library_id: settings.active_library_id.clone(),
+                        url: valid_url,
+                        save_dir: lib_root,
+                        title_override: Some(resolved_name),
+                        format_id: Some("best".to_owned()),
+                        selected_indices: None,
+                        download_subtitles: false,
+                        subtitle_langs: None,
+                        embed_subtitles: false,
+                        audio_only: false,
+                        audio_format: MediaAudioFormat::Original,
+                        cookies_from_browser: None,
+                        cookies_header: custom_headers.get("Cookie").cloned(),
+                        start_paused,
+                    })
+                    .await;
+                return match media_res {
+                    Ok(item) => {
+                        state.publish_snapshot();
+                        if !start_paused {
+                            let _ = open_mini_window_for_download(app_handle, item.id.clone());
+                        }
+                        NativeResponse::Enqueue {
+                            ok: true,
+                            action: "enqueue".to_owned(),
+                            accepted: true,
+                            download_id: Some(item.id),
+                            reason: None,
+                            error: None,
+                        }
+                    }
+                    Err(err) => NativeResponse::Enqueue {
+                        ok: false,
+                        action: "enqueue".to_owned(),
+                        accepted: false,
+                        download_id: None,
+                        reason: Some("enqueue_failed".to_owned()),
+                        error: Some(err.to_string()),
+                    },
+                };
+            }
+
             match state
                 .manager
                 .start_download_with_headers(
@@ -1398,6 +1452,7 @@ async fn process_pipe_request(
                         mirror_urls: None,
                         proxy_override: None,
                         browser_mode: None,
+                        media_quality: None,
                     },
                     custom_headers,
                 )

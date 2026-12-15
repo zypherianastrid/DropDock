@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use reqwest::Client;
@@ -7,10 +8,15 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use specta::Type;
 use tokio::process::Command;
+use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use crate::error::EngineError;
 use crate::sources::parse_sha256_manifest;
+
+static YTDLP_PROVISION_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static FFMPEG_PROVISION_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static GALLERYDL_PROVISION_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 /// Status of DropDock's MDM-style auto-managed helper binaries (`yt-dlp`, `ffmpeg`, `gallery-dl`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -127,7 +133,8 @@ pub async fn download_and_verify_ytdlp() -> Result<(PathBuf, String), EngineErro
     }
 }
 
-/// Downloads `ffmpeg.exe` (via official gyan.dev essentials zip + SHA-256 check) into `%LOCALAPPDATA%\DropDock\tools\ffmpeg.exe`.
+/// Downloads `ffmpeg.exe` via PyPI Fastly CDN (`imageio-ffmpeg` win_amd64 wheel + SHA-256 verification)
+/// with `gyan.dev` fallback into `%LOCALAPPDATA%\DropDock\tools\ffmpeg.exe`.
 pub async fn download_and_verify_ffmpeg() -> Result<(PathBuf, String), EngineError> {
     #[cfg(not(windows))]
     {
@@ -144,25 +151,55 @@ pub async fn download_and_verify_ffmpeg() -> Result<(PathBuf, String), EngineErr
             .map_err(|e| EngineError::Io(format!("failed creating tools dir: {e}")))?;
 
         let client = http_client()?;
-        let sha_resp = client
-            .get("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256")
+        let mut archive_url: Option<String> = None;
+        let mut expected_zip_sha: Option<String> = None;
+
+        if let Ok(pypi_resp) = client
+            .get("https://pypi.org/pypi/imageio-ffmpeg/json")
+            .timeout(Duration::from_secs(15))
             .send()
-            .await;
-        let expected_zip_sha = match sha_resp {
-            Ok(r) if r.status().is_success() => {
+            .await
+            && pypi_resp.status().is_success()
+            && let Ok(meta) = serde_json::from_str::<serde_json::Value>(&pypi_resp.text().await.unwrap_or_default())
+            && let Some(urls) = meta.get("urls").and_then(|v| v.as_array())
+        {
+            for entry in urls {
+                let fname = entry.get("filename").and_then(|v| v.as_str()).unwrap_or("");
+                if fname.ends_with("win_amd64.whl")
+                    && let Some(u) = entry.get("url").and_then(|v| v.as_str())
+                {
+                    archive_url = Some(u.to_owned());
+                    expected_zip_sha = entry
+                        .pointer("/digests/sha256")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_ascii_lowercase());
+                    break;
+                }
+            }
+        }
+
+        if archive_url.is_none() {
+            archive_url = Some(
+                "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip".to_owned(),
+            );
+            if let Ok(r) = client
+                .get("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256")
+                .timeout(Duration::from_secs(15))
+                .send()
+                .await
+                && r.status().is_success()
+            {
                 let txt = r.text().await.unwrap_or_default();
                 let tok = txt.split_whitespace().next().unwrap_or("").trim().to_ascii_lowercase();
                 if tok.len() == 64 && tok.chars().all(|c| c.is_ascii_hexdigit()) {
-                    Some(tok)
-                } else {
-                    None
+                    expected_zip_sha = Some(tok);
                 }
             }
-            _ => None,
-        };
+        }
 
+        let dl_url = archive_url.ok_or_else(|| EngineError::Io("no ffmpeg source URL".to_owned()))?;
         let zip_resp = client
-            .get("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip")
+            .get(&dl_url)
             .send()
             .await
             .map_err(|e| EngineError::Io(format!("failed downloading ffmpeg archive: {e}")))?;
@@ -189,7 +226,7 @@ pub async fn download_and_verify_ffmpeg() -> Result<(PathBuf, String), EngineErr
         tokio::task::spawn_blocking(move || -> Result<(), EngineError> {
             let cursor = std::io::Cursor::new(bytes_vec);
             let mut archive = zip::ZipArchive::new(cursor)
-                .map_err(|e| EngineError::InvalidInput(format!("invalid ffmpeg zip: {e}")))?;
+                .map_err(|e| EngineError::InvalidInput(format!("invalid ffmpeg archive: {e}")))?;
             for i in 0..archive.len() {
                 let mut entry = archive
                     .by_index(i)
@@ -198,7 +235,11 @@ pub async fn download_and_verify_ffmpeg() -> Result<(PathBuf, String), EngineErr
                     .name()
                     .map_err(|e| EngineError::Io(e.to_string()))?
                     .into_owned();
-                if entry_name.ends_with("/bin/ffmpeg.exe") || entry_name.eq_ignore_ascii_case("ffmpeg.exe") {
+                let lower = entry_name.to_ascii_lowercase();
+                if lower.ends_with("/bin/ffmpeg.exe")
+                    || lower.eq_ignore_ascii_case("ffmpeg.exe")
+                    || (lower.starts_with("imageio_ffmpeg/binaries/ffmpeg-") && lower.ends_with(".exe"))
+                {
                     let tmp = dest_clone.with_extension("exe.part");
                     let mut out = std::fs::File::create(&tmp)
                         .map_err(|e| EngineError::Io(format!("failed creating ffmpeg.exe: {e}")))?;
@@ -231,46 +272,34 @@ pub async fn ensure_all_helpers_ready() -> HelperToolsReport {
         errors: Vec::new(),
     };
 
-    let media = crate::media::detect_media_tools();
-    if let Some(p) = media.yt_dlp_path {
-        report.yt_dlp_path = Some(p);
-    } else {
-        match download_and_verify_ytdlp().await {
-            Ok((path, sha)) => {
-                report.yt_dlp_path = Some(path.to_string_lossy().into_owned());
-                report.yt_dlp_sha256 = Some(sha);
-            }
-            Err(e) => {
-                warn!(error = %e, "Background yt-dlp provisioning failed");
-                report.errors.push(format!("yt-dlp: {e}"));
-            }
+    match ensure_ytdlp_ready().await {
+        Ok(p) => report.yt_dlp_path = Some(p),
+        Err(e) => {
+            warn!(error = %e, "Background yt-dlp provisioning failed");
+            report.errors.push(format!("yt-dlp: {e}"));
         }
     }
 
-    if let Some(p) = media.ffmpeg_path {
-        report.ffmpeg_path = Some(p);
-    } else {
-        match download_and_verify_ffmpeg().await {
-            Ok((path, sha)) => {
-                report.ffmpeg_path = Some(path.to_string_lossy().into_owned());
-                report.ffmpeg_sha256 = Some(sha);
-            }
-            Err(e) => {
-                warn!(error = %e, "Background ffmpeg provisioning failed");
-                report.errors.push(format!("ffmpeg: {e}"));
-            }
+    match ensure_ffmpeg_ready().await {
+        Ok(p) => report.ffmpeg_path = Some(p),
+        Err(e) => {
+            warn!(error = %e, "Background ffmpeg provisioning failed");
+            report.errors.push(format!("ffmpeg: {e}"));
         }
     }
 
-    let gdl = crate::image_gallery::detect_gallery_dl();
-    if let Some(p) = gdl.gallery_dl_path {
-        report.gallery_dl_path = Some(p);
-    } else {
-        match crate::image_gallery::ensure_gallery_dl_installed().await {
-            Ok(p) => report.gallery_dl_path = Some(p),
-            Err(e) => {
-                warn!(error = %e, "Background gallery-dl provisioning failed");
-                report.errors.push(format!("gallery-dl: {e}"));
+    {
+        let _guard = GALLERYDL_PROVISION_LOCK.lock().await;
+        let gdl = crate::image_gallery::detect_gallery_dl();
+        if let Some(p) = gdl.gallery_dl_path {
+            report.gallery_dl_path = Some(p);
+        } else {
+            match crate::image_gallery::ensure_gallery_dl_installed().await {
+                Ok(p) => report.gallery_dl_path = Some(p),
+                Err(e) => {
+                    warn!(error = %e, "Background gallery-dl provisioning failed");
+                    report.errors.push(format!("gallery-dl: {e}"));
+                }
             }
         }
     }
@@ -278,8 +307,9 @@ pub async fn ensure_all_helpers_ready() -> HelperToolsReport {
     report
 }
 
-/// Ensures `yt-dlp` is available, downloading & verifying it if needed.
+/// Ensures `yt-dlp` is available, downloading & verifying it if needed (serialized via mutex).
 pub async fn ensure_ytdlp_ready() -> Result<String, EngineError> {
+    let _guard = YTDLP_PROVISION_LOCK.lock().await;
     let media = crate::media::detect_media_tools();
     if let Some(p) = media.yt_dlp_path {
         return Ok(p);
@@ -288,8 +318,9 @@ pub async fn ensure_ytdlp_ready() -> Result<String, EngineError> {
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// Ensures `ffmpeg` is available, downloading & verifying it if needed.
+/// Ensures `ffmpeg` is available, downloading & verifying it if needed (serialized via mutex).
 pub async fn ensure_ffmpeg_ready() -> Result<String, EngineError> {
+    let _guard = FFMPEG_PROVISION_LOCK.lock().await;
     let media = crate::media::detect_media_tools();
     if let Some(p) = media.ffmpeg_path {
         return Ok(p);

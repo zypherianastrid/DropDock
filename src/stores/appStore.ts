@@ -132,6 +132,8 @@ const INITIAL_SETTINGS: AppSettings_Serialize = {
   proxyPort: 8080,
   proxyUsername: null,
   proxyPassword: null,
+  browserMode: false,
+  siteNetworkRules: [],
   scheduleWindowEnabled: true,
   scheduleStartTime: "00:00",
   scheduleStopTime: "06:00",
@@ -146,6 +148,15 @@ const INITIAL_SETTINGS: AppSettings_Serialize = {
   torrentUploadLimitKbps: null,
   autoExtractArchives: false,
   autoScanDefender: false,
+  torrentRssFeeds: [],
+  torrentSequentialDefault: false,
+  torrentCustomTrackers: [],
+  torrentUsePublicTrackers: true,
+  torrentIpBlocklist: [],
+  torrentSeedRatioLimitPercent: null,
+  torrentPauseOnMetered: false,
+  debridProvider: "none",
+  debridApiKey: null,
 };
 
 export interface AppStoreState {

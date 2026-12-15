@@ -4,8 +4,8 @@ import type {
   AppSettings_Serialize,
   DebridProvider,
   ProxyMode,
-  SiteNetworkRule,
-  TorrentRssFeed,
+  SiteNetworkRule_Serialize,
+  TorrentRssFeed_Serialize,
 } from "../../lib/bindings";
 import { useAppStore } from "../../stores/appStore";
 import {
@@ -830,7 +830,7 @@ export function SpeedSettingsTab({ settings, onPatch }: SpeedSettingsTabProps) {
                 onPress={() => {
                   const url = rssUrl.trim();
                   if (!url) return;
-                  const feed: TorrentRssFeed = {
+                  const feed: TorrentRssFeed_Serialize = {
                     id: `rss-${Date.now()}`,
                     name: rssName.trim() || url,
                     url,
@@ -838,6 +838,10 @@ export function SpeedSettingsTab({ settings, onPatch }: SpeedSettingsTabProps) {
                     autoDownload: rssAutoDownload,
                     includeRegex: rssInclude.trim() || null,
                     excludeRegex: rssExclude.trim() || null,
+                    minSizeBytes: null,
+                    maxSizeBytes: null,
+                    lastCheckedAt: null,
+                    seenGuids: [],
                   };
                   onPatch({
                     torrentRssFeeds: [...(settings.torrentRssFeeds ?? []), feed],
@@ -983,7 +987,7 @@ export function SpeedSettingsTab({ settings, onPatch }: SpeedSettingsTabProps) {
                 if (!domain) return;
                 const parsedConns = Number.parseInt(newRuleMaxConns.trim(), 10);
                 const parsedSpeed = Number.parseInt(newRuleSpeedKbps.trim(), 10);
-                const rule: SiteNetworkRule = {
+                const rule: SiteNetworkRule_Serialize = {
                   id: `site-${Date.now()}`,
                   domainPattern: domain,
                   enabled: true,
@@ -996,6 +1000,9 @@ export function SpeedSettingsTab({ settings, onPatch }: SpeedSettingsTabProps) {
                       ? parsedSpeed
                       : null,
                   browserMode: newRuleBrowserMode,
+                  userAgent: null,
+                  referrer: null,
+                  cookieHeader: null,
                   proxyOverride:
                     newRuleProxyMode === "global"
                       ? null
@@ -1003,6 +1010,8 @@ export function SpeedSettingsTab({ settings, onPatch }: SpeedSettingsTabProps) {
                           mode: newRuleProxyMode,
                           host: newRuleProxyHost.trim(),
                           port: Number.parseInt(newRuleProxyPort, 10) || 8080,
+                          username: null,
+                          password: null,
                         },
                 };
                 onPatch({

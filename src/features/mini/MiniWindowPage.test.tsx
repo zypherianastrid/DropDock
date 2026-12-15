@@ -281,7 +281,7 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
     const body = screen.getByTestId("mini-progress-body");
     expect(body.className).toContain("overflow-hidden");
     expect(body.className).not.toContain("overflow-auto");
-    expect(body.className).toContain("pb-gutter-xl");
+    expect(body.className).toContain("pb-gutter-lg");
 
     const segSection = screen.getByLabelText("Segment Connections");
     expect(segSection.className).not.toContain("flex-1");
@@ -584,6 +584,66 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
     await waitFor(() => {
       expect(scheduleDownload).toHaveBeenCalledWith(activeItem.id);
       expect(dismissMiniWindow).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("shows Quality & Format selector for video pages and uses flex-initial for content-fitted height", async () => {
+    const detected = {
+      url: "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+      filename: "Me at the zoo.mp4",
+      totalBytes: 5_000_000,
+      resumable: true,
+      contentType: "video/mp4",
+      etag: null,
+      headerSha256: null,
+      category: "media" as const,
+      saveDir: "C:\\Downloads\\Video",
+      matchedRuleId: null,
+      matchedRuleName: null,
+      probing: false,
+      source: "floating-video-button",
+      detectedAt: Date.now(),
+      isVideoPage: true,
+      qualityOptions: [
+        { id: "best", label: "Best Video (Auto MP4)", sizeBytes: 100_000_000, isAudio: false },
+        { id: "720", label: "720p HD (MP4)", sizeBytes: 50_000_000, isAudio: false },
+        { id: "360", label: "360p (MP4)", sizeBytes: 20_000_000, isAudio: false },
+        { id: "mp3", label: "Audio Only (MP3)", sizeBytes: 5_000_000, isAudio: true },
+      ],
+    };
+    const acceptDetectedDownload = vi.fn().mockResolvedValue(
+      makeCompletedDownload({
+        id: "yt-dl-1",
+        filename: "Me at the zoo.mp4",
+        status: "downloading",
+      }),
+    );
+    useAppStore.setState({
+      getPendingDetectedDownload: vi.fn().mockResolvedValue(detected),
+      acceptDetectedDownload,
+    });
+    window.location.hash = "#/mini?mode=detected";
+
+    render(
+      <I18nextProvider i18n={i18n}>
+        <MiniWindowPage />
+        <ToastRegion />
+      </I18nextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("mini-detected-body")).toBeTruthy();
+    });
+    expect(screen.getByTestId("mini-detected-body").className).toContain("shrink-0");
+    expect(screen.getByText("Quality & Format")).toBeTruthy();
+    expect(screen.getByText("Resumable")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Start Download/i }));
+    await waitFor(() => {
+      expect(acceptDetectedDownload).toHaveBeenCalledWith(
+        expect.objectContaining({ mediaQuality: "best" }),
+        false,
+      );
     });
   });
 });

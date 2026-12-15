@@ -250,6 +250,7 @@ async fn dispatch_mcp_tool(
                 mirror_urls: None,
                 proxy_override: None,
                 browser_mode: None,
+                media_quality: None,
             };
             let created = manager
                 .start_download(input)
