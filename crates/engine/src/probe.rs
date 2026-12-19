@@ -22,9 +22,63 @@ const BROWSER_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const BINARY_ARCHIVE_EXTENSIONS: &[&str] = &[
-    "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "exe", "msi", "msix", "iso", "img",
-    "bin", "apk", "dmg", "pkg", "deb", "rpm", "mp4", "mkv", "avi", "mov", "mp3", "flac", "wav",
-    "pdf",
+    // Archives & split volumes
+    "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "lz4", "lzma",
+    "cab", "arj", "ace", "001", "z01", "r00",
+    // Installers, packages & executables
+    "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "apk", "apks", "xapk", "aab",
+    "dmg", "pkg", "deb", "rpm", "appimage", "flatpak", "snap", "whl", "nupkg", "jar", "war",
+    "crx", "xpi", "vsix", "unitypackage", "wasm", "dll", "so", "dylib", "sys",
+    // Disk & VM images
+    "iso", "img", "bin", "vmdk", "vhd", "vhdx", "qcow2", "ova", "ovf", "rom", "nsp", "xci",
+    "wad", "vpk",
+    // Media & creative assets
+    "mp4", "mkv", "avi", "mov", "webm", "m4v", "wmv", "flv", "ts", "mpg", "mpeg", "3gp",
+    "mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma", "aiff",
+    "png", "jpg", "jpeg", "webp", "gif", "bmp", "tiff", "tif", "avif", "heic", "heif", "ico",
+    "psd", "ai", "blend", "fbx", "glb", "gltf", "obj", "stl", "ttf", "otf", "woff", "woff2",
+    // Documents & data
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "epub", "mobi",
+    "azw3", "cbr", "cbz", "db", "sqlite", "sqlite3", "torrent",
+    // ML models & weights
+    "gguf", "safetensors", "onnx", "pt", "pth", "ckpt", "pb", "tflite",
+];
+
+const MULTI_TENANT_PUBLIC_SUFFIXES: &[&str] = &[
+    "github.io",
+    "githubusercontent.com",
+    "gitlab.io",
+    "bitbucket.io",
+    "amazonaws.com",
+    "cloudfront.net",
+    "azurewebsites.net",
+    "windows.net",
+    "vercel.app",
+    "netlify.app",
+    "pages.dev",
+    "workers.dev",
+    "r2.dev",
+    "b-cdn.net",
+    "blogspot.com",
+    "herokuapp.com",
+    "firebaseapp.com",
+    "appspot.com",
+    "glitch.me",
+    "replit.app",
+    "onrender.com",
+    "fly.dev",
+    "ngrok-free.app",
+    "trycloudflare.com",
+];
+
+const TWO_PART_PUBLIC_SUFFIXES: &[&str] = &[
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "net.uk",
+    "co.id", "or.id", "web.id", "ac.id", "go.id", "sch.id", "net.id", "my.id",
+    "com.au", "net.au", "org.au", "edu.au", "gov.au",
+    "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+    "com.br", "net.br", "org.br",
+    "com.mx", "co.nz", "co.za", "co.in", "net.in", "org.in",
+    "com.sg", "com.hk", "com.tw", "com.my", "com.ph", "com.vn", "co.kr", "com.tr", "com.ar",
 ];
 
 /// Authentication and custom HTTP request headers attached to a download.
@@ -365,9 +419,8 @@ fn parse_content_range_total(header_val: &str) -> Option<u64> {
     }
 }
 
-fn requested_binary_extension(url: &Url) -> Option<String> {
-    let seg = url.path_segments()?.rfind(|s| !s.is_empty())?;
-    let ext = seg.rsplit_once('.')?.1.trim().to_ascii_lowercase();
+fn binary_extension_from_name(name: &str) -> Option<String> {
+    let ext = name.rsplit_once('.')?.1.trim().to_ascii_lowercase();
     if BINARY_ARCHIVE_EXTENSIONS.contains(&ext.as_str()) {
         Some(ext)
     } else {
@@ -375,15 +428,128 @@ fn requested_binary_extension(url: &Url) -> Option<String> {
     }
 }
 
-/// Detects when a URL targeting a binary/archive file unexpectedly resolves to an HTML or small text/JSON error page.
-pub fn detect_unexpected_webpage_response(
+fn requested_binary_extension(url: &Url) -> Option<String> {
+    let seg = url.path_segments()?.rfind(|s| !s.is_empty())?;
+    binary_extension_from_name(seg)
+}
+
+fn registrable_domain(host: &str) -> Option<String> {
+    let clean = host.trim_end_matches('.').to_ascii_lowercase();
+    if clean.is_empty() || clean == "localhost" || clean.parse::<std::net::IpAddr>().is_ok() {
+        return None;
+    }
+    if MULTI_TENANT_PUBLIC_SUFFIXES
+        .iter()
+        .any(|suf| clean == *suf || clean.ends_with(&format!(".{suf}")))
+    {
+        return None;
+    }
+    let labels: Vec<&str> = clean.split('.').collect();
+    if labels.len() < 2 || labels.iter().any(|l| l.is_empty()) {
+        return None;
+    }
+    let last_two = format!("{}.{}", labels[labels.len() - 2], labels[labels.len() - 1]);
+    if TWO_PART_PUBLIC_SUFFIXES.contains(&last_two.as_str()) {
+        if labels.len() < 3 {
+            return None;
+        }
+        return Some(format!(
+            "{}.{}",
+            labels[labels.len() - 3],
+            last_two
+        ));
+    }
+    Some(last_two)
+}
+
+/// Returns true when two HTTP(S) URLs belong to the same site for cookie forwarding:
+/// exact host, parent/child subdomain, or same registrable domain (e.g. `www.example.com` and
+/// `cdn-1.example.com`), while isolating multi-tenant suffixes (`github.io`, `cloudfront.net`, etc.)
+/// and lookalike hosts (`attacker-gofile.io`).
+pub fn same_host_or_subdomain(a: &str, b: &str) -> bool {
+    let (Ok(ua), Ok(ub)) = (Url::parse(a), Url::parse(b)) else {
+        return false;
+    };
+    let (Some(ha), Some(hb)) = (ua.host_str(), ub.host_str()) else {
+        return false;
+    };
+    let ha = ha.trim_end_matches('.').to_ascii_lowercase();
+    let hb = hb.trim_end_matches('.').to_ascii_lowercase();
+    if ha.is_empty() || hb.is_empty() {
+        return false;
+    }
+    if ha == hb || ha.ends_with(&format!(".{hb}")) || hb.ends_with(&format!(".{ha}")) {
+        return true;
+    }
+    match (registrable_domain(&ha), registrable_domain(&hb)) {
+        (Some(da), Some(db)) => da == db,
+        _ => false,
+    }
+}
+
+/// Returns true when leading response bytes clearly represent an HTML/XHTML webpage
+/// (even when a server mislabels `Content-Type` as `application/octet-stream` or omits it).
+pub fn looks_like_html_body(bytes: &[u8]) -> bool {
+    let stripped = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let trimmed = stripped
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map_or(&[][..], |idx| &stripped[idx..]);
+    if trimmed.is_empty() || trimmed[0] != b'<' {
+        return false;
+    }
+    let head = String::from_utf8_lossy(&trimmed[..trimmed.len().min(512)]).to_ascii_lowercase();
+    head.starts_with("<!doctype html")
+        || head.starts_with("<html")
+        || head.starts_with("<head")
+        || (head.starts_with("<?xml") && head.contains("<html"))
+        || (head.starts_with("<!--") && (head.contains("<!doctype html") || head.contains("<html")))
+}
+
+/// Returns the recognized binary/download extension for a URL or filename, if any.
+pub fn expected_binary_extension(requested_url: &str, expected_filename: Option<&str>) -> Option<String> {
+    expected_filename
+        .and_then(binary_extension_from_name)
+        .or_else(|| Url::parse(requested_url).ok().and_then(|u| requested_binary_extension(&u)))
+}
+
+/// Checks whether a `ProbeMetadata` result unexpectedly returned an HTML/error page for a
+/// requested URL or known binary target filename.
+pub fn probe_has_webpage_warning(
+    requested_url: &str,
+    expected_filename: &str,
+    meta: &ProbeMetadata,
+) -> bool {
+    if meta.warning.is_some() {
+        return true;
+    }
+    let Ok(req_url) = Url::parse(requested_url) else {
+        return false;
+    };
+    let final_url = Url::parse(&meta.final_url).unwrap_or_else(|_| req_url.clone());
+    detect_unexpected_webpage_response_with_filename(
+        &req_url,
+        &final_url,
+        Some(expected_filename),
+        None,
+        meta.content_type.as_deref(),
+        meta.total_bytes,
+    )
+    .is_some()
+}
+
+/// Detects when a URL (or known target filename) targeting a binary/archive file unexpectedly
+/// resolves to an HTML or small text/JSON error page.
+pub fn detect_unexpected_webpage_response_with_filename(
     requested_url: &Url,
     final_url: &Url,
+    expected_filename: Option<&str>,
     content_disposition: Option<&str>,
     content_type: Option<&str>,
     total_bytes: Option<u64>,
 ) -> Option<String> {
-    let req_ext = requested_binary_extension(requested_url)?;
+    let req_ext = requested_binary_extension(requested_url)
+        .or_else(|| expected_filename.and_then(binary_extension_from_name))?;
     if content_disposition
         .and_then(parse_content_disposition_filename)
         .is_some()
@@ -411,6 +577,24 @@ pub fn detect_unexpected_webpage_response(
     }
 
     None
+}
+
+/// Detects when a URL targeting a binary/archive file unexpectedly resolves to an HTML or small text/JSON error page.
+pub fn detect_unexpected_webpage_response(
+    requested_url: &Url,
+    final_url: &Url,
+    content_disposition: Option<&str>,
+    content_type: Option<&str>,
+    total_bytes: Option<u64>,
+) -> Option<String> {
+    detect_unexpected_webpage_response_with_filename(
+        requested_url,
+        final_url,
+        None,
+        content_disposition,
+        content_type,
+        total_bytes,
+    )
 }
 
 fn extract_probe_from_response(requested_url: &Url, resp: &reqwest::Response) -> ProbeMetadata {
@@ -540,10 +724,11 @@ pub async fn probe_url(
             Ok(resp) => {
                 if resp.status().is_success() {
                     let meta = extract_probe_from_response(&parsed_url, &resp);
-                    if meta.warning.is_some() || (meta.total_bytes.is_some() && meta.resumable) {
+                    if meta.total_bytes.is_some() && meta.resumable && meta.warning.is_none() {
                         return Ok(meta);
                     }
-                    // Fall through to GET Range: bytes=0-0 to verify range support & exact size
+                    // Fall through to GET Range: bytes=0-0 (some hosts redirect HEAD to HTML
+                    // or omit Content-Length / Accept-Ranges while supporting ranged GET).
                     return probe_via_range_get(client, &parsed_url, headers)
                         .await
                         .or(Ok(meta));
@@ -553,7 +738,10 @@ pub async fn probe_url(
                     StatusCode::METHOD_NOT_ALLOWED
                         | StatusCode::NOT_IMPLEMENTED
                         | StatusCode::BAD_REQUEST
+                        | StatusCode::UNAUTHORIZED
                         | StatusCode::FORBIDDEN
+                        | StatusCode::NOT_ACCEPTABLE
+                        | StatusCode::UNSUPPORTED_MEDIA_TYPE
                 ) {
                     return probe_via_range_get(client, &parsed_url, headers).await;
                 }
@@ -595,8 +783,44 @@ async fn probe_via_range_get(
         .map_err(|err| classify_reqwest_error(&err))?;
 
     if resp.status().is_success() || resp.status() == StatusCode::PARTIAL_CONTENT {
-        let meta = extract_probe_from_response(parsed_url, &resp);
+        let mut meta = extract_probe_from_response(parsed_url, &resp);
+        let should_sniff_body = meta.warning.is_none()
+            && requested_binary_extension(parsed_url).is_some()
+            && (meta.total_bytes.is_none_or(|b| b < 256 * 1024)
+                || meta
+                    .content_type
+                    .as_deref()
+                    .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("text/")));
+        if should_sniff_body {
+            let mut resp = resp;
+            if let Ok(Some(first_chunk)) = resp.chunk().await
+                && looks_like_html_body(&first_chunk)
+            {
+                let req_ext = requested_binary_extension(parsed_url).unwrap_or_else(|| "file".to_owned());
+                let host = Url::parse(&meta.final_url)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_owned))
+                    .unwrap_or_else(|| "remote host".to_owned());
+                meta.warning = Some(format!(
+                    "Server returned an HTML webpage ({host}) instead of a .{req_ext} file; browser cookies, login, or an active session token may be required"
+                ));
+            }
+            return Ok(meta);
+        }
         drop(resp);
+        return Ok(meta);
+    }
+
+    if resp.status() == StatusCode::RANGE_NOT_SATISFIABLE
+        && let Some(total) = resp
+            .headers()
+            .get(CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_content_range_total)
+    {
+        let mut meta = extract_probe_from_response(parsed_url, &resp);
+        meta.total_bytes = Some(total);
+        meta.resumable = false;
         return Ok(meta);
     }
 
@@ -719,5 +943,178 @@ mod tests {
             )
             .is_none()
         );
+
+        let page_url_no_ext =
+            Url::parse("https://gofile.io/d/fc54eb92-6893-4a1e-a4c3-e6cb02110d6e").expect("page url");
+        assert!(
+            detect_unexpected_webpage_response_with_filename(
+                &page_url_no_ext,
+                &page_url_no_ext,
+                Some("Illstrtor.2027.31.0.1.8.kuyhAa.7z"),
+                None,
+                Some("text/html; charset=utf-8"),
+                Some(3407),
+            )
+            .is_some()
+        );
+        assert!(
+            detect_unexpected_webpage_response_with_filename(
+                &page_url_no_ext,
+                &page_url_no_ext,
+                Some("Illstrtor.2027.31.0.1.8.kuyhAa.7z"),
+                None,
+                Some("application/x-7z-compressed"),
+                Some(4_402_341_478),
+            )
+            .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_retries_range_get_when_head_returns_html_warning() {
+        use axum::Router;
+        use axum::http::StatusCode as AxumStatus;
+        use axum::response::IntoResponse;
+        use axum::routing::get;
+
+        async fn head_or_get(method: axum::http::Method) -> impl IntoResponse {
+            if method == axum::http::Method::HEAD {
+                return (
+                    AxumStatus::OK,
+                    [
+                        ("content-type", "text/html; charset=utf-8"),
+                        ("content-length", "3407"),
+                    ],
+                    "",
+                )
+                    .into_response();
+            }
+            (
+                AxumStatus::PARTIAL_CONTENT,
+                [
+                    ("content-type", "application/x-7z-compressed"),
+                    ("content-range", "bytes 0-0/4402341478"),
+                    ("content-length", "1"),
+                    ("accept-ranges", "bytes"),
+                ],
+                "7",
+            )
+                .into_response()
+        }
+
+        let app = Router::new().route(
+            "/download/web/fc54eb92/Illstrtor.2027.31.0.1.8.kuyhAa.7z",
+            get(head_or_get).head(head_or_get),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let srv = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = build_http_client(&AppSettings::default()).expect("client");
+        let url = format!("http://{addr}/download/web/fc54eb92/Illstrtor.2027.31.0.1.8.kuyhAa.7z");
+        let meta = probe_url(&client, &url, &RequestHeaders::default())
+            .await
+            .expect("probe ok");
+        assert!(meta.warning.is_none());
+        assert_eq!(meta.total_bytes, Some(4_402_341_478));
+        assert!(meta.resumable);
+        assert_eq!(
+            meta.content_type.as_deref(),
+            Some("application/x-7z-compressed")
+        );
+
+        srv.abort();
+    }
+
+    #[test]
+    fn universal_same_site_and_html_magic_detection() {
+        // Sibling subdomains of the same registrable site share cookies
+        assert!(same_host_or_subdomain(
+            "https://www.mediafire.com/file/abc",
+            "https://download2345.mediafire.com/abc/archive.zip"
+        ));
+        assert!(same_host_or_subdomain(
+            "https://file-ap-sgp-3.gofile.io/download/web/1/a.7z",
+            "https://store5.gofile.io/download/web/1/a.7z"
+        ));
+        assert!(same_host_or_subdomain(
+            "https://www.example.co.uk/downloads",
+            "https://cdn.example.co.uk/file.iso"
+        ));
+
+        // Multi-tenant suffixes & lookalikes MUST stay isolated
+        assert!(!same_host_or_subdomain(
+            "https://user1.github.io/a",
+            "https://user2.github.io/b"
+        ));
+        assert!(!same_host_or_subdomain(
+            "https://github.com/org/repo",
+            "https://release-assets.githubusercontent.com/asset"
+        ));
+        assert!(!same_host_or_subdomain(
+            "https://a.cloudfront.net/x",
+            "https://b.cloudfront.net/y"
+        ));
+        assert!(!same_host_or_subdomain(
+            "https://site.co.uk/a",
+            "https://other.co.uk/b"
+        ));
+        assert!(!same_host_or_subdomain(
+            "https://gofile.io/d/1",
+            "https://attacker-gofile.io/d/1"
+        ));
+        assert!(!same_host_or_subdomain(
+            "http://127.0.0.1:8000/a",
+            "http://127.0.0.2:8000/b"
+        ));
+
+        // Magic-byte sniffing catches disguised HTML even with application/octet-stream
+        assert!(looks_like_html_body(b"<!DOCTYPE html><html><body>Login</body></html>"));
+        assert!(looks_like_html_body(b"\xEF\xBB\xBF  \n<html><head></head></html>"));
+        assert!(!looks_like_html_body(b"7z\xBC\xAF\x27\x1C\x00\x04"));
+        assert!(!looks_like_html_body(b"PK\x03\x04\x14\x00"));
+        assert!(!looks_like_html_body(b"MZ\x90\x00"));
+    }
+
+    #[tokio::test]
+    async fn probe_catches_disguised_html_labeled_octet_stream() {
+        use axum::Router;
+        use axum::http::StatusCode as AxumStatus;
+        use axum::response::IntoResponse;
+        use axum::routing::get;
+
+        async fn disguised_html() -> impl IntoResponse {
+            let body = "<!doctype html><html><body>Please sign in to download</body></html>";
+            (
+                AxumStatus::OK,
+                [
+                    ("content-type", "application/octet-stream".to_owned()),
+                    ("content-length", body.len().to_string()),
+                ],
+                body,
+            )
+        }
+
+        let app = Router::new().route("/files/installer.exe", get(disguised_html));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let srv = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = build_http_client(&AppSettings::default()).expect("client");
+        let url = format!("http://{addr}/files/installer.exe");
+        let meta = probe_url(&client, &url, &RequestHeaders::default())
+            .await
+            .expect("probe ok");
+        assert!(meta.warning.is_some(), "expected HTML warning for disguised octet-stream");
+
+        srv.abort();
     }
 }

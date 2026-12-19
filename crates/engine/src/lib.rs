@@ -89,7 +89,10 @@ pub use release::{
 pub use remote_server::{RemoteServerConfig, RemoteServerStatus, start_remote_server};
 pub use rpc::{JsonRpcError, JsonRpcRequest, JsonRpcResponse, handle_json_rpc_request};
 pub use rss::{RssFeedEntry, fetch_rss_feed, matches_rss_filter, parse_rss_feed_xml};
-pub use probe::{ProbeMetadata, RequestHeaders};
+pub use probe::{
+    ProbeMetadata, RequestHeaders, expected_binary_extension, looks_like_html_body,
+    probe_has_webpage_warning, same_host_or_subdomain,
+};
 pub use routing::{
     RoutingDecision, category_subfolder_name, default_builtin_routing_rules, default_category_for,
     export_rules_json, import_rules_json, resolve_routing_target,

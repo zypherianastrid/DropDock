@@ -4,7 +4,7 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use engine::{
-    Category, DownloadItem, DownloadStatus, RequestHeaders, SegmentItem, infer_filename_from_url,
+    Category, DownloadItem, DownloadStatus, SegmentItem, infer_filename_from_url,
     resolve_routing_target, validate_http_url,
 };
 use serde::{Deserialize, Serialize};
@@ -1075,6 +1075,11 @@ pub fn open_mini_window_for_url_with_hint(
     )?;
     let probe_url = initial.url.clone();
     let detected_at = initial.detected_at;
+    let captured_headers = state
+        .pending_detected_headers
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().filter(|h| h.url == probe_url).cloned());
 
     {
         if let Ok(mut pending) = state.pending_detected.lock() {
@@ -1184,27 +1189,42 @@ pub fn open_mini_window_for_url_with_hint(
             }
             return;
         }
-        let probe_res = state
-            .manager
-            .probe_url(&probe_url, RequestHeaders::default())
-            .await;
+        let req_headers = captured_headers
+            .as_ref()
+            .map(|h| h.to_request_headers(&probe_url))
+            .unwrap_or_default();
+        let probe_res = state.manager.probe_url(&probe_url, req_headers).await;
 
         let mut updated = match probe_res {
             Ok(meta) => {
-                let effective_filename = preferred_name
-                    .as_deref()
-                    .filter(|hint| {
-                        meta.filename == "download.bin"
-                            || meta.filename.eq_ignore_ascii_case("videoplayback")
-                            || !hint.is_empty()
-                    })
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| meta.filename.clone());
-                let effective_total = meta.total_bytes.or(initial.total_bytes);
-                let effective_mime = meta
-                    .content_type
-                    .clone()
-                    .or_else(|| initial.content_type.clone());
+                let (
+                    effective_url,
+                    effective_filename,
+                    effective_total,
+                    effective_resumable,
+                    effective_mime,
+                    has_webpage_warning,
+                ) = apply_probe_result_to_payload(
+                    &initial,
+                    &probe_url,
+                    preferred_name.as_deref(),
+                    &meta,
+                );
+                if has_webpage_warning {
+                    warn!(
+                        url = %probe_url,
+                        final_url = %meta.final_url,
+                        mime = ?meta.content_type,
+                        bytes = ?meta.total_bytes,
+                        "Mini window probe detected unexpected webpage redirect; preserving original URL and hints"
+                    );
+                } else if effective_url != probe_url
+                    && let Ok(mut hdrs_guard) = state.pending_detected_headers.lock()
+                    && let Some(ref mut hdrs) = *hdrs_guard
+                    && hdrs.url == probe_url
+                {
+                    hdrs.resolved_url = Some(effective_url.clone());
+                }
                 let settings = state.db.get_settings().ok();
                 let libs = state.db.list_libraries().unwrap_or_default();
                 let lib_root = settings
@@ -1215,19 +1235,27 @@ pub fn open_mini_window_for_url_with_hint(
                 let decision = resolve_routing_target(
                     &rules,
                     &lib_root,
-                    &meta.final_url,
+                    &effective_url,
                     &effective_filename,
                     effective_total,
                     effective_mime.as_deref(),
                 );
                 DetectedDownloadPayload {
-                    url: meta.final_url,
+                    url: effective_url,
                     filename: effective_filename,
                     total_bytes: effective_total,
-                    resumable: meta.resumable,
+                    resumable: effective_resumable,
                     content_type: effective_mime,
-                    etag: meta.etag,
-                    header_sha256: meta.header_sha256,
+                    etag: if has_webpage_warning {
+                        None
+                    } else {
+                        meta.etag
+                    },
+                    header_sha256: if has_webpage_warning {
+                        None
+                    } else {
+                        meta.header_sha256
+                    },
                     category: decision.category,
                     save_dir: decision.target_dir,
                     matched_rule_id: decision.matched_rule_id,
@@ -1275,6 +1303,62 @@ pub fn open_mini_window_for_url_with_hint(
     });
 
     Ok(())
+}
+
+fn apply_probe_result_to_payload(
+    initial: &DetectedDownloadPayload,
+    probe_url: &str,
+    preferred_name: Option<&str>,
+    meta: &engine::ProbeMetadata,
+) -> (String, String, Option<u64>, bool, Option<String>, bool) {
+    let effective_filename = preferred_name
+        .filter(|hint| {
+            meta.filename == "download.bin"
+                || meta.filename.eq_ignore_ascii_case("videoplayback")
+                || !hint.is_empty()
+        })
+        .map(str::to_owned)
+        .unwrap_or_else(|| meta.filename.clone());
+
+    let extreme_size_drop = initial.total_bytes.is_some_and(|hint| hint >= 1024 * 1024)
+        && meta
+            .total_bytes
+            .is_some_and(|probed| probed > 0 && probed < 64 * 1024 && probed * 100 < initial.total_bytes.unwrap_or(0))
+        && (meta.final_url != probe_url
+            || meta
+                .content_type
+                .as_deref()
+                .is_none_or(|ct| {
+                    let lower = ct.to_ascii_lowercase();
+                    lower.starts_with("text/") || lower.contains("json") || lower.contains("html")
+                }));
+    let webpage_warning =
+        extreme_size_drop || engine::probe_has_webpage_warning(probe_url, &effective_filename, meta);
+
+    if webpage_warning {
+        return (
+            probe_url.to_owned(),
+            effective_filename,
+            initial.total_bytes,
+            initial.resumable,
+            initial.content_type.clone(),
+            true,
+        );
+    }
+
+    let effective_total = meta.total_bytes.filter(|&b| b > 0).or(initial.total_bytes);
+    let effective_mime = meta
+        .content_type
+        .clone()
+        .or_else(|| initial.content_type.clone());
+    (
+        meta.final_url.clone(),
+        effective_filename,
+        effective_total,
+        meta.resumable,
+        effective_mime,
+        false,
+    )
 }
 
 #[cfg(test)]
@@ -1556,5 +1640,106 @@ mod tests {
         assert_eq!(find("720"), Some(55_000_000));
         assert_eq!(find("360"), Some(20_000_000));
         assert_eq!(find("mp3"), Some(5_000_000));
+    }
+
+    #[test]
+    fn probe_webpage_redirect_preserves_original_url_and_browser_size_hint() {
+        let orig_url =
+            "https://file-ap-sgp-3.gofile.io/download/web/fc54eb92-6893-4a1e-a4c3-e6cb02110d6e/Illstrtor.2027.31.0.1.8.kuyhAa.7z";
+        let initial = DetectedDownloadPayload {
+            url: orig_url.to_owned(),
+            filename: "Illstrtor.2027.31.0.1.8.kuyhAa.7z".to_owned(),
+            total_bytes: Some(4_402_341_478),
+            resumable: false,
+            content_type: Some("application/x-7z-compressed".to_owned()),
+            etag: None,
+            header_sha256: None,
+            category: Category::Compressed,
+            save_dir: "C:\\Downloads\\Compressed".to_owned(),
+            matched_rule_id: None,
+            matched_rule_name: None,
+            probing: true,
+            source: "browser-intercept".to_owned(),
+            detected_at: 1,
+            is_video_page: false,
+            quality_options: Vec::new(),
+        };
+        let html_meta = engine::ProbeMetadata {
+            final_url: "https://gofile.io/d/fc54eb92-6893-4a1e-a4c3-e6cb02110d6e".to_owned(),
+            filename: "fc54eb92-6893-4a1e-a4c3-e6cb02110d6e".to_owned(),
+            total_bytes: Some(3407),
+            resumable: true,
+            etag: None,
+            last_modified: None,
+            content_type: Some("text/html; charset=utf-8".to_owned()),
+            header_sha256: None,
+            warning: Some("Server returned text/html (gofile.io) instead of a .7z file".to_owned()),
+        };
+
+        let (url, fname, total, resumable, mime, warned) = apply_probe_result_to_payload(
+            &initial,
+            orig_url,
+            Some("Illstrtor.2027.31.0.1.8.kuyhAa.7z"),
+            &html_meta,
+        );
+        assert!(warned);
+        assert_eq!(url, orig_url);
+        assert_eq!(fname, "Illstrtor.2027.31.0.1.8.kuyhAa.7z");
+        assert_eq!(total, Some(4_402_341_478));
+        assert!(!resumable);
+        assert_eq!(mime.as_deref(), Some("application/x-7z-compressed"));
+
+        let ok_meta = engine::ProbeMetadata {
+            final_url: orig_url.to_owned(),
+            filename: "Illstrtor.2027.31.0.1.8.kuyhAa.7z".to_owned(),
+            total_bytes: Some(4_402_341_478),
+            resumable: true,
+            etag: Some("\"etag\"".to_owned()),
+            last_modified: None,
+            content_type: Some("application/x-7z-compressed".to_owned()),
+            header_sha256: None,
+            warning: None,
+        };
+        let (url2, _, total2, resumable2, _, warned2) = apply_probe_result_to_payload(
+            &initial,
+            orig_url,
+            Some("Illstrtor.2027.31.0.1.8.kuyhAa.7z"),
+            &ok_meta,
+        );
+        assert!(!warned2);
+        assert_eq!(url2, orig_url);
+        assert_eq!(total2, Some(4_402_341_478));
+        assert!(resumable2);
+
+        // Universal extreme size-drop guard (e.g. non-gofile site redirecting 50MB file to 2KB error page)
+        let generic_orig = "https://cdn.example-host.com/files/archive.zip";
+        let generic_init = DetectedDownloadPayload {
+            url: generic_orig.to_owned(),
+            filename: "archive.zip".to_owned(),
+            total_bytes: Some(50 * 1024 * 1024),
+            resumable: false,
+            content_type: Some("application/zip".to_owned()),
+            ..initial
+        };
+        let suspicious_redirect = engine::ProbeMetadata {
+            final_url: "https://example-host.com/login?next=1".to_owned(),
+            filename: "login".to_owned(),
+            total_bytes: Some(2048),
+            resumable: false,
+            etag: None,
+            last_modified: None,
+            content_type: Some("application/octet-stream".to_owned()),
+            header_sha256: None,
+            warning: None,
+        };
+        let (gu, _, gt, _, _, gw) = apply_probe_result_to_payload(
+            &generic_init,
+            generic_orig,
+            Some("archive.zip"),
+            &suspicious_redirect,
+        );
+        assert!(gw);
+        assert_eq!(gu, generic_orig);
+        assert_eq!(gt, Some(50 * 1024 * 1024));
     }
 }

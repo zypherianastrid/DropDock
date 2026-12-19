@@ -1321,6 +1321,7 @@ async fn process_pipe_request(
                 if let Ok(mut guard) = state.pending_detected_headers.lock() {
                     *guard = Some(crate::ipc::PendingDetectedHeaders {
                         url: valid_url.clone(),
+                        resolved_url: None,
                         cookies,
                         referer,
                         user_agent,

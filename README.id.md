@@ -14,7 +14,7 @@
 
 ### Stack Teknologi Utama
 
-[![Rilis](https://img.shields.io/badge/Rilis-v1.4.1-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Rilis](https://img.shields.io/badge/Rilis-v1.4.2-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -277,6 +277,15 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 
 ---
 
+### 16. Penerusan Cookie Browser Universal & Proteksi Halaman Web Tersamar (`v1.4.2`)
+
+- **Probe Terautentikasi untuk Semua Website:** Mini window DropDock kini meneruskan `Cookie`, `Referer`, dan `User-Agent` dari browser saat melakukan background probe (bukan request kosong), sehingga host file berbasis sesi tidak lagi melakukan redirect ke halaman HTML kecil (`3 KB`) menggantikan file asli berukuran besar (mis. `4+ GB`).
+- **Cakupan Cookie Satu Situs & Incognito:** Ekstensi browser (`v1.4.2`) dan engine Rust menggabungkan cookie antar subdomain satu situs (termasuk ccTLD 2 bagian seperti `.co.uk`/`.co.id`) serta membaca store **Incognito/Private**, sambil tetap mengisolasi suffix multi-tenant (`github.io`, `cloudfront.net`, `amazonaws.com`, dll.) dan domain tiruan.
+- **Deteksi HTML Tersamar & Fallback `Range GET`:** Saat `HEAD` mengembalikan peringatan HTML atau status `400/401/403/405/406/415/501`, DropDock otomatis mencoba `GET Range: bytes=0-0` (dan mendukung `416 Content-Range`). Sniffing magic-byte HTML juga menolak halaman login/WAF/error yang disamarkan sebagai `application/octet-stream` pada semua ekstensi biner maupun saat re-probe `RestartFromZero`.
+- **Mempertahankan URL Asli & Ukuran Browser:** Saat probe mendeteksi redirect halaman web atau penurunan ukuran drastis (`>= 1 MB` menjadi `< 64 KB` pada redirect/MIME teks), DropDock mempertahankan URL asli, ukuran awal dari browser, dan header sesi hingga `Start Download`.
+
+---
+
 ## Arsitektur & Stack Teknologi
 
 | Lapisan | Teknologi & Tugas |
@@ -291,7 +300,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 ## Instalasi & Mulai Cepat
 
 ### Pengguna (Windows 10/11 x64)
-1. Unduh **`DropDock_1.4.1_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Unduh **`DropDock_1.4.2_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Jalankan installer NSIS (otomatis mendaftarkan entri Native Messaging host lokal).
 3. Buka **DropDock**, masuk ke **Pengaturan -> Ekstensi** untuk menghubungkan Chrome, Edge, atau Firefox.
 

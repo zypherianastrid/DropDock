@@ -66,9 +66,59 @@ pub struct DownloadDetail {
 #[derive(Debug, Clone)]
 pub struct PendingDetectedHeaders {
     pub url: String,
+    pub resolved_url: Option<String>,
     pub cookies: Option<String>,
     pub referer: Option<String>,
     pub user_agent: Option<String>,
+}
+
+pub use engine::same_host_or_subdomain;
+
+impl PendingDetectedHeaders {
+    pub fn matches_url(&self, candidate_url: &str) -> bool {
+        self.url == candidate_url || self.resolved_url.as_deref() == Some(candidate_url)
+    }
+
+    pub fn should_forward_cookies(&self, target_url: &str) -> bool {
+        if self.url == target_url || same_host_or_subdomain(&self.url, target_url) {
+            return true;
+        }
+        self.referer.as_deref().is_some_and(|ref_url| {
+            same_host_or_subdomain(ref_url, &self.url)
+                && same_host_or_subdomain(ref_url, target_url)
+        })
+    }
+
+    pub fn to_request_headers(&self, target_url: &str) -> RequestHeaders {
+        let mut custom_headers = std::collections::HashMap::new();
+        if self.should_forward_cookies(target_url)
+            && let Some(cookie) = self
+                .cookies
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            custom_headers.insert("Cookie".to_owned(), cookie.to_owned());
+        }
+        RequestHeaders {
+            user_agent: self
+                .user_agent
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            referrer: self
+                .referer
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            basic_auth_username: None,
+            basic_auth_password: None,
+            custom_headers,
+            browser_mode: false,
+        }
+    }
 }
 
 /// Shared backend state accessed by Tauri commands and lifecycle events.
@@ -399,15 +449,17 @@ pub async fn accept_detected_download(
     let mut input = input;
     let mut custom_headers = std::collections::HashMap::new();
     if let Some(hdrs) = captured_headers
-        && hdrs.url == input.url
+        && hdrs.matches_url(&input.url)
     {
         if input.referrer.as_deref().map(str::trim).unwrap_or("").is_empty() {
-            input.referrer = hdrs.referer.filter(|s| !s.trim().is_empty());
+            input.referrer = hdrs.referer.clone().filter(|s| !s.trim().is_empty());
         }
         if input.user_agent.as_deref().map(str::trim).unwrap_or("").is_empty() {
-            input.user_agent = hdrs.user_agent.filter(|s| !s.trim().is_empty());
+            input.user_agent = hdrs.user_agent.clone().filter(|s| !s.trim().is_empty());
         }
-        if let Some(cookie) = hdrs.cookies.filter(|s| !s.trim().is_empty()) {
+        if hdrs.should_forward_cookies(&input.url)
+            && let Some(cookie) = hdrs.cookies.filter(|s| !s.trim().is_empty())
+        {
             custom_headers.insert("Cookie".to_owned(), cookie);
         }
     }
@@ -1980,5 +2032,46 @@ mod tests {
             torrent_stats,
         };
         assert_eq!(compute_enriched_active_connections(&snap), 31);
+    }
+
+    #[test]
+    fn pending_detected_headers_scopes_cookies_and_matches_resolved_redirects() {
+        let orig = "https://file-ap-sgp-3.gofile.io/download/web/fc54eb92/file.7z";
+        let same_site = "https://store5.gofile.io/download/web/fc54eb92/file.7z";
+        let cross_site = "https://release-assets.githubusercontent.com/asset/file.7z";
+
+        assert!(same_host_or_subdomain(orig, "https://gofile.io/d/fc54eb92"));
+        assert!(!same_host_or_subdomain(orig, "https://attacker-gofile.io/d/fc54eb92"));
+        assert!(!same_host_or_subdomain(orig, cross_site));
+
+        let hdrs = PendingDetectedHeaders {
+            url: orig.to_owned(),
+            resolved_url: Some(cross_site.to_owned()),
+            cookies: Some("accountToken=secret123".to_owned()),
+            referer: Some("https://gofile.io/".to_owned()),
+            user_agent: Some("Chrome/159".to_owned()),
+        };
+
+        assert!(hdrs.matches_url(orig));
+        assert!(hdrs.matches_url(cross_site));
+        assert!(!hdrs.matches_url("https://other.example/file.7z"));
+
+        let orig_req = hdrs.to_request_headers(orig);
+        assert_eq!(
+            orig_req.custom_headers.get("Cookie").map(String::as_str),
+            Some("accountToken=secret123")
+        );
+        assert_eq!(orig_req.referrer.as_deref(), Some("https://gofile.io/"));
+        assert_eq!(orig_req.user_agent.as_deref(), Some("Chrome/159"));
+
+        assert!(hdrs.should_forward_cookies(same_site));
+        let same_site_req = hdrs.to_request_headers(same_site);
+        assert_eq!(
+            same_site_req.custom_headers.get("Cookie").map(String::as_str),
+            Some("accountToken=secret123")
+        );
+        let cross_req = hdrs.to_request_headers(cross_site);
+        assert!(!cross_req.custom_headers.contains_key("Cookie"));
+        assert_eq!(cross_req.referrer.as_deref(), Some("https://gofile.io/"));
     }
 }

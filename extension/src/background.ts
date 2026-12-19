@@ -32,6 +32,7 @@ interface ChromeDownloadDeltaItem {
   mime?: string;
   fileSize?: number;
   totalBytes?: number;
+  incognito?: boolean;
 }
 
 interface ChromeSuggestArg {
@@ -85,7 +86,9 @@ interface MinimalBrowserApi {
   cookies?: {
     getAll: (details: {
       url: string;
+      storeId?: string;
     }) => Promise<Array<{ name: string; value: string }>>;
+    getAllCookieStores?: () => Promise<Array<{ id: string; tabIds: number[] }>>;
   };
   contextMenus: {
     removeAll: (cb?: () => void) => Promise<void> | void;
@@ -285,20 +288,145 @@ export async function pingDropDockHost(): Promise<ExtensionState> {
   });
 }
 
-async function getCookieHeader(url: string): Promise<string | null> {
-  const api = getApi();
-  if (!api.cookies) return null;
-  try {
-    const list = await api.cookies.getAll({ url });
-    if (!list || list.length === 0) return null;
-    const joined = list
-      .filter((c) => c.name.trim().length > 0)
-      .map((c) => `${c.name}=${c.value}`)
-      .join("; ");
-    return joined.length > 0 ? joined : null;
-  } catch {
+const MULTI_TENANT_PUBLIC_SUFFIXES = [
+  "github.io",
+  "githubusercontent.com",
+  "gitlab.io",
+  "bitbucket.io",
+  "amazonaws.com",
+  "cloudfront.net",
+  "azurewebsites.net",
+  "windows.net",
+  "vercel.app",
+  "netlify.app",
+  "pages.dev",
+  "workers.dev",
+  "r2.dev",
+  "b-cdn.net",
+  "blogspot.com",
+  "herokuapp.com",
+  "firebaseapp.com",
+  "appspot.com",
+  "glitch.me",
+  "replit.app",
+  "onrender.com",
+  "fly.dev",
+  "ngrok-free.app",
+  "trycloudflare.com",
+];
+
+const TWO_PART_PUBLIC_SUFFIXES = new Set([
+  "co.uk", "org.uk", "ac.uk", "gov.uk", "net.uk",
+  "co.id", "or.id", "web.id", "ac.id", "go.id", "sch.id", "net.id", "my.id",
+  "com.au", "net.au", "org.au", "edu.au", "gov.au",
+  "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+  "com.br", "net.br", "org.br",
+  "com.mx", "co.nz", "co.za", "co.in", "net.in", "org.in",
+  "com.sg", "com.hk", "com.tw", "com.my", "com.ph", "com.vn", "co.kr", "com.tr", "com.ar",
+]);
+
+function isIpOrLocalhost(host: string): boolean {
+  if (host === "localhost" || host.startsWith("[")) return true;
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+}
+
+function getRegistrableDomain(host: string): string | null {
+  const clean = host.replace(/\.$/, "").toLowerCase();
+  if (!clean || isIpOrLocalhost(clean)) return null;
+  if (
+    MULTI_TENANT_PUBLIC_SUFFIXES.some(
+      (suf) => clean === suf || clean.endsWith(`.${suf}`),
+    )
+  ) {
     return null;
   }
+  const labels = clean.split(".");
+  if (labels.length < 2 || labels.some((l) => l.length === 0)) return null;
+  const lastTwo = `${labels[labels.length - 2]}.${labels[labels.length - 1]}`;
+  if (TWO_PART_PUBLIC_SUFFIXES.has(lastTwo)) {
+    if (labels.length < 3) return null;
+    return `${labels[labels.length - 3]}.${lastTwo}`;
+  }
+  return lastTwo;
+}
+
+function isSameHostOrSubdomain(a: string, b: string): boolean {
+  try {
+    const ha = new URL(a).hostname.replace(/\.$/, "").toLowerCase();
+    const hb = new URL(b).hostname.replace(/\.$/, "").toLowerCase();
+    if (!ha || !hb) return false;
+    if (ha === hb || ha.endsWith(`.${hb}`) || hb.endsWith(`.${ha}`)) {
+      return true;
+    }
+    const da = getRegistrableDomain(ha);
+    const db = getRegistrableDomain(hb);
+    return da !== null && da === db;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveCookieStoreId(incognito?: boolean): Promise<string | undefined> {
+  if (!incognito) return undefined;
+  const api = getApi();
+  if (!api.cookies?.getAllCookieStores) return undefined;
+  try {
+    const stores = await api.cookies.getAllCookieStores();
+    const incog = stores.find((s) => s.id === "1" || s.id.toLowerCase().includes("private"));
+    return incog?.id;
+  } catch {
+    return undefined;
+  }
+}
+
+async function getCookieHeader(
+  url: string,
+  extra?: {
+    originalUrl?: string | null;
+    referer?: string | null;
+    incognito?: boolean;
+  },
+): Promise<string | null> {
+  const api = getApi();
+  if (!api.cookies) return null;
+  const storeId = await resolveCookieStoreId(extra?.incognito);
+  const candidates: string[] = [url];
+  if (
+    extra?.originalUrl &&
+    isHttpDownloadUrl(extra.originalUrl) &&
+    extra.originalUrl !== url &&
+    isSameHostOrSubdomain(url, extra.originalUrl)
+  ) {
+    candidates.push(extra.originalUrl);
+  }
+  if (
+    extra?.referer &&
+    isHttpDownloadUrl(extra.referer) &&
+    isSameHostOrSubdomain(url, extra.referer) &&
+    !candidates.includes(extra.referer)
+  ) {
+    candidates.push(extra.referer);
+  }
+  const merged = new Map<string, string>();
+  for (const candidate of candidates) {
+    try {
+      const details = storeId ? { url: candidate, storeId } : { url: candidate };
+      const list = await api.cookies.getAll(details);
+      if (!list) continue;
+      for (const c of list) {
+        const name = c.name.trim();
+        if (name.length > 0 && !merged.has(name)) {
+          merged.set(name, c.value);
+        }
+      }
+    } catch {
+      // Best-effort cookie collection per candidate URL
+    }
+  }
+  if (merged.size === 0) return null;
+  return Array.from(merged.entries())
+    .map(([name, value]) => `${name}=${value}`)
+    .join("; ");
 }
 
 async function markDownloadHandled(downloadId: number): Promise<boolean> {
@@ -353,10 +481,12 @@ async function forwardBrowserDownload(
   item: {
     id?: number;
     url: string;
+    originalUrl?: string | null;
     filename?: string | null;
     referer?: string | null;
     mimeType?: string | null;
     fileSize?: number | null;
+    incognito?: boolean;
   },
   force: boolean,
   source: string,
@@ -384,7 +514,11 @@ async function forwardBrowserDownload(
     return false;
   }
 
-  const cookies = await getCookieHeader(item.url);
+  const cookies = await getCookieHeader(item.url, {
+    originalUrl: item.originalUrl ?? null,
+    referer: item.referer ?? null,
+    incognito: item.incognito,
+  });
   const payload: NativeEnqueueRequest = {
     type: "enqueue_browser_download",
     url: item.url,
@@ -499,10 +633,12 @@ export function registerExtensionListeners(): void {
           {
             id: item.id,
             url: targetUrl,
+            originalUrl: item.url ?? null,
             filename: item.filename ?? null,
             referer: item.referrer ?? null,
             mimeType: item.mime ?? null,
             fileSize: sizeBytes ?? null,
+            incognito: item.incognito,
           },
           false,
           "browser-intercept",
@@ -536,10 +672,12 @@ export function registerExtensionListeners(): void {
           {
             id: item.id,
             url: targetUrl,
+            originalUrl: item.url ?? null,
             filename: item.filename ?? null,
             referer: item.referrer ?? null,
             mimeType: item.mime ?? null,
             fileSize: sizeBytes ?? null,
+            incognito: item.incognito,
           },
           false,
           "browser-intercept-firefox",

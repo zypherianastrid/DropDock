@@ -2484,8 +2484,8 @@ impl DownloadManager {
             }
         };
 
-        if let Some(ref warn_msg) = probe.warning {
-            self.fail_transfer(&mut item, warn_msg.clone());
+        if let Some(warn_msg) = probe_webpage_warning_for_item(&item, &probe) {
+            self.fail_transfer(&mut item, warn_msg);
             return;
         }
 
@@ -2642,6 +2642,10 @@ impl DownloadManager {
                     item.downloaded_bytes = 0;
                     match probe_download_url(&client, &item.url, &req_headers).await {
                         Ok(refreshed) => {
+                            if let Some(warn_msg) = probe_webpage_warning_for_item(&item, &refreshed) {
+                                self.fail_transfer(&mut item, warn_msg);
+                                return;
+                            }
                             active_probe = refreshed;
                             item.final_url = Some(active_probe.final_url.clone());
                             item.etag = active_probe.etag.clone();
@@ -2832,6 +2836,10 @@ impl DownloadManager {
             live_workers: Arc::new(AtomicUsize::new(worker_count.max(1))),
             connected_workers: Arc::new(AtomicUsize::new(0)),
             any_worker_connected: Arc::new(AtomicBool::new(false)),
+            expected_binary_ext: crate::probe::expected_binary_extension(
+                &item.url,
+                (item.filename != "pending_download").then_some(item.filename.as_str()),
+            ),
         });
 
         let mut worker_handles = Vec::with_capacity(worker_count);
@@ -3092,6 +3100,27 @@ enum PhaseOutcome {
     RestartFromZero,
 }
 
+fn probe_webpage_warning_for_item(item: &DownloadItem, probe: &ProbeMetadata) -> Option<String> {
+    if let Some(ref warn) = probe.warning {
+        return Some(warn.clone());
+    }
+    if item.filename == "pending_download" {
+        return None;
+    }
+    let req_url = url::Url::parse(&item.url).ok()?;
+    let final_url = url::Url::parse(&probe.final_url)
+        .ok()
+        .unwrap_or_else(|| req_url.clone());
+    crate::probe::detect_unexpected_webpage_response_with_filename(
+        &req_url,
+        &final_url,
+        Some(&item.filename),
+        None,
+        probe.content_type.as_deref(),
+        probe.total_bytes,
+    )
+}
+
 struct WorkerContext {
     download_id: String,
     client: Client,
@@ -3114,6 +3143,7 @@ struct WorkerContext {
     live_workers: Arc<AtomicUsize>,
     connected_workers: Arc<AtomicUsize>,
     any_worker_connected: Arc<AtomicBool>,
+    expected_binary_ext: Option<String>,
 }
 
 struct ConnectedWorkerGuard {
@@ -3494,6 +3524,20 @@ async fn attempt_http_segment_once(
         let mut chunk: Bytes = chunk_res.map_err(|err| classify_reqwest_error(&err))?;
         if chunk.is_empty() {
             continue;
+        }
+
+        // Universal runtime guard: abort immediately if the server unexpectedly sends an HTML
+        // login/challenge/error page at offset 0 for a binary/archive file (even mislabeled as
+        // application/octet-stream).
+        if current_offset == 0
+            && start_byte == 0
+            && let Some(ref ext) = ctx.expected_binary_ext
+            && ctx.known_total.is_none_or(|t| t < 256 * 1024)
+            && crate::probe::looks_like_html_body(&chunk)
+        {
+            return Err(TransferFailure::Fatal(EngineError::Io(format!(
+                "Server returned an HTML webpage instead of a .{ext} file; browser cookies, login, or an active session token may be required"
+            ))));
         }
 
         let effective_end = {

@@ -14,7 +14,7 @@
 
 ### Built With Core Stack
 
-[![Release](https://img.shields.io/badge/Release-v1.4.1-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.4.2-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -337,6 +337,15 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
+### 16. Universal Browser Cookie Forwarding & Disguised Webpage Protection (`v1.4.2`)
+
+- **Authenticated Background Probing Across All Sites:** DropDock's mini window now probes intercepted browser downloads using the captured `Cookie`, `Referer`, and `User-Agent` headers instead of bare requests, preventing session-gated CDNs from redirecting to small HTML login/landing pages (`3 KB` instead of the real multi-GB file).
+- **Same-Site Subdomain & Incognito Cookie Scoping:** Both the browser extension (`v1.4.2`) and Rust engine share cookies across sibling subdomains of the same registrable domain (including 2-part ccTLDs like `.co.uk`/`.co.id`) and read Incognito/private cookie stores while strictly isolating multi-tenant suffixes (`github.io`, `cloudfront.net`, `amazonaws.com`, etc.) and lookalike domains.
+- **Universal HTML/Error-Page Rejection & Range-GET Fallback:** When `HEAD` returns a webpage warning or `400/401/403/405/406/415/501`, DropDock retries via `GET Range: bytes=0-0` (and handles `416 Content-Range`). Magic-byte HTML sniffing catches disguised HTML pages even when mislabeled as `application/octet-stream`, across an expanded binary extension list and during `RestartFromZero` re-probes.
+- **Original URL & Size-Hint Preservation:** When a probe hits a webpage redirect or an extreme size drop (`>= 1 MB` browser hint vs `< 64 KB` redirected/text response), DropDock preserves the original download URL, size hint, and captured headers for `Start Download`.
+
+---
+
 ## Architecture & Technology Stack
 
 | Layer | Technologies & Responsibility |
@@ -351,7 +360,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.4.1_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.4.2_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 
