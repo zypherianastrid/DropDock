@@ -94,7 +94,10 @@ interface MinimalBrowserApi {
   };
   contextMenus: {
     removeAll: (cb?: () => void) => Promise<void> | void;
-    create: (props: { id: string; title: string; contexts: string[] }) => void;
+    create: (
+      props: { id: string; title: string; contexts: string[] },
+      cb?: () => void,
+    ) => void;
     onClicked: {
       addListener: (
         cb: (info: {
@@ -613,19 +616,59 @@ async function forwardBrowserDownload(
   return true;
 }
 
-async function setupContextMenusAndAlarms(): Promise<void> {
+let contextMenuSetupInFlight: Promise<void> | null = null;
+
+function removeAllContextMenus(): Promise<void> {
   const api = getApi();
-  try {
-    await api.contextMenus.removeAll();
-  } catch {
-    // Ignore cleanup errors on startup
-  }
-  api.contextMenus.create({
-    id: CONTEXT_MENU_ID,
-    title: "Download with DropDock",
-    contexts: ["link", "selection"],
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      void api.runtime.lastError;
+      resolve();
+    };
+    try {
+      const maybePromise = api.contextMenus.removeAll(done);
+      if (
+        maybePromise &&
+        typeof (maybePromise as Promise<void>).then === "function"
+      ) {
+        (maybePromise as Promise<void>).then(done).catch(done);
+      }
+    } catch {
+      done();
+    }
   });
-  api.alarms.create(ALARM_HEALTH_PING, { periodInMinutes: 1 });
+}
+
+function setupContextMenusAndAlarms(): Promise<void> {
+  if (contextMenuSetupInFlight) {
+    return contextMenuSetupInFlight;
+  }
+  const run = (async () => {
+    const api = getApi();
+    await removeAllContextMenus();
+    try {
+      api.contextMenus.create(
+        {
+          id: CONTEXT_MENU_ID,
+          title: "Download with DropDock",
+          contexts: ["link", "selection"],
+        },
+        () => {
+          void api.runtime.lastError;
+        },
+      );
+    } catch {
+      // Ignore duplicate/transient menu creation errors
+    }
+    api.alarms.create(ALARM_HEALTH_PING, { periodInMinutes: 1 });
+  })();
+  contextMenuSetupInFlight = run.finally(() => {
+    contextMenuSetupInFlight = null;
+  });
+  return contextMenuSetupInFlight;
 }
 
 export function registerExtensionListeners(): void {
