@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type FocusEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Tooltip as AriaTooltip, TooltipTrigger } from "react-aria-components";
 import { Kbd } from "./Kbd";
 
@@ -45,6 +45,34 @@ export function Tooltip({
     setOpen(false);
   };
 
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.hidden) {
+        closeNow();
+      }
+    };
+    window.addEventListener("blur", closeNow);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("blur", closeNow);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, []);
+
+  const handleFocus = (e: FocusEvent<HTMLSpanElement>) => {
+    const target = e.target;
+    if (target instanceof Element) {
+      try {
+        if (!target.matches(":focus-visible")) {
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
+    scheduleOpen();
+  };
+
   return (
     <TooltipTrigger isOpen={open} onOpenChange={setOpen} delay={delay}>
       <span
@@ -52,7 +80,7 @@ export function Tooltip({
         onPointerEnter={scheduleOpen}
         onPointerLeave={closeNow}
         onPointerDown={closeNow}
-        onFocus={scheduleOpen}
+        onFocus={handleFocus}
         onBlur={closeNow}
       >
         {children}

@@ -16,8 +16,10 @@ import {
 } from "./types.js";
 
 const STORAGE_KEY_RECENT = "dropdock_recent_download_ids_v1";
+const RECENT_DEDUPE_TTL_MS = 30_000;
 const STORAGE_KEY_ALT_BYPASS = "dropdock_alt_bypass_urls_v1";
 const ALT_BYPASS_TTL_MS = 15_000;
+const COOKIE_LOOKUP_TIMEOUT_MS = 1_000;
 
 const CONTEXT_MENU_ID = "download-with-dropdock";
 const ALARM_HEALTH_PING = "dropdock-health-ping";
@@ -175,21 +177,27 @@ async function flashBadge(text: string, color: string): Promise<void> {
   api.alarms.create(ALARM_CLEAR_FLASH, { delayInMinutes: 0.05 });
 }
 
-async function sendNativeMessage(
+async function sendNativeMessageOnce(
   request: NativeRequest,
 ): Promise<NativeResponse | null> {
   const api = getApi();
   return new Promise<NativeResponse | null>((resolve) => {
+    let settled = false;
+    const finish = (value: NativeResponse | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
     try {
       const maybePromise = api.runtime.sendNativeMessage(
         NATIVE_HOST_NAME,
         request,
         (response) => {
           if (api.runtime.lastError) {
-            resolve(null);
+            finish(null);
             return;
           }
-          resolve(response ?? null);
+          finish(response ?? null);
         },
       );
       if (
@@ -197,13 +205,24 @@ async function sendNativeMessage(
         typeof (maybePromise as Promise<NativeResponse>).then === "function"
       ) {
         (maybePromise as Promise<NativeResponse>)
-          .then((res) => resolve(res ?? null))
-          .catch(() => resolve(null));
+          .then((res) => finish(res ?? null))
+          .catch(() => finish(null));
       }
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
+}
+
+async function sendNativeMessage(
+  request: NativeRequest,
+): Promise<NativeResponse | null> {
+  const first = await sendNativeMessageOnce(request);
+  if (first !== null) {
+    return first;
+  }
+  await new Promise((r) => setTimeout(r, 150));
+  return sendNativeMessageOnce(request);
 }
 
 async function detectBrowserIdentity(): Promise<{
@@ -411,7 +430,12 @@ async function getCookieHeader(
   for (const candidate of candidates) {
     try {
       const details = storeId ? { url: candidate, storeId } : { url: candidate };
-      const list = await api.cookies.getAll(details);
+      const list = await Promise.race([
+        api.cookies.getAll(details),
+        new Promise<null>((resolve) =>
+          setTimeout(() => resolve(null), COOKIE_LOOKUP_TIMEOUT_MS),
+        ),
+      ]);
       if (!list) continue;
       for (const c of list) {
         const name = c.name.trim();
@@ -429,18 +453,46 @@ async function getCookieHeader(
     .join("; ");
 }
 
-async function markDownloadHandled(downloadId: number): Promise<boolean> {
+async function markDownloadHandled(
+  downloadId: number,
+  url: string,
+): Promise<boolean> {
   const api = getApi();
   const stored = await api.storage.local.get(STORAGE_KEY_RECENT);
-  const recent = Array.isArray(stored[STORAGE_KEY_RECENT])
-    ? (stored[STORAGE_KEY_RECENT] as number[])
-    : [];
-  if (recent.includes(downloadId)) {
+  const raw = stored[STORAGE_KEY_RECENT];
+  const now = Date.now();
+  const map: Record<string, number> = {};
+  // Ignore legacy array-only ID lists so reused Chrome download IDs never silently bypass DropDock.
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [key, ts] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof ts === "number" && now - ts <= RECENT_DEDUPE_TTL_MS) {
+        map[key] = ts;
+      }
+    }
+  }
+  const entryKey = `${downloadId}:${url}`;
+  if (typeof map[entryKey] === "number") {
     return false;
   }
-  const next = [...recent.slice(-49), downloadId];
-  await api.storage.local.set({ [STORAGE_KEY_RECENT]: next });
+  map[entryKey] = now;
+  await api.storage.local.set({ [STORAGE_KEY_RECENT]: map });
   return true;
+}
+
+async function clearDownloadHandled(
+  downloadId: number,
+  url: string,
+): Promise<void> {
+  const api = getApi();
+  const stored = await api.storage.local.get(STORAGE_KEY_RECENT);
+  const raw = stored[STORAGE_KEY_RECENT];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  const map = { ...(raw as Record<string, number>) };
+  const entryKey = `${downloadId}:${url}`;
+  if (entryKey in map) {
+    delete map[entryKey];
+    await api.storage.local.set({ [STORAGE_KEY_RECENT]: map });
+  }
 }
 
 async function markAltBypassUrl(url: string): Promise<void> {
@@ -613,44 +665,60 @@ export function registerExtensionListeners(): void {
 
   if (api.downloads.onDeterminingFilename) {
     api.downloads.onDeterminingFilename.addListener((item, suggest) => {
-      const targetUrl = item.finalUrl || item.url;
+      const targetUrl = isHttpDownloadUrl(item.finalUrl)
+        ? item.finalUrl
+        : item.url;
       if (!isHttpDownloadUrl(targetUrl)) {
         suggest();
         return false;
       }
       void (async () => {
-        const fresh =
-          item.id !== undefined ? await markDownloadHandled(item.id) : true;
-        if (!fresh) {
-          suggest();
-          return;
-        }
-        const sizeBytes =
-          typeof item.totalBytes === "number" && item.totalBytes > 0
-            ? item.totalBytes
-            : item.fileSize;
-        const accepted = await forwardBrowserDownload(
-          {
-            id: item.id,
-            url: targetUrl,
-            originalUrl: item.url ?? null,
-            filename: item.filename ?? null,
-            referer: item.referrer ?? null,
-            mimeType: item.mime ?? null,
-            fileSize: sizeBytes ?? null,
-            incognito: item.incognito,
-          },
-          false,
-          "browser-intercept",
-        );
-        if (accepted && item.id !== undefined) {
-          try {
-            await api.downloads.cancel(item.id);
-            await api.downloads.erase({ id: item.id });
-          } catch {
-            // Best-effort browser download cancellation
+        let accepted = false;
+        let marked = false;
+        try {
+          const fresh =
+            item.id !== undefined
+              ? await markDownloadHandled(item.id, targetUrl)
+              : true;
+          if (!fresh) {
+            suggest();
+            return;
           }
-          return;
+          marked = item.id !== undefined;
+          const sizeBytes =
+            typeof item.totalBytes === "number" && item.totalBytes > 0
+              ? item.totalBytes
+              : item.fileSize;
+          accepted = await forwardBrowserDownload(
+            {
+              id: item.id,
+              url: targetUrl,
+              originalUrl: item.url ?? null,
+              filename: item.filename ?? null,
+              referer: item.referrer ?? null,
+              mimeType: item.mime ?? null,
+              fileSize: sizeBytes ?? null,
+              incognito: item.incognito,
+            },
+            false,
+            "browser-intercept",
+          );
+          if (accepted && item.id !== undefined) {
+            try {
+              await api.downloads.cancel(item.id);
+              await api.downloads.erase({ id: item.id });
+            } catch {
+              // Best-effort browser download cancellation
+            }
+            return;
+          }
+          if (!accepted && marked && item.id !== undefined) {
+            await clearDownloadHandled(item.id, targetUrl);
+          }
+        } catch {
+          if (marked && item.id !== undefined) {
+            await clearDownloadHandled(item.id, targetUrl).catch(() => {});
+          }
         }
         suggest();
       })();
@@ -658,36 +726,50 @@ export function registerExtensionListeners(): void {
     });
   } else {
     api.downloads.onCreated.addListener((item) => {
-      const targetUrl = item.finalUrl || item.url;
+      const targetUrl = isHttpDownloadUrl(item.finalUrl)
+        ? item.finalUrl
+        : item.url;
       if (!isHttpDownloadUrl(targetUrl)) return;
       void (async () => {
-        const fresh =
-          item.id !== undefined ? await markDownloadHandled(item.id) : true;
-        if (!fresh) return;
-        const sizeBytes =
-          typeof item.totalBytes === "number" && item.totalBytes > 0
-            ? item.totalBytes
-            : item.fileSize;
-        const accepted = await forwardBrowserDownload(
-          {
-            id: item.id,
-            url: targetUrl,
-            originalUrl: item.url ?? null,
-            filename: item.filename ?? null,
-            referer: item.referrer ?? null,
-            mimeType: item.mime ?? null,
-            fileSize: sizeBytes ?? null,
-            incognito: item.incognito,
-          },
-          false,
-          "browser-intercept-firefox",
-        );
-        if (accepted && item.id !== undefined) {
-          try {
-            await api.downloads.cancel(item.id);
-            await api.downloads.erase({ id: item.id });
-          } catch {
-            // Fail-open cleanly
+        let marked = false;
+        try {
+          const fresh =
+            item.id !== undefined
+              ? await markDownloadHandled(item.id, targetUrl)
+              : true;
+          if (!fresh) return;
+          marked = item.id !== undefined;
+          const sizeBytes =
+            typeof item.totalBytes === "number" && item.totalBytes > 0
+              ? item.totalBytes
+              : item.fileSize;
+          const accepted = await forwardBrowserDownload(
+            {
+              id: item.id,
+              url: targetUrl,
+              originalUrl: item.url ?? null,
+              filename: item.filename ?? null,
+              referer: item.referrer ?? null,
+              mimeType: item.mime ?? null,
+              fileSize: sizeBytes ?? null,
+              incognito: item.incognito,
+            },
+            false,
+            "browser-intercept-firefox",
+          );
+          if (accepted && item.id !== undefined) {
+            try {
+              await api.downloads.cancel(item.id);
+              await api.downloads.erase({ id: item.id });
+            } catch {
+              // Fail-open cleanly
+            }
+          } else if (!accepted && marked && item.id !== undefined) {
+            await clearDownloadHandled(item.id, targetUrl);
+          }
+        } catch {
+          if (marked && item.id !== undefined) {
+            await clearDownloadHandled(item.id, targetUrl).catch(() => {});
           }
         }
       })();

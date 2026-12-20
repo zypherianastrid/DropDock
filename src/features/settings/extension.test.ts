@@ -135,7 +135,7 @@ describe("DropDock Browser Extension Logic & Protocol", () => {
         },
         () => resolve(),
       );
-      setTimeout(resolve, 40);
+      setTimeout(resolve, 350);
     });
     expect(cancelSpy).toHaveBeenCalledWith(42);
     expect(eraseSpy).toHaveBeenCalledWith({ id: 42 });
@@ -162,7 +162,7 @@ describe("DropDock Browser Extension Logic & Protocol", () => {
           resolve();
         },
       );
-      setTimeout(resolve, 40);
+      setTimeout(resolve, 350);
     });
     expect(suggested).toBe(true);
     expect(cancelSpy).not.toHaveBeenCalled();
@@ -301,7 +301,7 @@ describe("DropDock Browser Extension Logic & Protocol", () => {
           resolve();
         },
       );
-      setTimeout(resolve, 40);
+      setTimeout(resolve, 350);
     });
     expect(suggestedExcluded).toBe(true);
     expect(cancelSpy).not.toHaveBeenCalled();
@@ -330,7 +330,7 @@ describe("DropDock Browser Extension Logic & Protocol", () => {
           resolve();
         },
       );
-      setTimeout(resolve, 40);
+      setTimeout(resolve, 350);
     });
     expect(suggestedBypassed).toBe(true);
     expect(cancelSpy).not.toHaveBeenCalled();

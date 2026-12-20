@@ -122,6 +122,9 @@ export function MiniWindowPage() {
   const replayOpenTransition = useCallback(() => {
     closingRef.current = false;
     setWindowPhase("open");
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     const el = shellRef.current;
     if (el) {
       el.classList.remove("dd-mini-shell--animate-enter");
@@ -518,6 +521,9 @@ export function MiniWindowPage() {
     if (closingRef.current) return;
     closingRef.current = true;
     setWindowPhase("closing");
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
 
     if (isTauriRuntime()) {
       await dismissMiniWindow();

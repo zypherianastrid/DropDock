@@ -14,7 +14,7 @@
 
 ### Built With Core Stack
 
-[![Release](https://img.shields.io/badge/Release-v1.4.2-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.4.3-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -346,6 +346,13 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
+### 17. Mini Window Tooltip Fix & More Reliable Browser Interception (`v1.4.3`)
+
+- **No More Auto-Shown `"Close window"` Tooltip:** Tooltips now open on focus only for genuine keyboard navigation (`:focus-visible`), close immediately on window blur/hide, and the Mini Window clears stale focus on open/close so reopening never triggers a lingering header tooltip.
+- **Reliable Browser Download Interception:** Replaced permanent integer-only download ID deduplication (which could silently skip reused Chromium download IDs after restarts/history clears) with a 30-second `${id}:${url}` TTL map, added an automatic 150 ms native-messaging retry on transient pipe busy errors, added a 1 s cookie-lookup timeout, and added HTTP fallback when `finalUrl` is non-HTTP (e.g. `blob:`).
+
+---
+
 ## Architecture & Technology Stack
 
 | Layer | Technologies & Responsibility |
@@ -360,7 +367,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.4.2_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.4.3_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 
