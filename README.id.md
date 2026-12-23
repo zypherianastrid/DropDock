@@ -14,7 +14,7 @@
 
 ### Stack Teknologi Utama
 
-[![Rilis](https://img.shields.io/badge/Rilis-v1.5.1-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Rilis](https://img.shields.io/badge/Rilis-v1.5.2-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -317,6 +317,13 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 
 ---
 
+### 21. Penyempurnaan Item Aktif `Detail Files` & Ruang Scrollbar (`v1.5.2`)
+
+- **Baris Terpilih Lebih Bersih di `Detail Files`:** Menghapus border kiri (`border-l-0`) dan border bawah (`border-b-0`) pada item yang sedang dipilih sehingga hanya tampil dengan latar aksen lembut yang bersih.
+- **Padding Scrollbar Lebih Lega:** Memindahkan `scrollbar-width: thin` ke fallback `@supports not selector(::-webkit-scrollbar)` agar WebView2/Chromium menerapkan inset `::-webkit-scrollbar` (track `14 px`, thumb `6 px` dengan padding transparan `4 px`, serta margin atas/bawah `6 px`) sehingga scrollbar tidak mepet ke tepi kartu.
+
+---
+
 ## Arsitektur & Stack Teknologi
 
 | Lapisan | Teknologi & Tugas |
@@ -331,7 +338,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 ## Instalasi & Mulai Cepat
 
 ### Pengguna (Windows 10/11 x64)
-1. Unduh **`DropDock_1.5.1_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Unduh **`DropDock_1.5.2_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Jalankan installer NSIS (otomatis mendaftarkan entri Native Messaging host lokal).
 3. Buka **DropDock**, masuk ke **Pengaturan -> Ekstensi** untuk menghubungkan Chrome, Edge, atau Firefox.
 

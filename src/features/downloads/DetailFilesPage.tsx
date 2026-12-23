@@ -322,7 +322,7 @@ export function DetailFilesPage() {
             </div>
 
             <ScrollArea className="flex-1 min-h-0">
-              <div className="flex flex-col divide-y divide-dd-border">
+              <div className="flex flex-col">
                 {pageRows.map((item) => {
                   const isSelected = item.id === activeItemId;
                   const typeMeta = resolveFileTypeMeta(
@@ -351,10 +351,10 @@ export function DetailFilesPage() {
                       variant="ghost"
                       aria-current={isSelected ? "true" : undefined}
                       onPress={() => setSelectedId(item.id)}
-                      className={`w-full justify-start text-left rounded-none px-gutter-md py-gutter-sm gap-gutter-sm ${
+                      className={`w-full justify-start text-left rounded-none px-gutter-md py-gutter-sm gap-gutter-sm border-l-0 ${
                         isSelected
-                          ? "bg-dd-primary/10 border-l-2 border-dd-primary text-dd-text"
-                          : "bg-transparent border-l-2 border-transparent hover:bg-dd-surface-low"
+                          ? "bg-dd-primary/10 border-b-0 text-dd-text"
+                          : "bg-transparent border-b border-dd-border last:border-b-0 hover:bg-dd-surface-low"
                       }`}
                     >
                       <CategoryIcon
