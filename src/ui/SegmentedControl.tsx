@@ -48,7 +48,7 @@ export function SegmentedControl<T extends string = string>({
         }}
         aria-label={label ? undefined : ariaLabel}
         aria-labelledby={label ? labelId : undefined}
-        className={`items-center p-0.5 rounded bg-dd-surface-container ${
+        className={`items-center p-0.5 rounded-lg border border-dd-border bg-dd-surface-container ${
           fullWidth ? "grid w-full" : "inline-flex"
         }`}
         style={
@@ -64,7 +64,7 @@ export function SegmentedControl<T extends string = string>({
             key={opt.value}
             id={opt.value}
             isDisabled={opt.disabled}
-            className="appearance-none relative flex items-center justify-center px-gutter-sm py-1 rounded-sm cursor-pointer select-none outline-none font-label text-label-md text-dd-text-muted hover:text-dd-text selected:text-dd-text selected:bg-dd-surface selected:shadow-sm dark:selected:bg-dark-surface-container-high focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-dd-primary disabled:opacity-40 disabled:pointer-events-none transition-[background-color,color,box-shadow] duration-150 ease-state-change"
+            className="appearance-none relative flex items-center justify-center px-gutter-sm py-1 rounded-sm cursor-pointer select-none outline-none font-label text-label-md text-dd-text-secondary hover:text-dd-text selected:text-dd-on-primary selected:bg-dd-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-dd-primary disabled:opacity-40 disabled:pointer-events-none transition-[background-color,color,box-shadow] duration-150 ease-state-change"
           >
             {opt.label}
           </ToggleButton>

@@ -40,7 +40,7 @@ export function DateField({ label, className = "", ...props }: DateFieldProps) {
         {(segment) => (
           <DateSegment
             segment={segment}
-            className="px-0.5 rounded-sm tabular-nums outline-none focus:bg-light-primary focus:text-light-on-primary dark:focus:bg-dark-primary dark:focus:text-dark-on-primary placeholder-shown:text-dd-text-muted"
+            className="px-0.5 rounded-sm tabular-nums outline-none focus:bg-dd-primary focus:text-dd-on-primary placeholder-shown:text-dd-text-muted"
           />
         )}
       </DateInput>
@@ -67,7 +67,7 @@ export function TimeField({ label, className = "", ...props }: TimeFieldProps) {
         {(segment) => (
           <DateSegment
             segment={segment}
-            className="px-0.5 rounded-sm tabular-nums outline-none focus:bg-light-primary focus:text-light-on-primary dark:focus:bg-dark-primary dark:focus:text-dark-on-primary placeholder-shown:text-dd-text-muted"
+            className="px-0.5 rounded-sm tabular-nums outline-none focus:bg-dd-primary focus:text-dd-on-primary placeholder-shown:text-dd-text-muted"
           />
         )}
       </DateInput>
@@ -111,7 +111,7 @@ export function Calendar({ className = "", ...props }: CalendarProps) {
           {(date) => (
             <CalendarCell
               date={date}
-              className="w-8 h-8 rounded-sm flex items-center justify-center font-body text-body-sm tabular-nums cursor-pointer outline-none text-dd-text hover:bg-dd-surface-container selected:bg-light-primary selected:text-light-on-primary dark:selected:bg-dark-primary dark:selected:text-dark-on-primary outside-month:text-dd-text-muted/50 disabled:opacity-30 disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-dd-primary transition-colors duration-100 ease-state-change"
+              className="w-8 h-8 rounded-sm flex items-center justify-center font-body text-body-sm tabular-nums cursor-pointer outline-none text-dd-text hover:bg-dd-surface-container selected:bg-dd-primary selected:text-dd-on-primary outside-month:text-dd-text-muted/50 disabled:opacity-30 disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-dd-primary transition-colors duration-100 ease-state-change"
             />
           )}
         </CalendarGridBody>

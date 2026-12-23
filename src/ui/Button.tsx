@@ -10,20 +10,20 @@ const buttonStyles = tv({
   variants: {
     variant: {
       primary:
-        "gap-gutter-xs px-gutter-lg py-1.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container active:scale-[0.98] dark:bg-dark-primary dark:text-dark-on-primary dark:hover:bg-dark-primary-container dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]",
+        "gap-gutter-xs px-gutter-lg py-1.5 rounded bg-dd-primary text-dd-on-primary hover:bg-dd-primary-container active:scale-[0.98] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]",
       secondary:
-        "gap-gutter-xs px-gutter-md py-1.5 rounded bg-dd-surface-container text-dd-text hover:bg-dd-surface-high active:scale-[0.98] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
+        "gap-gutter-xs px-gutter-md py-1.5 rounded border border-dd-border bg-dd-surface-container text-dd-text hover:bg-dd-surface-high active:scale-[0.98] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]",
       ghost:
         "gap-gutter-xs px-gutter-sm py-1.5 rounded text-dd-text-secondary hover:text-dd-text hover:bg-dd-surface-container active:scale-[0.98]",
       danger:
         "gap-gutter-xs px-gutter-md py-1.5 rounded bg-dd-error text-dd-on-error hover:opacity-90 active:scale-[0.98]",
       icon: "w-8 h-8 rounded bg-transparent text-dd-text-muted hover:bg-dd-surface-container hover:text-dd-text active:scale-[0.98]",
       sidebar:
-        "w-full justify-between px-gutter-sm py-gutter-xs rounded text-dd-text hover:bg-dd-surface-container active:scale-[0.99]",
+        "w-full justify-between px-gutter-sm py-gutter-xs rounded-lg text-dd-text hover:bg-white/60 dark:hover:bg-white/8 active:scale-[0.99]",
       navItem:
-        "w-full justify-between px-gutter-sm py-1.5 rounded-sm text-dd-text-secondary hover:text-dd-text hover:bg-dd-surface-container/60 active:scale-[0.99]",
+        "w-full justify-between px-gutter-sm py-1.5 rounded-lg text-dd-text-secondary hover:text-dd-text hover:bg-white/55 dark:hover:bg-white/6 active:scale-[0.99]",
       caption:
-        "w-11 h-full text-dd-text-muted hover:bg-dd-surface-container hover:text-dd-text",
+        "w-11 h-full text-dd-text-secondary hover:bg-black/5 dark:hover:bg-white/8 hover:text-dd-text",
       captionClose:
         "w-11 h-full text-dd-text-muted hover:bg-dd-error hover:text-dd-on-error",
     },
@@ -40,7 +40,7 @@ const buttonStyles = tv({
     {
       variant: "navItem",
       active: true,
-      class: "bg-dd-surface-container text-dd-text",
+      class: "bg-dd-primary text-dd-on-primary",
     },
     {
       variant: "icon",

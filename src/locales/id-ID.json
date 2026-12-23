@@ -129,7 +129,8 @@
       "prevFile": "File sebelumnya",
       "nextFile": "File berikutnya",
       "prevPage": "Halaman sebelumnya",
-      "nextPage": "Halaman berikutnya"
+      "nextPage": "Halaman berikutnya",
+      "pageRange": "Menampilkan {{start}}–{{end}} dari {{total}}"
     },
     "category": {
       "badge": "{{count}} item",
@@ -184,6 +185,17 @@
       "themeLight": "Terang",
       "themeDark": "Gelap",
       "themeSystem": "Sistem",
+      "accent": "Warna aksen",
+      "accentDesc": "Sorot tab aktif, toggle, tombol utama, dan grafik",
+      "accents": {
+        "indigo": "Indigo",
+        "graphite": "Grafit",
+        "blue": "Kobalt",
+        "emerald": "Zamrud",
+        "teal": "Teal",
+        "amber": "Amber",
+        "rose": "Mawar"
+      },
       "language": "Bahasa",
       "languageDesc": "Bahasa tampilan aplikasi",
       "langEn": "English (Default)",

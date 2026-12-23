@@ -295,7 +295,7 @@ export function SpeedSettingsTab({ settings, onPatch }: SpeedSettingsTabProps) {
                     onPatch({ speedLimitKbps: value });
                   }}
                   formatValue={(val) => `${val.toLocaleString()} KB/s`}
-                  className="max-w-md"
+                  className="w-full"
                 />
               </div>
             ) : null}
@@ -317,7 +317,7 @@ export function SpeedSettingsTab({ settings, onPatch }: SpeedSettingsTabProps) {
             </SettingsRow>
 
             {settings.adaptiveThrottling ? (
-              <div className="pl-7 max-w-md">
+              <div className="pl-7 w-full">
                 <Slider
                   label={t("settings.bandwidth.adaptivePercent")}
                   minValue={5}

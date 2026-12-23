@@ -33,7 +33,6 @@ export function Tabs({
   defaultSelectedKey,
   onSelectionChange,
   "aria-label": ariaLabel,
-  variant = "horizontal",
   className = "",
 }: TabsProps) {
   const layoutId = useId();
@@ -43,35 +42,40 @@ export function Tabs({
       selectedKey={selectedKey}
       defaultSelectedKey={defaultSelectedKey ?? items[0]?.id}
       onSelectionChange={(k: Key) => onSelectionChange?.(String(k))}
-      className={`flex flex-col gap-gutter-xl ${className}`}
+      className={`flex flex-col gap-gutter-xl w-full min-w-0 ${className}`}
     >
       <LayoutGroup id={layoutId}>
         <AriaTabList
           aria-label={ariaLabel}
-          className="flex items-center gap-gutter-xl border-b border-dd-border"
+          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-dd-surface-container border border-dd-border self-start max-w-full"
         >
           {items.map((item) => (
             <AriaTab
               key={item.id}
               id={item.id}
               isDisabled={item.isDisabled}
-              className="relative pb-gutter-md inline-flex items-center gap-gutter-xs cursor-pointer select-none outline-none font-label text-label-lg text-dd-text-muted hover:text-dd-text selected:text-dd-text focus-visible:ring-2 focus-visible:ring-dd-primary rounded-t-sm transition-colors duration-100 ease-state-change disabled:opacity-40 disabled:pointer-events-none"
+              className="relative px-3 py-1.5 rounded-lg inline-flex items-center gap-2 cursor-pointer select-none outline-none font-label text-label-md text-dd-text-secondary hover:text-dd-text hover:bg-dd-surface/70 selected:text-dd-on-primary focus-visible:ring-2 focus-visible:ring-dd-primary transition-colors duration-150 ease-state-change disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap"
             >
               {({ isSelected }) => (
                 <>
-                  {variant === "with-icon" && item.icon ? (
-                    <span aria-hidden="true" className="flex items-center">
+                  {isSelected ? (
+                    <m.span
+                      layoutId={`${layoutId}-active-pill`}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="absolute inset-0 rounded-lg bg-dd-primary"
+                    />
+                  ) : null}
+                  {item.icon ? (
+                    <span
+                      aria-hidden="true"
+                      className={`relative z-10 flex items-center shrink-0 transition-colors duration-150 ${
+                        isSelected ? "text-dd-on-primary" : "text-dd-text-muted"
+                      }`}
+                    >
                       {item.icon}
                     </span>
                   ) : null}
-                  <span>{item.label}</span>
-                  {isSelected ? (
-                    <m.span
-                      layoutId={`${layoutId}-underline`}
-                      transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
-                      className="absolute left-0 right-0 -bottom-px h-0.5 bg-dd-primary"
-                    />
-                  ) : null}
+                  <span className="relative z-10">{item.label}</span>
                 </>
               )}
             </AriaTab>
@@ -82,7 +86,7 @@ export function Tabs({
         <AriaTabPanel
           key={item.id}
           id={item.id}
-          className="outline-none focus-visible:ring-2 focus-visible:ring-dd-primary rounded"
+          className="outline-none focus-visible:ring-2 focus-visible:ring-dd-primary rounded w-full min-w-0"
         >
           {item.content}
         </AriaTabPanel>

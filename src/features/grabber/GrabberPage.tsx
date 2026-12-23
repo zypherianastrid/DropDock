@@ -10,6 +10,7 @@ import type {
   GrabPageResult_Serialize,
 } from "../../lib/bindings";
 import { formatBytes, formatNumber } from "../../lib/format";
+import { useViewportPageSize } from "../../lib/useViewportPageSize";
 import { useAppStore } from "../../stores/appStore";
 import {
   addToast,
@@ -22,6 +23,7 @@ import {
   IconLink,
   IconScheduleOutline,
   IconSearch,
+  PaginationBar,
   SegmentedControl,
   Select,
   type SelectOption,
@@ -34,8 +36,6 @@ type GrabberCategoryFilter = "all" | Category;
 type GrabberMode = "links" | "gallery";
 type GalleryTypeFilter = "all" | "jpg" | "png" | "webp" | "gif" | "svg" | "avif";
 type GallerySizeFilter = "any" | "100kb" | "500kb" | "1mb" | "800px" | "1920px";
-
-const GRABBER_PAGE_SIZE = 12;
 
 export function GrabberPage() {
   const { t, i18n } = useTranslation();
@@ -86,6 +86,17 @@ export function GrabberPage() {
     () => activeLibrary?.rootDir || "C:\\Users\\DropDock\\Downloads",
   );
   const customSaveDirRef = useRef(false);
+  const resultsCardRef = useRef<HTMLDivElement>(null);
+  const grabberPageSize = useViewportPageSize({
+    containerRef: resultsCardRef,
+    rowHeight: 56,
+    headerHeight: 48,
+    bottomReserve: 120,
+    minRows: 3,
+    maxRows: 30,
+    fallbackRows: 12,
+    recomputeKey: grabberMode,
+  });
 
   useEffect(() => {
     if (!customSaveDirRef.current && activeLibrary?.rootDir) {
@@ -635,7 +646,10 @@ export function GrabberPage() {
       </div>
 
       {/* Grabbed Links / Image Gallery Table */}
-      <div className="flex-1 min-h-0 flex flex-col rounded-lg bg-dd-surface border border-dd-border shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-none overflow-clip">
+      <div
+        ref={resultsCardRef}
+        className="flex-1 min-h-0 flex flex-col rounded-lg bg-dd-surface border border-dd-border shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-none overflow-clip"
+      >
         <div className="shrink-0 px-gutter-md py-gutter-sm bg-dd-surface-container border-b border-dd-border flex items-center justify-between gap-gutter-sm">
           {grabberMode === "gallery" ? (
             <>
@@ -704,8 +718,22 @@ export function GrabberPage() {
             <ul className="flex-1 min-h-0 overflow-y-auto dd-scroll-region divide-y divide-dd-border">
               {filteredGalleryImages
                 .slice(
-                  (Math.min(currentPage, Math.max(1, Math.ceil(filteredGalleryImages.length / GRABBER_PAGE_SIZE))) - 1) * GRABBER_PAGE_SIZE,
-                  Math.min(currentPage, Math.max(1, Math.ceil(filteredGalleryImages.length / GRABBER_PAGE_SIZE))) * GRABBER_PAGE_SIZE,
+                  (Math.min(
+                    currentPage,
+                    Math.max(
+                      1,
+                      Math.ceil(filteredGalleryImages.length / grabberPageSize),
+                    ),
+                  ) -
+                    1) *
+                    grabberPageSize,
+                  Math.min(
+                    currentPage,
+                    Math.max(
+                      1,
+                      Math.ceil(filteredGalleryImages.length / grabberPageSize),
+                    ),
+                  ) * grabberPageSize,
                 )
                 .map((img) => {
                 const checked = selectedGalleryUrls.has(img.url);
@@ -781,12 +809,12 @@ export function GrabberPage() {
             {(() => {
               const totalPages = Math.max(
                 1,
-                Math.ceil(filteredLinks.length / GRABBER_PAGE_SIZE),
+                Math.ceil(filteredLinks.length / grabberPageSize),
               );
               const safePage = Math.min(currentPage, totalPages);
               const pagedLinks = filteredLinks.slice(
-                (safePage - 1) * GRABBER_PAGE_SIZE,
-                safePage * GRABBER_PAGE_SIZE,
+                (safePage - 1) * grabberPageSize,
+                safePage * grabberPageSize,
               );
               const hasPackages =
                 groupByPackage && pagedLinks.some((l) => Boolean(l.packageName));
@@ -903,51 +931,26 @@ export function GrabberPage() {
             grabberMode === "gallery"
               ? filteredGalleryImages.length
               : filteredLinks.length;
-          if (totalItems <= GRABBER_PAGE_SIZE) return null;
-          const totalPages = Math.ceil(totalItems / GRABBER_PAGE_SIZE);
+          if (totalItems <= grabberPageSize) return null;
+          const totalPages = Math.ceil(totalItems / grabberPageSize);
           const safePage = Math.min(currentPage, totalPages);
-          const start = (safePage - 1) * GRABBER_PAGE_SIZE + 1;
-          const end = Math.min(safePage * GRABBER_PAGE_SIZE, totalItems);
+          const start = (safePage - 1) * grabberPageSize + 1;
+          const end = Math.min(safePage * grabberPageSize, totalItems);
           return (
-            <div className="px-gutter-md py-gutter-sm border-t border-dd-border bg-dd-surface-low flex flex-wrap items-center justify-between gap-gutter-sm shrink-0">
-              <span className="font-mono text-mono-xs text-dd-text-muted tabular-nums">
-                {t("grabber.pageRange", { start, end, total: totalItems })}
-              </span>
-              <div className="flex items-center gap-gutter-xs">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  isDisabled={safePage <= 1}
-                  onPress={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                >
-                  {t("grabber.prevPage")}
-                </Button>
-                {Array.from({ length: totalPages }, (_, idx) => idx + 1).map(
-                  (pageNum) => (
-                    <Button
-                      key={pageNum}
-                      size="sm"
-                      variant={pageNum === safePage ? "primary" : "secondary"}
-                      onPress={() => setCurrentPage(pageNum)}
-                    >
-                      <span className="font-mono text-mono-xs tabular-nums">
-                        {pageNum}
-                      </span>
-                    </Button>
-                  ),
-                )}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  isDisabled={safePage >= totalPages}
-                  onPress={() =>
-                    setCurrentPage((p) => Math.min(totalPages, p + 1))
-                  }
-                >
-                  {t("grabber.nextPage")}
-                </Button>
-              </div>
-            </div>
+            <PaginationBar
+              currentPage={safePage}
+              pageSize={grabberPageSize}
+              totalItems={totalItems}
+              onPageChange={setCurrentPage}
+              prevLabel={t("grabber.prevPage")}
+              nextLabel={t("grabber.nextPage")}
+              rangeLabel={t("grabber.pageRange", {
+                start: formatNumber(start, locale),
+                end: formatNumber(end, locale),
+                total: formatNumber(totalItems, locale),
+              })}
+              className="px-gutter-md py-gutter-sm border-t border-dd-border"
+            />
           );
         })()}
       </div>

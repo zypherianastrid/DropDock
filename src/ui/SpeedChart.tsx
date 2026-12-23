@@ -422,3 +422,135 @@ export function SpeedChart({
     </div>
   );
 }
+
+export interface MiniSpeedChartProps {
+  samples: number[];
+  height?: number;
+  ariaLabel: string;
+  className?: string;
+}
+
+/**
+ * Compact monotone-cubic live speed sparkline for the sidebar Speed & Storage meter.
+ * Always renders a clean baseline when idle so the meter silhouette stays anchored.
+ */
+export function MiniSpeedChart({
+  samples,
+  height = 38,
+  ariaLabel,
+  className = "",
+}: MiniSpeedChartProps) {
+  const gradientId = useId().replace(/:/g, "-");
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [plotWidth, setPlotWidth] = useState(192);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 20) {
+        setPlotWidth((prev) => (prev === w ? prev : w));
+      }
+    };
+    updateWidth();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const series = useMemo(() => {
+    if (samples.length === 0) return [0, 0];
+    if (samples.length === 1) return [samples[0] ?? 0, samples[0] ?? 0];
+    return samples;
+  }, [samples]);
+
+  const peak = useMemo(() => Math.max(...series, 0), [series]);
+  const isIdle = peak <= 0;
+  const innerPlotWidth = Math.max(40, plotWidth);
+
+  const geometry = useMemo(
+    () =>
+      buildSmoothChartGeometry(
+        series,
+        innerPlotWidth,
+        height,
+        isIdle ? 1 : peak,
+      ),
+    [height, innerPlotWidth, isIdle, peak, series],
+  );
+
+  const midY = Math.round(height / 2);
+
+  return (
+    <div
+      ref={containerRef}
+      data-testid="sidebar-speed-meter"
+      className={`w-full overflow-hidden ${className}`.trim()}
+    >
+      <svg
+        width={innerPlotWidth}
+        height={height}
+        viewBox={`0 0 ${innerPlotWidth} ${height}`}
+        role="img"
+        aria-label={ariaLabel}
+        className="block w-full overflow-visible"
+        style={{ height }}
+      >
+        <defs>
+          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+            <stop
+              offset="0%"
+              stopColor="var(--dd-primary)"
+              stopOpacity={isIdle ? "0.14" : "0.24"}
+            />
+            <stop
+              offset="100%"
+              stopColor="var(--dd-primary)"
+              stopOpacity="0.01"
+            />
+          </linearGradient>
+        </defs>
+
+        <line
+          x1={0}
+          y1={midY}
+          x2={innerPlotWidth - PAD_RIGHT}
+          y2={midY}
+          stroke="var(--dd-border)"
+          strokeWidth="1"
+          strokeDasharray="2 3"
+        />
+
+        {geometry.areaPath ? (
+          <path d={geometry.areaPath} fill={`url(#${gradientId})`} />
+        ) : null}
+
+        {geometry.linePath ? (
+          <path
+            d={geometry.linePath}
+            fill="none"
+            stroke="var(--dd-primary)"
+            strokeOpacity={isIdle ? "0.6" : "1"}
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : null}
+
+        {geometry.lastPoint ? (
+          <circle
+            cx={geometry.lastPoint.x}
+            cy={geometry.lastPoint.y}
+            r="2.75"
+            fill="var(--dd-primary)"
+            fillOpacity={isIdle ? "0.7" : "1"}
+            stroke="var(--dd-surface)"
+            strokeWidth="1.25"
+          />
+        ) : null}
+      </svg>
+    </div>
+  );
+}

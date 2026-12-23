@@ -21,7 +21,7 @@ export function ProgressBar({
   isIndeterminate = false,
   className = "",
 }: ProgressBarProps) {
-  const heightClass = size === "md" ? "h-2" : "h-1.5";
+  const heightClass = size === "md" ? "h-1.5" : "h-1";
   const barToneClass =
     tone === "success"
       ? "bg-dd-success"

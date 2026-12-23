@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { Key, Selection, SortDescriptor } from "react-aria-components";
@@ -20,6 +21,7 @@ import {
   formatSpeed,
 } from "../../lib/format";
 import { useDownloadsData } from "../../lib/useAppData";
+import { useViewportPageSize } from "../../lib/useViewportPageSize";
 import {
   addToast,
   Badge,
@@ -41,10 +43,11 @@ import {
   IconVerifiedUserOutline,
   Menu,
   type MenuEntry,
+  PaginationBar,
   ProgressBar,
   type TableColumnDef,
 } from "../../ui";
-import { CategoryIcon } from "./CategoryIcon";
+import { CATEGORY_TONES, CategoryIcon } from "./CategoryIcon";
 import {
   DeleteDownloadsDialog,
   RefreshUrlDialog,
@@ -934,21 +937,26 @@ export function DownloadQueueTable({
             {
               id: "category",
               label: t("downloads.columns.category"),
-              width: 88,
-              minWidth: 78,
-              render: (row: DownloadItem_Serialize) => (
-                <Badge className="whitespace-nowrap">
-                  {t(`sidebar.${row.category}`)}
-                </Badge>
-              ),
+              width: 118,
+              minWidth: 108,
+              render: (row: DownloadItem_Serialize) => {
+                const tone = CATEGORY_TONES[row.category];
+                return (
+                  <Badge
+                    className={`border-0 whitespace-nowrap ${tone.bg} ${tone.fg}`}
+                  >
+                    {t(`sidebar.${row.category}`)}
+                  </Badge>
+                );
+              },
             },
           ]
         : []),
       {
         id: "fileType",
         label: t("downloads.columns.fileType"),
-        width: 190,
-        minWidth: 165,
+        width: 220,
+        minWidth: 185,
         render: (row: DownloadItem_Serialize) => {
           const typeLabel = resolveFileTypeMeta(
             row.filename,
@@ -1068,10 +1076,46 @@ export function DownloadQueueTable({
       r.status === "scheduled",
   );
 
-  const shouldVirtualize = rows.length > 50;
+  const tableContainerRef = useRef<HTMLDivElement | null>(null);
+  const pageSize = useViewportPageSize({
+    containerRef: tableContainerRef,
+    rowHeight: 60,
+    headerHeight: 42,
+    bottomReserve: 74,
+    minRows: 3,
+    maxRows: 30,
+    fallbackRows: 12,
+    recomputeKey: variant,
+  });
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedRows = useMemo(() => {
+    if (rows.length <= pageSize) return rows;
+    const start = (safePage - 1) * pageSize;
+    return rows.slice(start, start + pageSize);
+  }, [pageSize, rows, safePage]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [variant]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const shouldVirtualize = false;
+  const pageStart = rows.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const pageEnd = Math.min(safePage * pageSize, rows.length);
 
   return (
-    <div className="flex flex-col gap-gutter-md min-h-0 min-w-0 w-full">
+    <div
+      ref={tableContainerRef}
+      className="flex flex-col gap-gutter-md min-h-0 min-w-0 w-full"
+    >
       {selectedIds.length > 0 ? (
         <section
           aria-label="Bulk selection actions"
@@ -1133,7 +1177,7 @@ export function DownloadQueueTable({
         key={variant}
         aria-label={t("downloads.tableLabel")}
         columns={columns}
-        rows={rows}
+        rows={pagedRows}
         selectionMode="multiple"
         selectionBehavior="replace"
         selectedKeys={selectedKeys}
@@ -1151,8 +1195,22 @@ export function DownloadQueueTable({
         }}
         virtualized={shouldVirtualize}
         rowHeight={60}
-        maxHeight="calc(100vh - 260px)"
+        maxHeight="none"
         emptyState={emptyState}
+      />
+
+      <PaginationBar
+        currentPage={safePage}
+        totalItems={rows.length}
+        pageSize={pageSize}
+        onPageChange={setCurrentPage}
+        rangeLabel={t("pages.details.pageRange", {
+          start: formatNumber(pageStart, locale),
+          end: formatNumber(pageEnd, locale),
+          total: formatNumber(rows.length, locale),
+        })}
+        prevLabel={t("pages.details.prevPage")}
+        nextLabel={t("pages.details.nextPage")}
       />
 
       <ControlledContextMenu

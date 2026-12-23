@@ -30,7 +30,7 @@ export function Checkbox({
               aria-hidden="true"
               className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors duration-150 ${
                 isSelected || isIndeterminate
-                  ? "border-dd-primary bg-dd-primary text-light-on-primary dark:text-dark-on-primary"
+                  ? "border-dd-primary bg-dd-primary text-dd-on-primary"
                   : "border-dd-outline bg-dd-surface-lowest text-transparent"
               }`}
             >

@@ -11,9 +11,15 @@ import {
   addToast,
   Button,
   Dialog,
+  IconCallSplit,
   IconContentPaste,
   IconDownload,
+  IconExtensionOutline,
   IconRestartAlt,
+  IconScheduleOutline,
+  IconSettingsOutline,
+  IconSpeedOutline,
+  IconTerminal,
   IconUpload,
   type TabItem,
   Tabs,
@@ -113,6 +119,7 @@ export function SettingsPage() {
     {
       id: "general",
       label: t("settings.tabs.general"),
+      icon: <IconSettingsOutline className="w-4 h-4" />,
       content: (
         <GeneralSettingsTab
           settings={settings}
@@ -124,11 +131,13 @@ export function SettingsPage() {
     {
       id: "speed",
       label: t("settings.tabs.speed"),
+      icon: <IconSpeedOutline className="w-4 h-4" />,
       content: <SpeedSettingsTab settings={settings} onPatch={persistPatch} />,
     },
     {
       id: "routing",
       label: t("settings.tabs.routing"),
+      icon: <IconCallSplit className="w-4 h-4" />,
       content: (
         <RoutingRulesTab
           rules={rules}
@@ -145,6 +154,7 @@ export function SettingsPage() {
     {
       id: "schedule",
       label: t("settings.tabs.schedule"),
+      icon: <IconScheduleOutline className="w-4 h-4" />,
       content: (
         <ScheduleSettingsTab settings={settings} onPatch={persistPatch} />
       ),
@@ -152,6 +162,7 @@ export function SettingsPage() {
     {
       id: "advanced",
       label: t("settings.tabs.advanced"),
+      icon: <IconTerminal className="w-4 h-4" />,
       content: (
         <AdvancedSettingsTab
           settings={settings}
@@ -167,6 +178,7 @@ export function SettingsPage() {
     {
       id: "extensions",
       label: t("settings.tabs.extensions"),
+      icon: <IconExtensionOutline className="w-4 h-4" />,
       content: (
         <ExtensionsSettingsTab settings={settings} onPatch={persistPatch} />
       ),
@@ -174,7 +186,7 @@ export function SettingsPage() {
   ];
 
   return (
-    <div className="px-gutter-xs pt-gutter-xs pb-gutter-xs max-w-5xl flex flex-col gap-gutter-xl">
+    <div className="px-gutter-xs pt-gutter-xs pb-gutter-xs w-full min-w-0 flex flex-col gap-gutter-xl">
       <header className="flex flex-wrap items-center justify-between gap-gutter-md">
         <div>
           <h1 className="font-heading text-heading-lg text-dd-text">

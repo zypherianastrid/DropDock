@@ -821,49 +821,67 @@ export function registerExtensionListeners(): void {
 
   api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     void (async () => {
-      if (message.type === "ping_host") {
-        sendResponse(await pingDropDockHost());
-        return;
-      }
-      if (message.type === "set_enabled") {
-        sendResponse(await writeState({ enabled: message.enabled }));
-        return;
-      }
-      if (message.type === "toggle_exclude_domain") {
-        const domain = normalizeDomain(message.domain);
-        const current = await readState();
-        if (!domain) {
-          sendResponse(current);
+      try {
+        if (message.type === "ping_host") {
+          sendResponse(await pingDropDockHost());
           return;
         }
-        const exists = current.excludedDomains.includes(domain);
-        const nextDomains = exists
-          ? current.excludedDomains.filter((d) => d !== domain)
-          : [...current.excludedDomains, domain];
-        sendResponse(await writeState({ excludedDomains: nextDomains }));
-        return;
-      }
-      if (message.type === "mark_alt_bypass") {
-        await markAltBypassUrl(message.url);
+        if (message.type === "set_enabled") {
+          sendResponse(await writeState({ enabled: message.enabled }));
+          return;
+        }
+        if (message.type === "toggle_exclude_domain") {
+          const domain = normalizeDomain(message.domain);
+          const current = await readState();
+          if (!domain) {
+            sendResponse(current);
+            return;
+          }
+          const exists = current.excludedDomains.includes(domain);
+          const nextDomains = exists
+            ? current.excludedDomains.filter((d) => d !== domain)
+            : [...current.excludedDomains, domain];
+          sendResponse(await writeState({ excludedDomains: nextDomains }));
+          return;
+        }
+        if (message.type === "mark_alt_bypass") {
+          await markAltBypassUrl(message.url);
+          sendResponse(await readState());
+          return;
+        }
+        if (message.type === "enqueue_video_url") {
+          if (!isHttpDownloadUrl(message.url)) {
+            sendResponse({ ok: false, error: "Invalid video URL" });
+            return;
+          }
+          const ok = await forwardBrowserDownload(
+            {
+              url: message.url,
+              filename: message.title ?? null,
+              referer: message.url,
+              mimeType: "video/mp4",
+              fileSize: null,
+            },
+            true,
+            "floating-video-button",
+          );
+          sendResponse(
+            ok
+              ? { ok: true }
+              : {
+                  ok: false,
+                  error: "DropDock desktop app is offline or rejected the video",
+                },
+          );
+          return;
+        }
         sendResponse(await readState());
-        return;
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
-      if (message.type === "enqueue_video_url") {
-        const ok = await forwardBrowserDownload(
-          {
-            url: message.url,
-            filename: message.title ?? null,
-            referer: message.url,
-            mimeType: "video/mp4",
-            fileSize: null,
-          },
-          true,
-          "floating-video-button",
-        );
-        sendResponse({ ok });
-        return;
-      }
-      sendResponse(await readState());
     })();
     return true;
   });

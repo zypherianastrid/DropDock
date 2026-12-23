@@ -55,6 +55,7 @@ import {
   IconUnfoldMore,
   Menu,
   type MenuEntry,
+  MiniSpeedChart,
   Popover,
   PopoverTrigger,
   ScrollArea,
@@ -97,6 +98,7 @@ export function ShellLayout({
     storageInfo,
     storageChecked,
     aggregateSpeedBytesPerSec,
+    aggregateSpeedHistory,
     adaptiveThrottleActive,
     settings,
     updateSettings,
@@ -375,11 +377,11 @@ export function ShellLayout({
   }, [openAddModal]);
 
   return (
-    <div className="relative h-screen w-screen bg-dd-bg text-dd-text flex flex-col overflow-clip">
+    <div className="relative h-screen w-screen bg-dd-shell text-dd-text flex flex-col overflow-clip">
       {/* Top Window Chrome (Windows) */}
       <header
         data-tauri-drag-region
-        className="h-12 pl-gutter-md lg:pl-gutter-lg pr-0 bg-dd-surface-low border-b border-dd-border grid grid-cols-[minmax(120px,1fr)_minmax(180px,360px)_minmax(180px,1fr)] items-center gap-gutter-sm shrink-0"
+        className="h-12 pl-gutter-md lg:pl-gutter-lg pr-0 bg-transparent grid grid-cols-[minmax(120px,1fr)_minmax(180px,360px)_minmax(180px,1fr)] items-center gap-gutter-sm shrink-0"
       >
         <div data-tauri-drag-region className="flex items-center gap-gutter-sm">
           <DropDockMark className="w-4 h-4 shrink-0" />
@@ -549,7 +551,7 @@ export function ShellLayout({
       {/* Workspace Body */}
       <div className="flex flex-1 min-h-0">
         {/* Left Sidebar */}
-        <aside className="w-52 lg:w-60 shrink-0 bg-dd-surface-low border-r border-dd-border flex flex-col justify-between p-gutter-sm lg:p-gutter-md pb-gutter-xl">
+        <aside className="w-52 lg:w-60 shrink-0 bg-transparent flex flex-col justify-between p-gutter-sm lg:p-gutter-md pt-0 pb-gutter-md">
           <LayoutGroup id="sidebar-nav">
             <ScrollArea className="flex flex-col gap-gutter-xl pr-0.5">
               <Menu
@@ -560,7 +562,7 @@ export function ShellLayout({
                     aria-label={t("sidebar.switchLibrary")}
                   >
                     <span className="flex items-center gap-gutter-sm min-w-0">
-                      <IconInventory2Outline className="w-4 h-4 text-dd-text shrink-0" />
+                      <IconInventory2Outline className="w-4 h-4 text-dd-text-secondary shrink-0" />
                       <span className="font-label text-label-lg truncate">
                         {activeLibrary?.id === "default" &&
                         activeLibrary.name === "Personal Downloads"
@@ -634,26 +636,29 @@ export function ShellLayout({
             </ScrollArea>
 
             {/* Sidebar Footer */}
-            <div className="flex flex-col gap-gutter-md pt-gutter-lg pb-gutter-sm border-t border-dd-border">
-              <div className="flex flex-col gap-gutter-xs px-gutter-sm">
-                <span className="flex items-center gap-gutter-xs">
-                  <IconSpeedOutline
-                    aria-hidden="true"
-                    className="w-3.5 h-3.5 text-dd-text-muted"
-                  />
-                  <span className="font-label text-label-sm text-dd-text-muted">
-                    {t("sidebar.speedAndStorage")}
+            <div className="flex flex-col gap-gutter-sm pt-gutter-md">
+              <div className="flex flex-col gap-1.5 p-3 rounded-xl bg-dd-surface border border-dd-border shadow-[0_1px_2px_rgba(24,28,50,0.04)] dark:shadow-none">
+                <div className="flex items-center justify-between gap-gutter-xs">
+                  <span className="flex items-center gap-1.5">
+                    <IconSpeedOutline
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 text-dd-text-muted"
+                    />
+                    <span className="font-label text-label-sm text-dd-text-muted">
+                      {t("sidebar.speedAndStorage")}
+                    </span>
                   </span>
+                </div>
+                <span className="font-headline text-[18px] leading-6 font-medium text-dd-text tabular-nums tracking-[-0.01em]">
+                  {formatSpeed(aggregateSpeedBytesPerSec, i18n.language)}
                 </span>
-                <span className="font-body text-body-sm text-dd-text tabular-nums">
-                  {t("sidebar.downloadSpeed", {
-                    speed: formatSpeed(
-                      aggregateSpeedBytesPerSec,
-                      i18n.language,
-                    ),
-                  })}
-                </span>
-                <span className="font-body text-body-sm text-dd-text-muted tabular-nums">
+                <MiniSpeedChart
+                  samples={aggregateSpeedHistory}
+                  height={36}
+                  ariaLabel={t("pages.active.speedChartTitle")}
+                  className="my-0.5"
+                />
+                <span className="font-body text-[11px] leading-4 text-dd-text-muted tabular-nums pt-1 border-t border-dd-border">
                   {storageLabel}
                 </span>
               </div>
@@ -677,8 +682,8 @@ export function ShellLayout({
           </LayoutGroup>
         </aside>
 
-        {/* Main Content with Route Transition & ErrorBoundary */}
-        <ScrollArea className="flex-1 bg-dd-bg min-w-0 overflow-x-hidden">
+        {/* Main Content Floating Pure-White Sheet */}
+        <ScrollArea className="flex-1 mr-2 mb-2 rounded-xl bg-dd-bg border border-dd-border shadow-[0_1px_4px_rgba(24,28,50,0.05)] dark:shadow-none min-w-0 overflow-x-hidden">
           <div className="p-gutter-md lg:p-gutter-xl min-h-full min-w-0 w-full flex flex-col">
             <ErrorBoundary onReset={() => navigate("/active")}>
               <AnimatePresence mode="wait" initial={false}>

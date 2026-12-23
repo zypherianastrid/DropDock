@@ -52,8 +52,8 @@ export function Switch({
         </span>
       ) : null}
 
-      <span className="relative inline-flex h-5 w-9 shrink-0 rounded-full bg-dd-surface-high p-0.5 transition-colors duration-150 ease-state-change group-selected:bg-light-primary dark:group-selected:bg-dark-primary group-focus-visible:ring-2 group-focus-visible:ring-dd-primary group-focus-visible:ring-offset-1">
-        <span className="pointer-events-none inline-block h-4 w-4 rounded-full bg-light-surface dark:bg-dark-on-primary shadow-[0_1px_2px_rgba(0,0,0,0.2)] transition-transform duration-150 ease-state-change translate-x-0 group-selected:translate-x-4" />
+      <span className="relative inline-flex h-5 w-9 shrink-0 rounded-full bg-dd-surface-high p-0.5 transition-colors duration-150 ease-state-change group-selected:bg-dd-primary group-focus-visible:ring-2 group-focus-visible:ring-dd-primary group-focus-visible:ring-offset-1">
+        <span className="pointer-events-none inline-block h-4 w-4 rounded-full bg-light-surface shadow-[0_1px_2px_rgba(0,0,0,0.2)] transition-transform duration-150 ease-state-change translate-x-0 group-selected:translate-x-4 group-selected:bg-dd-on-primary" />
       </span>
     </AriaSwitch>
   );

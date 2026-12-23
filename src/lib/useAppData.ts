@@ -69,6 +69,7 @@ export function useAppStorage() {
       storageInfo: s.storageInfo,
       storageChecked: s.storageChecked,
       aggregateSpeedBytesPerSec: s.aggregateSpeedBytesPerSec,
+      aggregateSpeedHistory: s.aggregateSpeedHistory,
       activeConnections: s.activeConnections,
       adaptiveThrottleActive: s.adaptiveThrottleActive,
       settings: s.settings,

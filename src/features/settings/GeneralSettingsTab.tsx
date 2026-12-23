@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type SupportedLocale, setAppLocale } from "../../app/i18n";
-import { type ThemePreference, useTheme } from "../../app/theme";
+import {
+  ACCENT_OPTIONS,
+  type AccentColor,
+  type ThemePreference,
+  useTheme,
+} from "../../app/theme";
 import type {
   AppSettings_Serialize,
   DefaultDownloadBehavior,
@@ -20,6 +25,7 @@ import {
   Button,
   Card,
   DropDockMark,
+  IconCheck,
   IconContentPaste,
   IconDownload,
   IconLanguage,
@@ -82,7 +88,7 @@ export function GeneralSettingsTab({
   onPatch,
 }: GeneralSettingsTabProps) {
   const { t } = useTranslation();
-  const { setPreference } = useTheme();
+  const { setPreference, resolved, accent, setAccent } = useTheme();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [appVersion, setAppVersion] = useState(APP_VERSION);
@@ -206,6 +212,57 @@ export function GeneralSettingsTab({
                 },
               ]}
             />
+          </SettingsRow>
+
+          <SettingsRow
+            icon={<IconPaletteOutline className="w-4 h-4" />}
+            title={t("settings.appearance.accent")}
+            description={t("settings.appearance.accentDesc")}
+          >
+            <div
+              role="group"
+              aria-label={t("settings.appearance.accent")}
+              className="flex flex-wrap items-center gap-gutter-sm"
+            >
+              {ACCENT_OPTIONS.map((opt) => {
+                const isSelected = accent === opt.id;
+                const swatch =
+                  resolved === "dark" ? opt.swatchDark : opt.swatchLight;
+                const label = t(`settings.appearance.accents.${opt.id}`);
+                return (
+                  <Button
+                    key={opt.id}
+                    variant="ghost"
+                    size="sm"
+                    aria-label={label}
+                    aria-pressed={isSelected}
+                    onPress={() => setAccent(opt.id as AccentColor)}
+                    className={`h-8 px-2.5 gap-1.5 rounded-lg border transition-colors ${
+                      isSelected
+                        ? "border-dd-primary bg-dd-surface-container text-dd-text"
+                        : "border-dd-border bg-dd-surface text-dd-text-secondary hover:border-dd-outline"
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0"
+                      style={{ backgroundColor: swatch }}
+                    >
+                      {isSelected ? (
+                        <IconCheck
+                          className={`w-2.5 h-2.5 ${
+                            resolved === "dark"
+                              ? "text-[#141415]"
+                              : "text-white"
+                          }`}
+                        />
+                      ) : null}
+                    </span>
+                    <span className="font-label text-label-sm">{label}</span>
+                  </Button>
+                );
+              })}
+            </div>
           </SettingsRow>
 
           <SettingsRow

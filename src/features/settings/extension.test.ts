@@ -372,4 +372,145 @@ describe("DropDock Browser Extension Logic & Protocol", () => {
     expect(lastErrorChecked).toBe(true);
     expect(runtimeSendSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("handles enqueue_video_url with force=true and reports errors cleanly", async () => {
+    const store = new Map<string, unknown>();
+    let messageListener:
+      | ((
+          msg: Record<string, unknown>,
+          sender: unknown,
+          sendResponse: (resp: unknown) => void,
+        ) => boolean)
+      | null = null;
+    const sentNative: unknown[] = [];
+    let hostOnline = true;
+
+    (globalThis as Record<string, unknown>).chrome = {
+      runtime: {
+        lastError: undefined,
+        onInstalled: { addListener: vi.fn() },
+        onStartup: { addListener: vi.fn() },
+        onMessage: {
+          addListener: (
+            cb: (
+              msg: Record<string, unknown>,
+              sender: unknown,
+              sendResponse: (resp: unknown) => void,
+            ) => boolean,
+          ) => {
+            messageListener = cb;
+          },
+        },
+        sendNativeMessage: (
+          _host: string,
+          payload: unknown,
+          cb?: (resp: unknown) => void,
+        ) => {
+          sentNative.push(payload);
+          if (!hostOnline) {
+            cb?.(undefined);
+            return;
+          }
+          cb?.({
+            ok: true,
+            action: "enqueue",
+            accepted: true,
+            downloadId: "vid-1",
+          });
+        },
+      },
+      storage: {
+        local: {
+          get: async (key: string) => ({ [key]: store.get(key) }),
+          set: async (obj: Record<string, unknown>) => {
+            for (const [k, v] of Object.entries(obj)) store.set(k, v);
+          },
+        },
+      },
+      downloads: {
+        onCreated: { addListener: vi.fn() },
+        cancel: vi.fn(),
+        erase: vi.fn(),
+      },
+      cookies: { getAll: async () => [] },
+      contextMenus: {
+        removeAll: vi.fn(),
+        create: vi.fn(),
+        onClicked: { addListener: vi.fn() },
+      },
+      action: {
+        setBadgeText: vi.fn().mockResolvedValue(undefined),
+        setBadgeBackgroundColor: vi.fn().mockResolvedValue(undefined),
+      },
+      alarms: {
+        create: vi.fn(),
+        onAlarm: { addListener: vi.fn() },
+      },
+    };
+
+    const { registerExtensionListeners } = await import(
+      "../../../extension/src/background"
+    );
+    store.set("dropdock_extension_state_v1", {
+      ...DEFAULT_EXTENSION_STATE,
+      enabled: false,
+      excludedDomains: ["youtube.com"],
+    });
+    registerExtensionListeners();
+
+    const okResp = await new Promise<{ ok: boolean; error?: string }>(
+      (resolve) => {
+        messageListener?.(
+          {
+            type: "enqueue_video_url",
+            url: "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            title: "Me at the zoo",
+          },
+          {},
+          (resp) => resolve(resp as { ok: boolean; error?: string }),
+        );
+      },
+    );
+    expect(okResp).toEqual({ ok: true });
+    expect(sentNative[0]).toMatchObject({
+      type: "enqueue_browser_download",
+      url: "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+      filename: "Me at the zoo",
+      force: true,
+      source: "floating-video-button",
+    });
+
+    const invalidResp = await new Promise<{ ok: boolean; error?: string }>(
+      (resolve) => {
+        messageListener?.(
+          {
+            type: "enqueue_video_url",
+            url: "blob:https://www.youtube.com/abc",
+            title: "Bad URL",
+          },
+          {},
+          (resp) => resolve(resp as { ok: boolean; error?: string }),
+        );
+      },
+    );
+    expect(invalidResp.ok).toBe(false);
+    expect(invalidResp.error).toBeTruthy();
+
+    hostOnline = false;
+    const offlineResp = await new Promise<{ ok: boolean; error?: string }>(
+      (resolve) => {
+        messageListener?.(
+          {
+            type: "enqueue_video_url",
+            url: "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            title: "Me at the zoo",
+          },
+          {},
+          (resp) => resolve(resp as { ok: boolean; error?: string }),
+        );
+      },
+    );
+    expect(offlineResp.ok).toBe(false);
+    expect(offlineResp.error).toBeTruthy();
+  });
 });

@@ -30,23 +30,33 @@ export function SidebarItem({
       {active && layoutId ? (
         <m.span
           layoutId={layoutId}
-          transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
-          className="pointer-events-none absolute inset-0 rounded-sm bg-dd-surface-container"
+          transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+          className="pointer-events-none absolute inset-0 rounded-lg bg-dd-primary shadow-[0_1px_2px_rgba(24,28,50,0.12)] dark:shadow-none"
         />
       ) : null}
       <span className="relative z-10 flex items-center gap-gutter-sm min-w-0">
         <span
           aria-hidden="true"
-          className={`flex items-center shrink-0 ${
-            active ? "text-dd-text" : "text-dd-text-muted"
+          className={`flex items-center shrink-0 transition-colors duration-150 ${
+            active ? "text-dd-on-primary" : "text-dd-text-muted"
           }`}
         >
           {icon}
         </span>
-        <span className="font-label text-label-lg truncate">{label}</span>
+        <span
+          className={`font-label text-label-lg truncate transition-colors duration-150 ${
+            active ? "text-dd-on-primary font-medium" : "text-dd-text-secondary"
+          }`}
+        >
+          {label}
+        </span>
       </span>
       {badge !== undefined ? (
-        <span className="relative z-10 font-label text-label-sm text-dd-text-muted tabular-nums shrink-0">
+        <span
+          className={`relative z-10 font-mono text-mono-xs tabular-nums shrink-0 transition-colors duration-150 ${
+            active ? "text-dd-on-primary/85" : "text-dd-text-muted"
+          }`}
+        >
           {badge}
         </span>
       ) : null}

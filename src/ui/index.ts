@@ -49,6 +49,11 @@ export {
   decomposeBytes,
 } from "./NumberDisplay";
 export { NumberStepper, type NumberStepperProps } from "./NumberStepper";
+export {
+  buildPaginationTokens,
+  PaginationBar,
+  type PaginationBarProps,
+} from "./PaginationBar";
 export { Popover, type PopoverProps, PopoverTrigger } from "./Popover";
 export {
   ProgressBar,
@@ -68,7 +73,12 @@ export { Select, type SelectOption, type SelectProps } from "./Select";
 export { SidebarItem, type SidebarItemProps } from "./SidebarItem";
 export { Skeleton, type SkeletonProps } from "./Skeleton";
 export { Slider, type SliderProps } from "./Slider";
-export { SpeedChart, type SpeedChartProps } from "./SpeedChart";
+export {
+  MiniSpeedChart,
+  type MiniSpeedChartProps,
+  SpeedChart,
+  type SpeedChartProps,
+} from "./SpeedChart";
 export { Switch, type SwitchProps } from "./Switch";
 export {
   DataTable,
