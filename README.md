@@ -14,7 +14,7 @@
 
 ### Built With Core Stack
 
-[![Release](https://img.shields.io/badge/Release-v1.4.3-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.4.4-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -353,6 +353,13 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
+### 18. Exact Mini Window Auto-Sizing & Context Menu Fix (`v1.4.4`)
+
+- **No More Excess Blank Space in Mini Window:** Tracks measured DOM height per mode via a dedicated resize epoch, resolves completed downloads to `Completed` mode dimensions (`448 px`), measures layout `offsetHeight` (unaffected by CSS enter scale), and re-checks against `window.innerHeight` after transitions so `Download Complete` fits tightly with zero trailing blank space.
+- **Clean Extension Startup:** Serializes `contextMenus.removeAll()` → `contextMenus.create()` and reads `runtime.lastError` in callbacks, eliminating `Cannot create item with duplicate id download-with-dropdock` errors on startup/reload.
+
+---
+
 ## Architecture & Technology Stack
 
 | Layer | Technologies & Responsibility |
@@ -367,7 +374,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.4.3_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.4.4_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 

@@ -24,6 +24,7 @@ const MINI_FIRST_PAINT_TIMEOUT_MS: u64 = 220;
 const MINI_FRAME_INTERVAL_MS: u64 = 12;
 
 static MINI_GATE: LazyLock<MiniLifecycleGate> = LazyLock::new(MiniLifecycleGate::new);
+static MINI_RESIZE_EPOCH: AtomicU64 = AtomicU64::new(0);
 static MINI_DESIRED: LazyLock<Mutex<MiniDesiredPresentation>> =
     LazyLock::new(|| Mutex::new(MiniDesiredPresentation::default()));
 
@@ -115,6 +116,7 @@ struct MiniDesiredPresentation {
     title: String,
     mode: MiniWindowMode,
     focus: bool,
+    measured_height: Option<(MiniWindowMode, f64)>,
 }
 
 impl Default for MiniDesiredPresentation {
@@ -123,16 +125,62 @@ impl Default for MiniDesiredPresentation {
             title: "DropDock — Mini".to_owned(),
             mode: MiniWindowMode::Detected,
             focus: true,
+            measured_height: None,
         }
     }
 }
 
 fn update_desired_presentation(title: &str, mode: MiniWindowMode, focus: bool) {
     if let Ok(mut guard) = MINI_DESIRED.lock() {
+        if guard.mode != mode {
+            guard.measured_height = None;
+        }
         guard.title = title.to_owned();
         guard.mode = mode;
         guard.focus = focus;
     }
+}
+
+fn store_measured_height_for_mode(mode: MiniWindowMode, height: f64) {
+    if let Ok(mut guard) = MINI_DESIRED.lock() {
+        guard.mode = mode;
+        guard.measured_height = Some((mode, height));
+    }
+}
+
+fn effective_height_with_measured(
+    default_height: f64,
+    mode: MiniWindowMode,
+    measured: Option<(MiniWindowMode, f64)>,
+) -> f64 {
+    match measured {
+        Some((m, h)) if m == mode && h.is_finite() && h >= 180.0 => h.clamp(180.0, 720.0).ceil(),
+        _ => default_height,
+    }
+}
+
+fn resolve_mini_mode_from_state(
+    desired_mode: MiniWindowMode,
+    mini_state: Option<&MiniWindowState>,
+) -> MiniWindowMode {
+    let Some(state) = mini_state else {
+        return desired_mode;
+    };
+    if state.mode == MiniWindowMode::Progress
+        && state
+            .download
+            .as_ref()
+            .is_some_and(|d| d.status == DownloadStatus::Completed)
+    {
+        return MiniWindowMode::Completed;
+    }
+    state.mode
+}
+
+fn resolve_active_mini_mode(app: &AppHandle, desired_mode: MiniWindowMode) -> MiniWindowMode {
+    let state = app.state::<AppState>();
+    let guard = state.mini_state.lock().ok();
+    resolve_mini_mode_from_state(desired_mode, guard.as_deref().and_then(Option::as_ref))
 }
 
 fn read_desired_presentation() -> MiniDesiredPresentation {
@@ -434,7 +482,13 @@ fn present_mini_window_on_main_thread(app: &AppHandle) {
         return;
     };
     let desired = read_desired_presentation();
-    let (width, height) = mini_dimensions_for_app_state(app, desired.mode);
+    let effective_mode = resolve_active_mini_mode(app, desired.mode);
+    let (width, default_height) = mini_dimensions_for_app_state(app, effective_mode);
+    let height = effective_height_with_measured(
+        default_height,
+        effective_mode,
+        desired.measured_height,
+    );
 
     let _ = win.set_title(&desired.title);
     // Always unminimize BEFORE sizing/positioning so Win32 never ignores geometry on an iconic HWND.
@@ -483,6 +537,7 @@ fn spawn_resize_animation(
     win: tauri::WebviewWindow,
     target_rect: MiniRect,
     epoch: u64,
+    resize_epoch: u64,
 ) {
     let from_rect = win
         .outer_position()
@@ -525,7 +580,10 @@ fn spawn_resize_animation(
         let started = Instant::now();
         let duration = Duration::from_millis(MINI_RESIZE_DURATION_MS);
         loop {
-            if !MINI_GATE.should_commit_show() || MINI_GATE.current_epoch() != epoch {
+            if !MINI_GATE.should_commit_show()
+                || MINI_GATE.current_epoch() != epoch
+                || MINI_RESIZE_EPOCH.load(Ordering::Acquire) != resize_epoch
+            {
                 return;
             }
             let progress =
@@ -533,7 +591,10 @@ fn spawn_resize_animation(
             let step = interpolate_rect(from_rect, target_rect, progress);
             let app_step = app.clone();
             let _ = app.run_on_main_thread(move || {
-                if !MINI_GATE.should_commit_show() || MINI_GATE.current_epoch() != epoch {
+                if !MINI_GATE.should_commit_show()
+                    || MINI_GATE.current_epoch() != epoch
+                    || MINI_RESIZE_EPOCH.load(Ordering::Acquire) != resize_epoch
+                {
                     return;
                 }
                 if let Some(w) = app_step.get_webview_window(MINI_WINDOW_LABEL) {
@@ -552,7 +613,10 @@ fn spawn_resize_animation(
             std::thread::sleep(Duration::from_millis(MINI_FRAME_INTERVAL_MS));
         }
 
-        if MINI_GATE.should_commit_show() && MINI_GATE.current_epoch() == epoch {
+        if MINI_GATE.should_commit_show()
+            && MINI_GATE.current_epoch() == epoch
+            && MINI_RESIZE_EPOCH.load(Ordering::Acquire) == resize_epoch
+        {
             let app_final = app.clone();
             let _ = app.run_on_main_thread(move || {
                 present_mini_window_on_main_thread(&app_final);
@@ -622,16 +686,19 @@ fn ensure_and_show_mini_window(
     focus: bool,
 ) -> Result<(), String> {
     let epoch = MINI_GATE.begin_open();
+    let resize_epoch = MINI_RESIZE_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
     update_desired_presentation(title, mode, focus);
+    let desired = read_desired_presentation();
 
-    let (width, height) = mini_dimensions_for_app_state(app, mode);
+    let (width, default_height) = mini_dimensions_for_app_state(app, mode);
+    let height = effective_height_with_measured(default_height, mode, desired.measured_height);
     let (target_rect, _) = compute_centered_rect(app, width, height);
 
     if let Some(existing) = app.get_webview_window(MINI_WINDOW_LABEL) {
         let was_visible =
             existing.is_visible().unwrap_or(false) && !existing.is_minimized().unwrap_or(false);
         if was_visible {
-            spawn_resize_animation(app.clone(), existing, target_rect, epoch);
+            spawn_resize_animation(app.clone(), existing, target_rect, epoch, resize_epoch);
         } else {
             let app_for_main = app.clone();
             let _ = app.run_on_main_thread(move || {
@@ -940,28 +1007,42 @@ pub fn resize_mini_window_to_content_height(app: &AppHandle, height: f64) {
     if !height.is_finite() || height <= 0.0 {
         return;
     }
+    if !MINI_GATE.should_commit_show() {
+        return;
+    }
     let Some(win) = app.get_webview_window(MINI_WINDOW_LABEL) else {
         return;
     };
-    if !win.is_visible().unwrap_or(false) && !MINI_GATE.should_commit_show() {
+    if win.is_minimized().unwrap_or(false) {
         return;
     }
     let desired = read_desired_presentation();
-    let (width, _) = mini_dimensions_for_mode(desired.mode);
-    let target_h = height.clamp(220.0, 720.0).ceil();
+    let effective_mode = resolve_active_mini_mode(app, desired.mode);
+    let (width, _) = mini_dimensions_for_mode(effective_mode);
+    let target_h = height.clamp(180.0, 720.0).ceil();
+    store_measured_height_for_mode(effective_mode, target_h);
+
     if let Ok(scale) = win.scale_factor()
         && let Ok(sz) = win.inner_size()
     {
+        let cur_logical_w = (sz.width as f64) / scale.max(0.5);
         let cur_logical_h = (sz.height as f64) / scale.max(0.5);
-        if (cur_logical_h - target_h).abs() <= 1.5 {
+        if (cur_logical_w - width).abs() <= 1.5 && (cur_logical_h - target_h).abs() <= 1.5 {
             return;
         }
     }
+    // Cancel any in-flight mode resize animation without disturbing open/close gate state.
+    let my_resize_epoch = MINI_RESIZE_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
     let win_clone = win.clone();
-    // Bump open epoch so any in-flight open/mode resize animation yields to the exact content height.
-    let _ = MINI_GATE.begin_open();
     let _ = app.run_on_main_thread(move || {
-        let _ = win_clone.set_size(Size::Logical(LogicalSize::new(width, target_h)));
+        if !MINI_GATE.should_commit_show()
+            || MINI_RESIZE_EPOCH.load(Ordering::Acquire) != my_resize_epoch
+        {
+            return;
+        }
+        if !win_clone.is_minimized().unwrap_or(false) {
+            let _ = win_clone.set_size(Size::Logical(LogicalSize::new(width, target_h)));
+        }
     });
 }
 
@@ -1741,5 +1822,37 @@ mod tests {
         assert!(gw);
         assert_eq!(gu, generic_orig);
         assert_eq!(gt, Some(50 * 1024 * 1024));
+    }
+
+    #[test]
+    fn measured_height_is_scoped_to_mode_and_completed_status_resolves_mode() {
+        let completed_item = sample_download("dl-done", DownloadStatus::Completed);
+        let stale_progress_state = MiniWindowState {
+            mode: MiniWindowMode::Progress,
+            detected: None,
+            download_id: Some(completed_item.id.clone()),
+            download: Some(completed_item),
+            segments: Vec::new(),
+        };
+        assert_eq!(
+            resolve_mini_mode_from_state(MiniWindowMode::Progress, Some(&stale_progress_state)),
+            MiniWindowMode::Completed
+        );
+        assert_eq!(
+            effective_height_with_measured(
+                442.0,
+                MiniWindowMode::Progress,
+                Some((MiniWindowMode::Completed, 260.0))
+            ),
+            442.0
+        );
+        assert_eq!(
+            effective_height_with_measured(
+                264.0,
+                MiniWindowMode::Completed,
+                Some((MiniWindowMode::Completed, 258.2))
+            ),
+            259.0
+        );
     }
 }

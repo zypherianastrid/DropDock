@@ -109,6 +109,10 @@ export function MiniWindowPage() {
   const headerRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const lastResizedHeightRef = useRef<number>(0);
+  const heightRetryRef = useRef<{ height: number; count: number }>({
+    height: 0,
+    count: 0,
+  });
   const customDirEditedRef = useRef(false);
   const progressCustomDirRef = useRef<Record<string, boolean>>({});
   const lastDetectedAtRef = useRef<number | null>(null);
@@ -122,6 +126,8 @@ export function MiniWindowPage() {
   const replayOpenTransition = useCallback(() => {
     closingRef.current = false;
     setWindowPhase("open");
+    lastResizedHeightRef.current = 0;
+    heightRetryRef.current = { height: 0, count: 0 };
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -786,32 +792,85 @@ export function MiniWindowPage() {
   useEffect(() => {
     const headerEl = headerRef.current;
     const stageEl = stageRef.current;
-    if (!headerEl || !stageEl || typeof ResizeObserver === "undefined") return;
-    const syncHeight = () => {
-      const h =
-        Math.ceil(
-          headerEl.getBoundingClientRect().height +
-            stageEl.getBoundingClientRect().height,
-        ) + 2;
-      if (h >= 200 && Math.abs(h - lastResizedHeightRef.current) >= 1) {
-        lastResizedHeightRef.current = h;
-        void ipcResizeMiniWindowHeight(h);
-      }
+    if (!headerEl || !stageEl) return;
+
+    // Reset cache on mode/content transition so a window reset by the OS/backend always re-fits.
+    lastResizedHeightRef.current = 0;
+    heightRetryRef.current = { height: 0, count: 0 };
+
+    const measureContentHeight = () => {
+      // Prefer layout offsetHeight so CSS enter scale transforms never skew the measured height.
+      const headerH =
+        headerEl.offsetHeight || headerEl.getBoundingClientRect().height;
+      const stageH =
+        stageEl.offsetHeight || stageEl.getBoundingClientRect().height;
+      return Math.ceil(headerH + stageH);
     };
-    const rafId = requestAnimationFrame(syncHeight);
-    const ro = new ResizeObserver(syncHeight);
-    ro.observe(stageEl);
-    if (stageEl.firstElementChild) {
-      ro.observe(stageEl.firstElementChild);
+
+    const syncHeight = (forceCheck = false) => {
+      if (closingRef.current) return;
+      const h = measureContentHeight();
+      if (h < 180) return;
+
+      const viewportMismatch =
+        typeof window !== "undefined" &&
+        window.innerHeight > 0 &&
+        Math.abs(window.innerHeight - h) >= 2;
+      const heightChanged = Math.abs(h - lastResizedHeightRef.current) >= 1;
+
+      if (!forceCheck && !heightChanged && !viewportMismatch) {
+        return;
+      }
+
+      if (heightChanged) {
+        heightRetryRef.current = { height: h, count: 1 };
+      } else if (viewportMismatch) {
+        if (heightRetryRef.current.height !== h) {
+          heightRetryRef.current = { height: h, count: 1 };
+        } else if (heightRetryRef.current.count >= 3) {
+          return;
+        } else {
+          heightRetryRef.current.count += 1;
+        }
+      } else if (!forceCheck) {
+        return;
+      }
+
+      lastResizedHeightRef.current = h;
+      void ipcResizeMiniWindowHeight(h);
+    };
+
+    const rafId = requestAnimationFrame(() => syncHeight(false));
+    const settleTimer = window.setTimeout(() => syncHeight(false), 210);
+    const onResize = () => syncHeight(false);
+    const onFocus = () => {
+      heightRetryRef.current = { height: 0, count: 0 };
+      syncHeight(false);
+    };
+    window.addEventListener("resize", onResize);
+    window.addEventListener("focus", onFocus);
+
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => syncHeight(false));
+      ro.observe(stageEl);
+      if (stageEl.firstElementChild) {
+        ro.observe(stageEl.firstElementChild);
+      }
     }
+
     return () => {
       cancelAnimationFrame(rafId);
-      ro.disconnect();
+      window.clearTimeout(settleTimer);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("focus", onFocus);
+      ro?.disconnect();
     };
   }, [
     effectiveMode,
     payload?.url,
     payload?.isVideoPage,
+    trackedDownload?.id,
     trackedSegments.length,
     trackedDownload?.status,
     trackedDownload?.errorMessage,
