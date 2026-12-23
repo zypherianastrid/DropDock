@@ -341,7 +341,9 @@ export function DownloadDetailView({
                 ? "error"
                 : row.status === "paused"
                   ? "warning"
-                  : "neutral";
+                  : row.status === "active"
+                    ? "accent"
+                    : "neutral";
           return <Badge variant={tone}>{t(`downloads.detail.${key}`)}</Badge>;
         },
       },
@@ -469,7 +471,7 @@ export function DownloadDetailView({
         <div className="flex flex-wrap items-center gap-gutter-sm shrink-0">
           {isActive ? (
             <Button
-              variant="secondary"
+              variant="primary"
               onPress={() =>
                 void pauseDownload(item.id).then(() => loadDetail())
               }

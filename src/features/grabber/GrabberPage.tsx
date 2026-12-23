@@ -961,7 +961,7 @@ export function GrabberPage() {
           <div className="flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded bg-dd-surface-low border border-dd-border min-w-0 max-w-md flex-1">
             <IconFolder
               aria-hidden="true"
-              className="w-4 h-4 text-folder-blue shrink-0"
+              className="w-4 h-4 text-dd-primary shrink-0"
             />
             <span className="font-mono text-mono-xs text-dd-text truncate">
               {saveDir}

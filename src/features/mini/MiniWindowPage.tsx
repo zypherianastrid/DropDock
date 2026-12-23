@@ -20,6 +20,12 @@ import {
 import { minimizeMiniWindow } from "../../lib/tauri";
 import { useAppStore } from "../../stores/appStore";
 import {
+  applyAccentColor,
+  applyThemePreference,
+  readStoredAccent,
+  readStoredThemePreference,
+} from "../../app/theme";
+import {
   addToast,
   Badge,
   Button,
@@ -330,6 +336,8 @@ export function MiniWindowPage() {
   useEffect(() => {
     const ensureVisibleState = () => {
       if (document.hidden) return;
+      applyAccentColor(readStoredAccent());
+      applyThemePreference(readStoredThemePreference());
       if (closingRef.current) {
         closingRef.current = false;
         setWindowPhase("open");
@@ -1070,7 +1078,7 @@ export function MiniWindowPage() {
                     <div className="flex-1 flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded bg-dd-surface border border-dd-border min-w-0">
                       <IconFolder
                         aria-hidden="true"
-                        className="w-4 h-4 text-folder-blue shrink-0"
+                        className="w-4 h-4 text-dd-primary shrink-0"
                       />
                       <span className="font-mono text-mono-sm text-dd-text truncate">
                         {saveDir}
@@ -1263,7 +1271,7 @@ function MiniProgressView({
             </span>
           </div>
         </div>
-        <Badge variant={isFailed ? "error" : isPaused ? "warning" : "neutral"}>
+        <Badge variant={isFailed ? "error" : isPaused ? "warning" : "accent"}>
           {t(`downloads.status.${download.status}`)}
         </Badge>
       </div>
@@ -1335,7 +1343,7 @@ function MiniProgressView({
             >
               <IconFolder
                 aria-hidden="true"
-                className="w-5 h-5 text-folder-blue shrink-0"
+                className="w-5 h-5 text-dd-primary shrink-0"
               />
               <span className="text-dd-text-muted shrink-0">
                 {t("mini.saveToLabel")}
@@ -1419,7 +1427,7 @@ function MiniProgressView({
                           : "segmentPending";
                 const statusTone =
                   seg.status === "active"
-                    ? "text-dd-text font-medium"
+                    ? "text-dd-primary font-medium"
                     : seg.status === "completed"
                       ? "text-dd-success"
                       : seg.status === "paused"
@@ -1568,7 +1576,7 @@ function MiniProgressView({
           ) : (
             <Tooltip content={t("downloads.menu.pause")} placement="top">
               <Button
-                variant="secondary"
+                variant="primary"
                 size="sm"
                 className="h-8 px-3 py-0 whitespace-nowrap"
                 onPress={onPause}

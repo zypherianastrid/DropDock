@@ -989,7 +989,9 @@ export function DownloadQueueTable({
                 ? "error"
                 : row.status === "paused" || row.status === "scheduled"
                   ? "warning"
-                  : "neutral";
+                  : row.status === "downloading"
+                    ? "accent"
+                    : "neutral";
 
           return (
             <div className="flex flex-col gap-1 w-full min-w-0">

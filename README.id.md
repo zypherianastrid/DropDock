@@ -14,7 +14,7 @@
 
 ### Stack Teknologi Utama
 
-[![Rilis](https://img.shields.io/badge/Rilis-v1.5.0-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Rilis](https://img.shields.io/badge/Rilis-v1.5.1-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -302,10 +302,18 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 
 ### 19. Desain Ulang Shell, Sistem Warna Aksen, Paginasi Adaptif & Perbaikan YouTube (`v1.5.0`)
 
-- **Komposisi Shell & Palet Aksen Baru:** Latar shell lembut (`--dd-shell`) dengan panel utama putih bersih mengambang, 7 preset warna aksen (`Indigo` bawaan, `Cobalt`, `Emerald`, `Teal`, `Amber`, `Rose`, `Slate`), tab sidebar aktif berwarna aksen solid, garis tray logo (`var(--dd-primary)`), serta tombol toolbar `+ New URL` bergaya `primary` di seluruh halaman antrean, kategori, dan detail file.
+- **Komposisi Shell & Palet Aksen Baru:** Latar shell lembut (`--dd-shell`) dengan panel utama putih bersih mengambang, 7 preset warna aksen (`Indigo` bawaan, `Cobalt`, `Emerald`, `Teal`, `Amber`, `Rose`, `Graphite`), tab sidebar aktif berwarna aksen solid, garis tray logo (`var(--dd-primary)`), serta tombol toolbar `+ New URL` bergaya `primary` di seluruh halaman antrean, kategori, dan detail file.
 - **Pengaturan Modern & Lebar Penuh:** Ikon dan gaya tab aktif modern pada seluruh 6 tab Pengaturan (`General`, `Speed & Connection`, `File Routing & Rules`, `Schedule`, `Advanced`, `Extensions`), lebar kartu Pengaturan penuh mengikuti ruang layar, dan radius konsentris yang rapi pada kontrol tema `Light / Dark / System` (`12 px` luar / `4 px` padding / `8 px` dalam).
 - **Paginasi Adaptif & Grafik Kecepatan Sidebar:** Daftar unduhan, kategori, detail file, dan Link Grabber otomatis membatasi item sesuai tinggi layar dengan tombol paginasi kotak `32×32` transparan, kotak pencarian lebih bersih (tanpa hint `Ctrl+K`), ikon tipe file berwarna tanpa border & badge kategori teks berwarna tanpa border, grafik `MiniSpeedChart` di kartu `Speed & Storage` sidebar, timestamp satu baris, badge integritas `Completed` hijau konsisten, serta padding seragam.
 - **Perbaikan Tombol Download YouTube:** Hit-testing `pointermove` tahan overlay, anchor `position: fixed` ramah fullscreen, menghentikan propagasi klik ke pemutar YouTube, normalisasi URL kartu beranda & `/embed/`, serta pengecekan respons native messaging dengan status error/retry.
+
+---
+
+### 20. Cakupan Accent Color Penuh di Mini Window & Seluruh Halaman (`v1.5.1`)
+
+- **Mini Window Mengikuti Accent & Sinkron Live:** Menambahkan varian `Badge` `accent` (`bg-dd-primary/12 text-dd-primary`), memperbarui badge `Downloading`, ikon folder `Save As` / `Save to`, label segmen aktif `Receiving`, dan tombol `Pause` agar mengikuti `--dd-primary`, serta menyinkronkan tema dan accent secara live lintas jendela (`main` ↔ `mini`) melalui event `storage` dan IPC Tauri.
+- **Sorotan Aktif Konsisten di Semua Layar:** Memperbarui badge `Downloading` (`DownloadQueueTable`), badge segmen `Receiving` dan tombol `Pause Transfer` (`DownloadDetailPage`), baris terpilih di panel kiri `Detail Files` (tint aksen + garis indikator kiri), serta sisa ikon folder (`GrabberPage`, `AddNewDownloadDialog`, `GalleryPage`) dari warna neutral hardcoded ke `--dd-primary`.
+- **Screenshot Mini Window Terbaru:** Memperbarui `mini-window-detected.png`, `mini-window-segments.png` (dengan 32 segmen aktif), `mini-window-completed.png`, dan screenshot utama agar sesuai v1.5.1.
 
 ---
 
@@ -323,7 +331,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 ## Instalasi & Mulai Cepat
 
 ### Pengguna (Windows 10/11 x64)
-1. Unduh **`DropDock_1.5.0_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Unduh **`DropDock_1.5.1_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Jalankan installer NSIS (otomatis mendaftarkan entri Native Messaging host lokal).
 3. Buka **DropDock**, masuk ke **Pengaturan -> Ekstensi** untuk menghubungkan Chrome, Edge, atau Firefox.
 

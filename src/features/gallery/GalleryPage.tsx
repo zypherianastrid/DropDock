@@ -330,7 +330,7 @@ export function GalleryPage({ onBack }: { onBack: () => void }) {
               mono
               isReadOnly
               value="C:\Users\Administrator\Downloads\Applications"
-              leadingIcon={<IconFolder className="w-4 h-4 text-folder-blue" />}
+              leadingIcon={<IconFolder className="w-4 h-4 text-dd-primary" />}
             />
             <SearchField
               value={searchValue}

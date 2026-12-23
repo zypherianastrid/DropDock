@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { isTauriRuntime } from "../lib/ipc";
 
 export type ThemePreference = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
@@ -116,14 +117,38 @@ export function initTheme(): ResolvedTheme {
   return applyThemePreference(pref);
 }
 
+const THEME_SYNC_EVENT = "dropdock://theme-changed";
+const ACCENT_SYNC_EVENT = "dropdock://accent-changed";
+
+function broadcastTauri(eventName: string, value: string): void {
+  if (!isTauriRuntime()) return;
+  void import("@tauri-apps/api/event")
+    .then(({ emit }) => emit(eventName, value))
+    .catch(() => {});
+}
+
 export function useTheme() {
-  const [preference, setPreference] = useState<ThemePreference>(() =>
+  const [preference, setPreferenceState] = useState<ThemePreference>(() =>
     readStoredThemePreference(),
   );
   const [resolved, setResolved] = useState<ResolvedTheme>(() =>
     resolveTheme(readStoredThemePreference()),
   );
-  const [accent, setAccent] = useState<AccentColor>(() => readStoredAccent());
+  const [accent, setAccentState] = useState<AccentColor>(() =>
+    readStoredAccent(),
+  );
+
+  const setPreference = useCallback((next: ThemePreference) => {
+    setPreferenceState(next);
+    setResolved(applyThemePreference(next));
+    broadcastTauri(THEME_SYNC_EVENT, next);
+  }, []);
+
+  const setAccent = useCallback((next: AccentColor) => {
+    setAccentState(next);
+    applyAccentColor(next);
+    broadcastTauri(ACCENT_SYNC_EVENT, next);
+  }, []);
 
   useEffect(() => {
     setResolved(applyThemePreference(preference));
@@ -140,6 +165,65 @@ export function useTheme() {
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
   }, [preference]);
+
+  // Keep multiple windows (e.g. main window <-> mini window) live-synced
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEY) {
+        const next = readStoredThemePreference();
+        setPreferenceState(next);
+        setResolved(applyThemePreference(next));
+      } else if (event.key === ACCENT_STORAGE_KEY) {
+        const next = readStoredAccent();
+        setAccentState(next);
+        applyAccentColor(next);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+
+    let disposed = false;
+    let unlistenTheme: (() => void) | undefined;
+    let unlistenAccent: (() => void) | undefined;
+
+    if (isTauriRuntime()) {
+      void import("@tauri-apps/api/event").then(async ({ listen }) => {
+        if (disposed) return;
+        const u1 = await listen<string>(THEME_SYNC_EVENT, (ev) => {
+          const val = ev.payload;
+          if (val === "light" || val === "dark" || val === "system") {
+            setPreferenceState(val);
+            setResolved(applyThemePreference(val));
+          }
+        });
+        if (disposed) {
+          u1();
+          return;
+        }
+        unlistenTheme = u1;
+
+        const u2 = await listen<string>(ACCENT_SYNC_EVENT, (ev) => {
+          const val = ev.payload;
+          if (VALID_ACCENTS.has(val)) {
+            const next = val as AccentColor;
+            setAccentState(next);
+            applyAccentColor(next);
+          }
+        });
+        if (disposed) {
+          u2();
+          return;
+        }
+        unlistenAccent = u2;
+      });
+    }
+
+    return () => {
+      disposed = true;
+      window.removeEventListener("storage", onStorage);
+      unlistenTheme?.();
+      unlistenAccent?.();
+    };
+  }, []);
 
   return { preference, setPreference, resolved, accent, setAccent };
 }

@@ -1171,7 +1171,7 @@ export function AddNewDownloadDialog() {
               <div className="flex-1 flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-dd-surface border border-dd-border min-w-0">
                 <IconFolder
                   aria-hidden="true"
-                  className="w-4 h-4 text-folder-blue shrink-0"
+                  className="w-4 h-4 text-dd-primary shrink-0"
                 />
                 <span className="font-mono text-mono-sm text-dd-text truncate">
                   {effectiveSaveDir}

@@ -353,8 +353,8 @@ export function DetailFilesPage() {
                       onPress={() => setSelectedId(item.id)}
                       className={`w-full justify-start text-left rounded-none px-gutter-md py-gutter-sm gap-gutter-sm ${
                         isSelected
-                          ? "bg-dd-surface-container text-dd-text"
-                          : "bg-transparent hover:bg-dd-surface-low"
+                          ? "bg-dd-primary/10 border-l-2 border-dd-primary text-dd-text"
+                          : "bg-transparent border-l-2 border-transparent hover:bg-dd-surface-low"
                       }`}
                     >
                       <CategoryIcon

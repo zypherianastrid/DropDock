@@ -7,6 +7,7 @@ const badgeStyles = tv({
   variants: {
     variant: {
       neutral: "bg-dd-surface-container text-dd-text-secondary text-label-sm",
+      accent: "bg-dd-primary/12 text-dd-primary dark:bg-dd-primary/16 text-label-sm",
       success:
         "bg-[#ecfdf5] text-[#15803d] dark:bg-[#052e16]/60 dark:text-[#4cc38a] text-label-sm",
       warning:
