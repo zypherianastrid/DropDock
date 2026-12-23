@@ -201,7 +201,7 @@ export function DetailFilesPage() {
               { value: "paused", label: t("pages.details.filterPaused") },
             ]}
           />
-          <Button variant="secondary" onPress={() => openAddModal()}>
+          <Button variant="primary" onPress={() => openAddModal()}>
             <IconAdd aria-hidden="true" className="w-4 h-4" />
             <span>{t("toolbar.newUrl")}</span>
           </Button>

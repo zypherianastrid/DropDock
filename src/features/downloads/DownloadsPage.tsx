@@ -239,7 +239,7 @@ export function DownloadsPage({ view, metadata }: DownloadsPageProps) {
         <div className="flex flex-wrap items-center gap-gutter-sm">
           {view === "all" || view === "active" ? (
             <>
-              <Button variant="secondary" onPress={() => openAddModal()}>
+              <Button variant="primary" onPress={() => openAddModal()}>
                 <IconAdd aria-hidden="true" className="w-4 h-4" />
                 <span>{t("toolbar.newUrl")}</span>
               </Button>

@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { AnimatePresence, LayoutGroup } from "motion/react";
+import { LayoutGroup } from "motion/react";
 import * as m from "motion/react-m";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Group } from "react-aria-components";
@@ -686,18 +686,15 @@ export function ShellLayout({
         <ScrollArea className="flex-1 mr-2 mb-2 rounded-xl bg-dd-bg border border-dd-border shadow-[0_1px_4px_rgba(24,28,50,0.05)] dark:shadow-none min-w-0 overflow-x-hidden">
           <div className="p-gutter-md lg:p-gutter-xl min-h-full min-w-0 w-full flex flex-col">
             <ErrorBoundary onReset={() => navigate("/active")}>
-              <AnimatePresence mode="wait" initial={false}>
-                <m.main
-                  key={normalizedPath}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                  className="flex flex-col flex-1 min-h-0 min-w-0 w-full"
-                >
-                  {children}
-                </m.main>
-              </AnimatePresence>
+              <m.main
+                key={normalizedPath}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                className="flex flex-col flex-1 min-h-0 min-w-0 w-full"
+              >
+                {children}
+              </m.main>
             </ErrorBoundary>
           </div>
         </ScrollArea>

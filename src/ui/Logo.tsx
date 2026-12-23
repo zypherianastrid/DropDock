@@ -26,7 +26,7 @@ export function DropDockMark(props: SVGProps<SVGSVGElement>) {
       <path
         d="M 31 53 V 64.5 A 5 5 0 0 0 36 69.5 H 56 A 5 5 0 0 0 61 64.5 V 53"
         fill="none"
-        stroke="#3B6B91"
+        stroke="var(--dd-primary)"
         strokeWidth="6.5"
         strokeLinecap="butt"
         strokeLinejoin="round"

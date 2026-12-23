@@ -122,7 +122,7 @@ export function CategoryPage({ category }: CategoryPageProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-gutter-sm">
-          <Button variant="secondary" onPress={() => openAddModal()}>
+          <Button variant="primary" onPress={() => openAddModal()}>
             <IconAdd aria-hidden="true" className="w-4 h-4" />
             <span>{t("toolbar.newUrl")}</span>
           </Button>

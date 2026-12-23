@@ -14,7 +14,7 @@
 
 ### Built With Core Stack
 
-[![Release](https://img.shields.io/badge/Release-v1.4.4-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.5.0-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -360,6 +360,15 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
+### 19. Redesigned Shell, Accent System, Adaptive Pagination & YouTube Fix (`v1.5.0`)
+
+- **Refined Shell & Accent Palette:** Soft tinted outer shell (`--dd-shell`) paired with a floating pure-white main sheet, 7 curated accent presets (`Indigo` default, `Cobalt`, `Emerald`, `Teal`, `Amber`, `Rose`, `Slate`), solid accent active sidebar tabs, unified brand tray stroke (`var(--dd-primary)`), and `primary` `+ New URL` toolbar buttons across all queue/category/detail views.
+- **Modern Settings & Full-Width Layout:** Added icons and pill-style active tabs across all 6 Settings tabs (`General`, `Speed & Connection`, `File Routing & Rules`, `Schedule`, `Advanced`, `Extensions`), expanded Settings panels to full width, and aligned concentric border radii on theme `SegmentedControl` buttons (`12 px` outer / `4 px` padding / `8 px` inner).
+- **Viewport-Adaptive Pagination & Live Sidebar Speed Card:** Queue, category, detail, and Link Grabber views paginate dynamically to match screen height with square `32×32` transparent pagination buttons, cleaner `SearchField` (removed `Ctrl+K` hint), borderless color-coded file type icon tiles and category text badges, live `MiniSpeedChart` inside the sidebar `Speed & Storage` card, single-line timestamps, green `Completed` integrity pills, and consistent container padding.
+- **YouTube Floating Download Button Fix:** Overlay-resilient `pointermove` hit-testing, `position: fixed` anchor with fullscreen support, blocked click propagation into YouTube's player, home feed card URL / `/embed/` normalization, and real native-messaging response checking with error/retry state.
+
+---
+
 ## Architecture & Technology Stack
 
 | Layer | Technologies & Responsibility |
@@ -374,7 +383,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.4.4_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.5.0_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 

@@ -404,7 +404,7 @@ export function GrabberPage() {
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-gutter-md p-gutter-lg overflow-clip">
+    <div className="flex-1 min-h-0 flex flex-col gap-gutter-md overflow-clip">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-gutter-md shrink-0">
         <div className="flex items-center gap-gutter-sm min-w-0">

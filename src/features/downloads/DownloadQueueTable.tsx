@@ -770,10 +770,10 @@ export function DownloadQueueTable({
           id: "added",
           label: t("downloads.columns.pausedAt"),
           allowsSorting: true,
-          width: 140,
-          minWidth: 110,
+          width: 172,
+          minWidth: 156,
           render: (row) => (
-            <span className="font-body text-body-sm text-dd-text-muted tabular-nums">
+            <span className="font-body text-body-sm text-dd-text-muted tabular-nums whitespace-nowrap">
               {formatDateTime(row.updatedAt, locale)}
             </span>
           ),
@@ -840,13 +840,13 @@ export function DownloadQueueTable({
           id: "completed",
           label: t("downloads.columns.completedAt"),
           allowsSorting: true,
-          width: 150,
-          minWidth: 120,
+          width: 176,
+          minWidth: 160,
           render: (row) => {
             const durationText = formatTransferDuration(row, locale);
             return (
               <div className="flex flex-col tabular-nums">
-                <span className="font-body text-body-sm text-dd-text">
+                <span className="font-body text-body-sm text-dd-text whitespace-nowrap">
                   {formatDateTime(row.completedAt ?? row.updatedAt, locale)}
                 </span>
                 {durationText ? (

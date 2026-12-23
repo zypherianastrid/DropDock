@@ -159,7 +159,7 @@ export function mapIntegrityDisplay(status: IntegrityStatus): {
     case "hashMismatch":
       return { key: "hashMismatch", tone: "error" };
     default:
-      return { key: "completed", tone: "neutral" };
+      return { key: "completed", tone: "success" };
   }
 }
 
