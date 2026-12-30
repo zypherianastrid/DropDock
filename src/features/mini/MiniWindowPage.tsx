@@ -119,6 +119,9 @@ export function MiniWindowPage() {
     height: 0,
     count: 0,
   });
+  const syncHeightTriggerRef = useRef<((forceCheck?: boolean) => void) | null>(
+    null,
+  );
   const customDirEditedRef = useRef(false);
   const progressCustomDirRef = useRef<Record<string, boolean>>({});
   const lastDetectedAtRef = useRef<number | null>(null);
@@ -143,6 +146,12 @@ export function MiniWindowPage() {
       void el.offsetWidth;
       el.classList.add("dd-mini-shell--animate-enter");
     }
+    window.requestAnimationFrame(() => {
+      syncHeightTriggerRef.current?.(true);
+    });
+    window.setTimeout(() => {
+      syncHeightTriggerRef.current?.(false);
+    }, 200);
   }, []);
 
   // Notify native backend after first paint so the initial mini window opens flash-free
@@ -338,10 +347,14 @@ export function MiniWindowPage() {
       if (document.hidden) return;
       applyAccentColor(readStoredAccent());
       applyThemePreference(readStoredThemePreference());
+      heightRetryRef.current = { height: 0, count: 0 };
       if (closingRef.current) {
         closingRef.current = false;
         setWindowPhase("open");
       }
+      window.requestAnimationFrame(() => {
+        syncHeightTriggerRef.current?.(false);
+      });
       if (isTauriRuntime()) {
         void ipcGetMiniWindowState().then((fresh) => {
           if (!fresh) return;
@@ -830,30 +843,36 @@ export function MiniWindowPage() {
         return;
       }
 
-      if (heightChanged) {
+      if (forceCheck || heightChanged) {
         heightRetryRef.current = { height: h, count: 1 };
       } else if (viewportMismatch) {
         if (heightRetryRef.current.height !== h) {
           heightRetryRef.current = { height: h, count: 1 };
-        } else if (heightRetryRef.current.count >= 3) {
+        } else if (heightRetryRef.current.count >= 8) {
           return;
         } else {
           heightRetryRef.current.count += 1;
         }
-      } else if (!forceCheck) {
-        return;
       }
 
       lastResizedHeightRef.current = h;
       void ipcResizeMiniWindowHeight(h);
     };
 
+    syncHeightTriggerRef.current = syncHeight;
+
+    let resizeDebounceTimer: number | undefined;
     const rafId = requestAnimationFrame(() => syncHeight(false));
-    const settleTimer = window.setTimeout(() => syncHeight(false), 210);
-    const onResize = () => syncHeight(false);
+    const settleTimerEarly = window.setTimeout(() => syncHeight(false), 60);
+    const settleTimerMid = window.setTimeout(() => syncHeight(false), 210);
+    const settleTimerLate = window.setTimeout(() => syncHeight(false), 420);
+    const onResize = () => {
+      window.clearTimeout(resizeDebounceTimer);
+      resizeDebounceTimer = window.setTimeout(() => syncHeight(false), 50);
+    };
     const onFocus = () => {
       heightRetryRef.current = { height: 0, count: 0 };
-      syncHeight(false);
+      syncHeight(true);
     };
     window.addEventListener("resize", onResize);
     window.addEventListener("focus", onFocus);
@@ -868,8 +887,12 @@ export function MiniWindowPage() {
     }
 
     return () => {
+      syncHeightTriggerRef.current = null;
       cancelAnimationFrame(rafId);
-      window.clearTimeout(settleTimer);
+      window.clearTimeout(settleTimerEarly);
+      window.clearTimeout(settleTimerMid);
+      window.clearTimeout(settleTimerLate);
+      window.clearTimeout(resizeDebounceTimer);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("focus", onFocus);
       ro?.disconnect();
@@ -879,6 +902,10 @@ export function MiniWindowPage() {
     payload?.url,
     payload?.isVideoPage,
     trackedDownload?.id,
+    trackedDownload?.filename,
+    trackedDownload?.savePath,
+    trackedDownload?.completedAt,
+    trackedDownload?.integrityStatus,
     trackedSegments.length,
     trackedDownload?.status,
     trackedDownload?.errorMessage,

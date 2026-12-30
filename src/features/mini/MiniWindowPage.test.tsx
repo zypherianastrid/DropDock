@@ -646,4 +646,118 @@ describe("MiniWindowPage transitions & Explorer auto-close", () => {
       );
     });
   });
+
+  it("re-fits completed mini window height immediately without locking out during rapid resizes", async () => {
+    const ipc = await import("../../lib/ipc");
+    const resizeSpy = vi
+      .spyOn(ipc, "ipcResizeMiniWindowHeight")
+      .mockResolvedValue(undefined);
+
+    const origInnerHeight = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      writable: true,
+      value: 572,
+    });
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "offsetHeight",
+    );
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get() {
+        const el = this as HTMLElement;
+        if (el.tagName === "HEADER") return 36;
+        if (el.classList.contains("dd-mini-stage")) {
+          return el.querySelector('[data-testid="mini-completed-body"]')
+            ? 222
+            : 536;
+        }
+        return 0;
+      },
+    });
+
+    try {
+      const item = makeCompletedDownload({
+        id: "dl-race-1",
+        status: "downloading",
+        completedAt: null,
+        integrityStatus: "none",
+      });
+      useAppStore.setState({ downloads: [item] });
+      window.location.hash = `#/mini?mode=progress&downloadId=${item.id}`;
+
+      render(
+        <I18nextProvider i18n={i18n}>
+          <MiniWindowPage />
+          <ToastRegion />
+        </I18nextProvider>,
+      );
+
+      // Flip downloading -> completed and simulate mid-animation resize events
+      useAppStore.setState({
+        downloads: [
+          {
+            ...item,
+            status: "completed",
+            completedAt: Date.now(),
+            integrityStatus: "sha256Verified",
+          },
+        ],
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId("mini-completed-body")).toBeTruthy();
+      });
+
+      for (const h of [520, 460, 390, 320]) {
+        Object.defineProperty(window, "innerHeight", {
+          configurable: true,
+          writable: true,
+          value: h,
+        });
+        window.dispatchEvent(new Event("resize"));
+      }
+
+      await waitFor(
+        () => {
+          expect(resizeSpy).toHaveBeenCalledWith(258);
+        },
+        { timeout: 1000 },
+      );
+
+      // Even after 4 rapid mid-animation resizes, a trailing resize still re-fits to 258
+      const callsBefore = resizeSpy.mock.calls.filter((c) => c[0] === 258).length;
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        writable: true,
+        value: 264,
+      });
+      window.dispatchEvent(new Event("resize"));
+
+      await waitFor(
+        () => {
+          expect(resizeSpy.mock.calls.filter((c) => c[0] === 258).length).toBeGreaterThan(
+            callsBefore,
+          );
+        },
+        { timeout: 500 },
+      );
+    } finally {
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        writable: true,
+        value: origInnerHeight,
+      });
+      if (origOffsetHeight) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "offsetHeight",
+          origOffsetHeight,
+        );
+      } else {
+        delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
+      }
+    }
+  });
 });

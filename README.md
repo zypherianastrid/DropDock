@@ -14,7 +14,7 @@
 
 ### Built With Core Stack
 
-[![Release](https://img.shields.io/badge/Release-v1.5.2-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.5.3-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -384,6 +384,13 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
+### 22. Instant Completed Mini Window Height Sync (`v1.5.3`)
+
+- **No More Delayed Height Resize on Completion:** Removed the premature retry lockout during rapid `Progress -> Completed` resize animations (`60 ms` / `210 ms` / `420 ms` settle passes + `50 ms` debounced resize with cap `8`), re-triggered height sync immediately on `opening` / visibility changes, and expanded `useEffect` dependencies (`filename`, `savePath`, `completedAt`, `integrityStatus`).
+- **Live Main-Thread Size Verification & Single Opening Signal:** Moved `scale_factor()` / `inner_size()` checks inside `run_on_main_thread` in `resize_mini_window_to_content_height` so queued resizes never read stale IPC-thread dimensions, and suppressed the duplicate `"opening"` emit at the end of `spawn_resize_animation`.
+
+---
+
 ## Architecture & Technology Stack
 
 | Layer | Technologies & Responsibility |
@@ -398,7 +405,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.5.2_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.5.3_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 

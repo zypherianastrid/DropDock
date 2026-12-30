@@ -474,7 +474,7 @@ fn position_center(app: &AppHandle, win: &tauri::WebviewWindow, width: f64, heig
     }
 }
 
-fn present_mini_window_on_main_thread(app: &AppHandle) {
+fn present_mini_window_on_main_thread(app: &AppHandle, emit_opening: bool) {
     if !MINI_GATE.should_commit_show() {
         return;
     }
@@ -503,7 +503,9 @@ fn present_mini_window_on_main_thread(app: &AppHandle) {
     if desired.focus {
         let _ = win.set_focus();
     }
-    let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "opening");
+    if emit_opening {
+        let _ = app.emit_to(MINI_WINDOW_LABEL, "dropdock://mini-lifecycle", "opening");
+    }
 }
 
 fn spawn_wait_ready_and_show(
@@ -527,7 +529,7 @@ fn spawn_wait_ready_and_show(
         }
         let app_for_main = app.clone();
         let _ = app.run_on_main_thread(move || {
-            present_mini_window_on_main_thread(&app_for_main);
+            present_mini_window_on_main_thread(&app_for_main, true);
         });
     });
 }
@@ -553,7 +555,7 @@ fn spawn_resize_animation(
     let Some(from_rect) = from_rect.filter(|r| *r != target_rect) else {
         let app_for_main = app.clone();
         let _ = app.run_on_main_thread(move || {
-            present_mini_window_on_main_thread(&app_for_main);
+            present_mini_window_on_main_thread(&app_for_main, true);
         });
         return;
     };
@@ -619,7 +621,9 @@ fn spawn_resize_animation(
         {
             let app_final = app.clone();
             let _ = app.run_on_main_thread(move || {
-                present_mini_window_on_main_thread(&app_final);
+                if MINI_RESIZE_EPOCH.load(Ordering::Acquire) == resize_epoch {
+                    present_mini_window_on_main_thread(&app_final, false);
+                }
             });
         }
     });
@@ -702,7 +706,7 @@ fn ensure_and_show_mini_window(
         } else {
             let app_for_main = app.clone();
             let _ = app.run_on_main_thread(move || {
-                present_mini_window_on_main_thread(&app_for_main);
+                present_mini_window_on_main_thread(&app_for_main, true);
             });
         }
         return Ok(());
@@ -816,7 +820,7 @@ pub fn restore_or_open_mini_window(app: &AppHandle) -> Result<(), String> {
         update_desired_presentation(&current_title, current_mode, true);
         let app_for_main = app.clone();
         let _ = app.run_on_main_thread(move || {
-            present_mini_window_on_main_thread(&app_for_main);
+            present_mini_window_on_main_thread(&app_for_main, true);
         });
         return Ok(());
     }
@@ -1022,15 +1026,6 @@ pub fn resize_mini_window_to_content_height(app: &AppHandle, height: f64) {
     let target_h = height.clamp(180.0, 720.0).ceil();
     store_measured_height_for_mode(effective_mode, target_h);
 
-    if let Ok(scale) = win.scale_factor()
-        && let Ok(sz) = win.inner_size()
-    {
-        let cur_logical_w = (sz.width as f64) / scale.max(0.5);
-        let cur_logical_h = (sz.height as f64) / scale.max(0.5);
-        if (cur_logical_w - width).abs() <= 1.5 && (cur_logical_h - target_h).abs() <= 1.5 {
-            return;
-        }
-    }
     // Cancel any in-flight mode resize animation without disturbing open/close gate state.
     let my_resize_epoch = MINI_RESIZE_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
     let win_clone = win.clone();
@@ -1040,9 +1035,21 @@ pub fn resize_mini_window_to_content_height(app: &AppHandle, height: f64) {
         {
             return;
         }
-        if !win_clone.is_minimized().unwrap_or(false) {
-            let _ = win_clone.set_size(Size::Logical(LogicalSize::new(width, target_h)));
+        if win_clone.is_minimized().unwrap_or(false) {
+            return;
         }
+        // Check live size on the main thread (never stale IPC-thread inner_size) so queued
+        // resizes or completed animations can never skip the final content-fitted height.
+        if let Ok(scale) = win_clone.scale_factor()
+            && let Ok(sz) = win_clone.inner_size()
+        {
+            let cur_logical_w = (sz.width as f64) / scale.max(0.5);
+            let cur_logical_h = (sz.height as f64) / scale.max(0.5);
+            if (cur_logical_w - width).abs() <= 1.5 && (cur_logical_h - target_h).abs() <= 1.5 {
+                return;
+            }
+        }
+        let _ = win_clone.set_size(Size::Logical(LogicalSize::new(width, target_h)));
     });
 }
 

@@ -13,7 +13,7 @@ export interface StorageInfo {
   totalBytes: number;
 }
 
-export const APP_VERSION = "1.5.2";
+export const APP_VERSION = "1.5.3";
 
 export async function fetchAppMetadata(): Promise<AppMetadata> {
   if (!isTauriRuntime()) {
