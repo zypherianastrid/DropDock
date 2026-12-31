@@ -169,7 +169,7 @@ mod tests {
     fn engine_info_reports_workspace_version() {
         let info = engine_info();
         assert_eq!(info.name, "DropDock Engine");
-        assert_eq!(info.version, "1.4.1");
+        assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
     }
 
     #[test]

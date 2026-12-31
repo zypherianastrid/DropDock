@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use backon::Retryable;
 use bytes::Bytes;
 use chrono::{Local, Utc};
 use futures_util::StreamExt;
@@ -37,9 +36,8 @@ use crate::power::{
 };
 use crate::probe::{
     ProbeMetadata, RequestHeaders, TransferFailure, apply_request_headers, build_http_client,
-    classify_http_status, classify_http_status_with_body, classify_reqwest_error,
-    probe_download_url, resolve_effective_proxy, transfer_backoff,
-    build_http_client_with_proxy,
+    build_http_client_with_proxy, classify_http_status, classify_http_status_with_body,
+    classify_reqwest_error, probe_download_url, resolve_effective_proxy,
 };
 use crate::routing::resolve_routing_target;
 use crate::scheduler::is_scheduled_download_due;
@@ -3463,7 +3461,7 @@ async fn attempt_http_segment_once(
         ));
     }
 
-    if status == StatusCode::OK && ctx.resumable && current_offset > 0 {
+    if status == StatusCode::OK && current_offset > 0 {
         return Err(TransferFailure::RestartFromZero(
             "Server returned 200 OK instead of 206 Partial Content on resume".to_owned(),
         ));
@@ -3611,32 +3609,99 @@ async fn attempt_http_segment_once(
     Ok(())
 }
 
+const MAX_CONSECUTIVE_NO_PROGRESS_RETRIES: u32 = 5;
+const MAX_PROGRESS_RECONNECTS_PER_SEGMENT: u32 = 256;
+
+fn retry_delay_for_no_progress(attempt: u32, seg_idx: u32) -> Duration {
+    let exp = attempt.saturating_sub(1).min(7);
+    let base_ms = 150_u64.saturating_mul(1_u64 << exp).min(12_000);
+    let jitter_ms = (u64::from(seg_idx).wrapping_mul(37) + u64::from(attempt).wrapping_mul(53)) % 180;
+    Duration::from_millis((base_ms + jitter_ms).min(12_000))
+}
+
+async fn segment_current_offset(ctx: &WorkerContext, seg_idx: u32) -> u64 {
+    let guard = ctx.windows.lock().await;
+    guard
+        .iter()
+        .find(|w| w.segment_index == seg_idx)
+        .map_or(0, |w| w.current_offset)
+}
+
 async fn download_single_segment(
     ctx: Arc<WorkerContext>,
     seg_idx: u32,
 ) -> Result<(), TransferFailure> {
-    let cancel_for_sleep = ctx.cancel.clone();
+    let mut consecutive_no_progress: u32 = 0;
+    let mut progress_reconnects: u32 = 0;
 
-    (move || attempt_segment_once(ctx.clone(), seg_idx))
-        .retry(transfer_backoff())
-        .when(TransferFailure::is_retryable)
-        .sleep(move |dur| {
-            let cancel = cancel_for_sleep.clone();
-            async move {
+    loop {
+        if ctx.cancel.is_cancelled() {
+            return Err(TransferFailure::Cancelled);
+        }
+
+        let offset_before = segment_current_offset(&ctx, seg_idx).await;
+        match attempt_segment_once(ctx.clone(), seg_idx).await {
+            Ok(()) => return Ok(()),
+            Err(TransferFailure::Retryable {
+                retry_after,
+                message,
+            }) => {
+                let offset_after = segment_current_offset(&ctx, seg_idx).await;
+                let wait = if offset_after > offset_before {
+                    // Server/proxy dropped the stream after delivering real bytes (e.g. per-connection
+                    // cap or transient EOF). Reset consecutive failures and resume from offset_after.
+                    progress_reconnects = progress_reconnects.saturating_add(1);
+                    if progress_reconnects > MAX_PROGRESS_RECONNECTS_PER_SEGMENT {
+                        return Err(TransferFailure::Retryable {
+                            retry_after,
+                            message,
+                        });
+                    }
+                    consecutive_no_progress = 0;
+                    debug!(
+                        download_id = %ctx.download_id,
+                        segment = seg_idx,
+                        bytes_gained = offset_after - offset_before,
+                        offset = offset_after,
+                        reconnect = progress_reconnects,
+                        reason = %message,
+                        "Segment stream dropped after progress; resuming from current offset"
+                    );
+                    retry_after.unwrap_or_else(|| {
+                        let jitter_ms = (u64::from(seg_idx).wrapping_mul(29)
+                            + u64::from(progress_reconnects).wrapping_mul(17))
+                            % 150;
+                        Duration::from_millis(120 + jitter_ms)
+                    })
+                } else {
+                    consecutive_no_progress = consecutive_no_progress.saturating_add(1);
+                    if consecutive_no_progress > MAX_CONSECUTIVE_NO_PROGRESS_RETRIES {
+                        return Err(TransferFailure::Retryable {
+                            retry_after,
+                            message,
+                        });
+                    }
+                    debug!(
+                        download_id = %ctx.download_id,
+                        segment = seg_idx,
+                        attempt = consecutive_no_progress,
+                        offset = offset_after,
+                        reason = %message,
+                        "Retrying segment after transient failure"
+                    );
+                    retry_after.unwrap_or_else(|| {
+                        retry_delay_for_no_progress(consecutive_no_progress, seg_idx)
+                    })
+                };
+
                 tokio::select! {
-                    _ = cancel.cancelled() => {},
-                    _ = tokio::time::sleep(dur) => {},
+                    _ = ctx.cancel.cancelled() => return Err(TransferFailure::Cancelled),
+                    _ = tokio::time::sleep(wait) => {}
                 }
             }
-        })
-        .adjust(|err, suggested| match err {
-            TransferFailure::Retryable {
-                retry_after: Some(explicit),
-                ..
-            } => Some(*explicit),
-            _ => suggested,
-        })
-        .await
+            Err(err) => return Err(err),
+        }
+    }
 }
 
 fn extract_request_headers(item: &DownloadItem) -> RequestHeaders {
@@ -4299,6 +4364,165 @@ mod tests {
         let seg_sum: u64 = segs.iter().map(|s| s.downloaded_bytes).sum();
         assert!(seg_sum > 100_000, "unexpected low segment sum: {seg_sum}");
 
+        manager.inner.shutdown_supervisor.cancel();
+        db.shutdown().expect("shutdown");
+    }
+
+    #[tokio::test]
+    async fn resumes_seamlessly_across_repeated_mid_stream_body_truncations() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // 160 KB deterministic payload; server forcibly drops EVERY connection after 20 KB
+        // (8+ consecutive Kind::Decode truncations, exceeding the old total retry cap of 5).
+        let total_size: usize = 160 * 1024;
+        let drop_after: usize = 20 * 1024;
+        let payload: Arc<Vec<u8>> = Arc::new(
+            (0..total_size)
+                .map(|i| ((i * 31 + 17) % 251) as u8)
+                .collect(),
+        );
+        let expected_hash = {
+            let mut h = Sha256::new();
+            h.update(&*payload);
+            hex::encode(h.finalize())
+        };
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let drops = Arc::new(AtomicUsize::new(0));
+        let drops_srv = Arc::clone(&drops);
+        let data_srv = Arc::clone(&payload);
+
+        let srv = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let data = Arc::clone(&data_srv);
+                let drop_count = Arc::clone(&drops_srv);
+                tokio::spawn(async move {
+                    let mut buf = vec![0_u8; 4096];
+                    let n = match sock.read(&mut buf).await {
+                        Ok(n) if n > 0 => n,
+                        _ => return,
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let is_head = req.starts_with("HEAD ");
+                    let mut start: usize = 0;
+                    let mut end: usize = data.len() - 1;
+                    let mut has_range = false;
+                    for line in req.lines() {
+                        if let Some(rest) = line.strip_prefix("range:").or_else(|| line.strip_prefix("Range:")) {
+                            let spec = rest.trim().strip_prefix("bytes=").unwrap_or("");
+                            if let Some((a, b)) = spec.split_once('-') {
+                                start = a.parse::<usize>().unwrap_or(0);
+                                end = b.parse::<usize>().unwrap_or(data.len() - 1).min(data.len() - 1);
+                                has_range = true;
+                            }
+                        }
+                    }
+                    if is_head {
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\nETag: \"trunc-test\"\r\nConnection: close\r\n\r\n",
+                            data.len()
+                        );
+                        let _ = sock.write_all(hdr.as_bytes()).await;
+                        let _ = sock.shutdown().await;
+                        return;
+                    }
+                    let full_len = end.saturating_sub(start) + 1;
+                    let hdr = if has_range {
+                        format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{}\r\nContent-Length: {full_len}\r\nAccept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\nETag: \"trunc-test\"\r\nConnection: close\r\n\r\n",
+                            data.len()
+                        )
+                    } else {
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {full_len}\r\nAccept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\nETag: \"trunc-test\"\r\nConnection: close\r\n\r\n"
+                        )
+                    };
+                    let _ = sock.write_all(hdr.as_bytes()).await;
+                    let send_len = full_len.min(drop_after);
+                    if send_len < full_len {
+                        drop_count.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let _ = sock.write_all(&data[start..start + send_len]).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let tmp = TempDir::new().expect("tempdir");
+        let downloads_dir = tmp.path().join("Downloads");
+        let cfg = DbConfig {
+            db_path: tmp.path().join("dropdock.db"),
+            default_downloads_dir: downloads_dir.clone(),
+            default_cache_dir: tmp.path().join("Cache"),
+        };
+        let (db, _) = DbHandle::open(cfg).expect("open db");
+        let manager = DownloadManager::new(db.clone(), tokio::runtime::Handle::current());
+
+        let item = manager
+            .start_download(EnqueueDownloadInput {
+                library_id: "default".to_owned(),
+                url: format!("http://{addr}/game.part1.rar"),
+                filename_override: Some("game.part1.rar".to_owned()),
+                save_dir: downloads_dir.to_string_lossy().into_owned(),
+                category: Some(Category::Compressed),
+                apply_routing: Some(false),
+                referrer: None,
+                user_agent: None,
+                basic_auth_username: None,
+                basic_auth_password: None,
+                expected_sha256: Some(expected_hash.clone()),
+                max_connections: Some(1), // force 1 segment through 7+ truncations (> old cap of 5)
+                priority: None,
+                start_paused: false,
+                schedule_for_next_window: None,
+                scheduled_for: None,
+                mirror_urls: None,
+                proxy_override: None,
+                browser_mode: None,
+                media_quality: None,
+            })
+            .await
+            .expect("enqueue");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let final_item = loop {
+            let cur = db.get_download(&item.id).expect("get").expect("exists");
+            if cur.status == DownloadStatus::Completed || cur.status == DownloadStatus::Failed {
+                break cur;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for truncated download ({}/{:?})",
+                cur.downloaded_bytes,
+                cur.total_bytes
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+
+        assert_eq!(
+            final_item.status,
+            DownloadStatus::Completed,
+            "download failed despite resumable truncations: {:?}",
+            final_item.error_message
+        );
+        assert_eq!(final_item.integrity_status, IntegrityStatus::Sha256Verified);
+        assert_eq!(
+            final_item.verified_hash.as_deref(),
+            Some(expected_hash.as_str())
+        );
+        assert!(
+            drops.load(Ordering::Relaxed) >= 7,
+            "expected >= 7 forced truncations, saw {}",
+            drops.load(Ordering::Relaxed)
+        );
+
+        srv.abort();
         manager.inner.shutdown_supervisor.cancel();
         db.shutdown().expect("shutdown");
     }

@@ -384,9 +384,25 @@ pub fn classify_http_status(status: StatusCode, headers: &HeaderMap) -> Transfer
     )))
 }
 
+/// Formats a `reqwest::Error` together with its full `source()` chain so transport errors
+/// wrapped inside `Kind::Decode` (`"error decoding response body"`) preserve their real cause.
+pub fn format_reqwest_error_chain(err: &reqwest::Error) -> String {
+    let mut out = err.to_string();
+    let mut src = std::error::Error::source(err);
+    while let Some(cause) = src {
+        let part = cause.to_string();
+        if !part.is_empty() && !out.contains(&part) {
+            out.push_str(": ");
+            out.push_str(&part);
+        }
+        src = cause.source();
+    }
+    out
+}
+
 /// Maps transport-level `reqwest::Error` into retryable network resets vs fatal TLS/config errors.
 pub fn classify_reqwest_error(err: &reqwest::Error) -> TransferFailure {
-    let text = err.to_string();
+    let text = format_reqwest_error_chain(err);
     let lower = text.to_ascii_lowercase();
     if lower.contains("certificate")
         || lower.contains("unknown issuer")
@@ -400,7 +416,15 @@ pub fn classify_reqwest_error(err: &reqwest::Error) -> TransferFailure {
     if err.is_builder() {
         return TransferFailure::Fatal(EngineError::InvalidInput(text));
     }
-    if err.is_timeout() || err.is_connect() || err.is_body() || err.is_request() {
+    // In reqwest 0.13 with Accept-Encoding: identity and no decompression features enabled,
+    // `bytes_stream()` / `chunk()` wrap ALL body-stream I/O errors (EOF, TCP reset, HTTP/2
+    // stream reset, read timeout, mid-stream proxy close) as `Kind::Decode`.
+    if err.is_timeout()
+        || err.is_connect()
+        || err.is_body()
+        || err.is_request()
+        || err.is_decode()
+    {
         return TransferFailure::Retryable {
             retry_after: None,
             message: text,
@@ -1114,6 +1138,56 @@ mod tests {
             .await
             .expect("probe ok");
         assert!(meta.warning.is_some(), "expected HTML warning for disguised octet-stream");
+
+        srv.abort();
+    }
+
+    #[tokio::test]
+    async fn classifies_reqwest_decode_truncation_as_retryable_with_source_chain() {
+        use futures_util::StreamExt;
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let srv = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let mut buf = [0_u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut sock, &mut buf).await;
+            // Advertise 1000 bytes then abruptly drop after 16 bytes -> reqwest 0.13 Kind::Decode
+            let resp = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n0123456789abcdef";
+            let _ = sock.write_all(resp.as_bytes()).await;
+            let _ = sock.shutdown().await;
+        });
+
+        let client = build_http_client(&AppSettings::default()).expect("client");
+        let resp = client
+            .get(format!("http://{addr}/truncated.rar"))
+            .send()
+            .await
+            .expect("headers ok");
+        let mut stream = resp.bytes_stream();
+        let mut saw_err = None;
+        while let Some(item) = stream.next().await {
+            if let Err(err) = item {
+                saw_err = Some(err);
+                break;
+            }
+        }
+        let err = saw_err.expect("truncated body must surface reqwest stream error");
+        assert!(err.is_decode(), "expected reqwest Kind::Decode, got {err:?}");
+
+        let failure = classify_reqwest_error(&err);
+        assert!(
+            failure.is_retryable(),
+            "Kind::Decode stream truncation must be retryable, got {failure:?}"
+        );
+        let msg = failure.into_engine_error().to_string();
+        assert!(
+            msg.contains(':') || msg.to_ascii_lowercase().contains("incomplete"),
+            "expected underlying cause preserved in error chain, got: {msg}"
+        );
 
         srv.abort();
     }

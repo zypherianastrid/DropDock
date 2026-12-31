@@ -14,7 +14,7 @@
 
 ### Stack Teknologi Utama
 
-[![Rilis](https://img.shields.io/badge/Rilis-v1.5.4-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Rilis](https://img.shields.io/badge/Rilis-v1.5.5-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -339,6 +339,14 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 
 ---
 
+### 24. Retry Mid-Stream & Resume Berbasis Progres (`v1.5.5`)
+
+- **Perbaikan `io error: error decoding response body`:** Memperbarui `classify_reqwest_error` di `crates/engine/src/probe.rs` agar error stream `Kind::Decode` pada `reqwest 0.13` (EOF prematur, reset koneksi, HTTP/2 `RST_STREAM`, pemutusan proxy, dan `read_timeout`) otomatis di-retry, tetap mempertahankan rantai penyebab asli dari `source()`, dan menjaga error sertifikat TLS tetap fatal.
+- **Resume Segmen Berbasis Progres:** Mengganti batas 5 total retry per segmen dengan loop retry berbasis progres di `crates/engine/src/manager.rs` yang mereset hitungan gagal berturut-turut setiap kali ada byte baru (hingga `256` reconnect per segmen dengan jitter), sehingga unduhan besar multi-segmen tetap selesai meskipun proxy/server memutus koneksi berulang kali.
+- **Keamanan Offset & Perbaikan Test Versi:** Memicu `RestartFromZero` jika server mengembalikan `200 OK` pada `current_offset > 0`, serta mengganti assertion `"1.4.1"` pada `engine_info_reports_workspace_version` menjadi `env!("CARGO_PKG_VERSION")`.
+
+---
+
 ## Arsitektur & Stack Teknologi
 
 | Lapisan | Teknologi & Tugas |
@@ -353,7 +361,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 ## Instalasi & Mulai Cepat
 
 ### Pengguna (Windows 10/11 x64)
-1. Unduh **`DropDock_1.5.4_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Unduh **`DropDock_1.5.5_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Jalankan installer NSIS (otomatis mendaftarkan entri Native Messaging host lokal).
 3. Buka **DropDock**, masuk ke **Pengaturan -> Ekstensi** untuk menghubungkan Chrome, Edge, atau Firefox.
 

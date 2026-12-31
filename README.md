@@ -14,7 +14,7 @@
 
 ### Built With Core Stack
 
-[![Release](https://img.shields.io/badge/Release-v1.5.4-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.5.5-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -399,6 +399,14 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
+### 24. Resilient Mid-Stream Retry & Progress-Aware Resume (`v1.5.5`)
+
+- **Fixed `io error: error decoding response body` Failures:** Updated `classify_reqwest_error` in `crates/engine/src/probe.rs` to treat `reqwest 0.13`'s `Kind::Decode` body-stream errors (premature EOF, TCP resets, HTTP/2 `RST_STREAM`, proxy disconnects, and `read_timeout`) as retryable while preserving the full `source()` error chain and keeping TLS certificate errors fatal.
+- **Progress-Aware Segment Resume:** Replaced the fixed 5-total-retry limit per segment with a progress-aware retry loop in `crates/engine/src/manager.rs` that resets consecutive failure counts whenever bytes advance (up to `256` reconnects per segment with jittered backoff), allowing large multi-segment downloads to finish cleanly even when servers or proxies cut connections repeatedly.
+- **Non-Resumable Safety & Version Test Fix:** Trigger `RestartFromZero` whenever a server responds `200 OK` at `current_offset > 0`, and replaced the hardcoded `"1.4.1"` assertion in `engine_info_reports_workspace_version` with `env!("CARGO_PKG_VERSION")`.
+
+---
+
 ## Architecture & Technology Stack
 
 | Layer | Technologies & Responsibility |
@@ -413,7 +421,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.5.4_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.5.5_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 
