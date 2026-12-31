@@ -14,7 +14,7 @@
 
 ### Built With Core Stack
 
-[![Release](https://img.shields.io/badge/Release-v1.5.3-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.5.4-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -391,6 +391,14 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
+### 23. 32 New Accessible Accent Color Palettes (`v1.5.4`)
+
+- **39 Curated Accent Presets:** Added 32 new WCAG AA (`>= 4.5:1`) verified palettes alongside the original 7 (`Navy`, `Sapphire`, `Azure`, `Cerulean`, `Sky`, `Cyan`, `Lagoon`, `Jade`, `Mint`, `Pine`, `Forest`, `Sage`, `Olive`, `Moss`, `Ochre`, `Gold`, `Copper`, `Terracotta`, `Rust`, `Crimson`, `Ruby`, `Coral`, `Cherry`, `Magenta`, `Blush`, `Plum`, `Berry`, `Violet`, `Amethyst`, `Slate`, `Espresso`, and `Bronze`) with full Light and Dark mode tokens injected from a single source of truth in `src/app/theme.ts`.
+- **Full-Width Responsive Palette Grid:** Replaced the wrapping swatch strip in **Settings → General** with a uniform responsive grid (`32 px` row height, aligned circular color dots, contrast-matched checkmarks, and a subtle active palette counter).
+- **YouTube Extension Reliability & Error Diagnostics:** Fixed detached `<ytd-video-preview>` home-feed URL resolution with cached `activeTarget`, increased the message timeout to `12 s` for cold auto-launch / `yt-dlp` probing, forwarded `sender.tab.incognito` cookie stores and exact `sender.url` referers, protected accepted downloads from post-accept badge/storage failures, retried transient pipe errors, and surfaced real host errors / `"Reload tab"` guidance instead of a generic `"Failed"` label.
+
+---
+
 ## Architecture & Technology Stack
 
 | Layer | Technologies & Responsibility |
@@ -405,7 +413,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.5.3_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.5.4_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 

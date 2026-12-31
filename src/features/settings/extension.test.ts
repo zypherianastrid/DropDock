@@ -407,10 +407,17 @@ describe("DropDock Browser Extension Logic & Protocol", () => {
           cb?: (resp: unknown) => void,
         ) => {
           sentNative.push(payload);
+          const rt = (
+            (globalThis as Record<string, unknown>).chrome as {
+              runtime: { lastError?: { message: string } };
+            }
+          ).runtime;
           if (!hostOnline) {
+            rt.lastError = { message: "Native host offline" };
             cb?.(undefined);
             return;
           }
+          rt.lastError = undefined;
           cb?.({
             ok: true,
             action: "enqueue",
@@ -511,6 +518,29 @@ describe("DropDock Browser Extension Logic & Protocol", () => {
       },
     );
     expect(offlineResp.ok).toBe(false);
-    expect(offlineResp.error).toBeTruthy();
+    expect(offlineResp.error).toContain("Native host offline");
+
+    // Post-accept UI badge errors must never report Failed back to the YouTube button
+    hostOnline = true;
+    const chromeApi = (globalThis as Record<string, unknown>).chrome as {
+      action: { setBadgeText: ReturnType<typeof vi.fn> };
+    };
+    chromeApi.action.setBadgeText = vi
+      .fn()
+      .mockRejectedValue(new Error("badge unavailable"));
+    const resilientOkResp = await new Promise<{ ok: boolean; error?: string }>(
+      (resolve) => {
+        messageListener?.(
+          {
+            type: "enqueue_video_url",
+            url: "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            title: "Me at the zoo",
+          },
+          { url: "https://www.youtube.com/watch?v=jNQXAC9IVRw" },
+          (resp) => resolve(resp as { ok: boolean; error?: string }),
+        );
+      },
+    );
+    expect(resilientOkResp).toEqual({ ok: true });
   });
 });

@@ -14,7 +14,7 @@
 
 ### Stack Teknologi Utama
 
-[![Rilis](https://img.shields.io/badge/Rilis-v1.5.3-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Rilis](https://img.shields.io/badge/Rilis-v1.5.4-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -331,6 +331,14 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 
 ---
 
+### 23. 32 Palette Warna Aksen Baru (`v1.5.4`)
+
+- **39 Preset Warna Aksen Terkurasi:** Menambahkan 32 palette baru yang lolos uji kontras WCAG AA (`>= 4.5:1`) bersama 7 palette bawaan (`Navy`, `Sapphire`, `Azure`, `Cerulean`, `Sky`, `Cyan`, `Lagoon`, `Jade`, `Mint`, `Pine`, `Forest`, `Sage`, `Olive`, `Moss`, `Ochre`, `Gold`, `Copper`, `Terracotta`, `Rust`, `Crimson`, `Ruby`, `Coral`, `Cherry`, `Magenta`, `Blush`, `Plum`, `Berry`, `Violet`, `Amethyst`, `Slate`, `Espresso`, dan `Bronze`) lengkap untuk mode Light dan Dark dari satu sumber di `src/app/theme.ts`.
+- **Grid Palette Responsif & Sejajar:** Memperbarui pemilih **Accent color** di **Pengaturan → General** menjadi grid responsif penuh (`32 px` tinggi seragam, titik warna sejajar, warna centang otomatis sesuai kontras, serta penghitung mono kecil di kanan).
+- **Perbaikan Tombol Download YouTube & Diagnostik Error:** Menambahkan dukungan preview beranda `<ytd-video-preview>` dengan cache `activeTarget`, memperpanjang timeout pesan ke `12 dtk` untuk auto-launch / probe `yt-dlp`, meneruskan store cookie Incognito & referer tab asli, mengamankan respons sukses dari error badge/storage sekunder, retry error pipe sementara, serta menampilkan pesan error asli / `"Reload tab"` alih-alih sekadar `"Failed"`.
+
+---
+
 ## Arsitektur & Stack Teknologi
 
 | Lapisan | Teknologi & Tugas |
@@ -345,7 +353,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 ## Instalasi & Mulai Cepat
 
 ### Pengguna (Windows 10/11 x64)
-1. Unduh **`DropDock_1.5.3_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Unduh **`DropDock_1.5.4_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Jalankan installer NSIS (otomatis mendaftarkan entri Native Messaging host lokal).
 3. Buka **DropDock**, masuk ke **Pengaturan -> Ekstensi** untuk menghubungkan Chrome, Edge, atau Firefox.
 

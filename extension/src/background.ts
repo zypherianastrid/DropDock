@@ -180,13 +180,18 @@ async function flashBadge(text: string, color: string): Promise<void> {
   api.alarms.create(ALARM_CLEAR_FLASH, { delayInMinutes: 0.05 });
 }
 
+interface NativeCallResult {
+  response: NativeResponse | null;
+  error: string | null;
+}
+
 async function sendNativeMessageOnce(
   request: NativeRequest,
-): Promise<NativeResponse | null> {
+): Promise<NativeCallResult> {
   const api = getApi();
-  return new Promise<NativeResponse | null>((resolve) => {
+  return new Promise<NativeCallResult>((resolve) => {
     let settled = false;
-    const finish = (value: NativeResponse | null) => {
+    const finish = (value: NativeCallResult) => {
       if (settled) return;
       settled = true;
       resolve(value);
@@ -196,11 +201,15 @@ async function sendNativeMessageOnce(
         NATIVE_HOST_NAME,
         request,
         (response) => {
-          if (api.runtime.lastError) {
-            finish(null);
+          const lastErrMsg = api.runtime.lastError?.message ?? null;
+          if (lastErrMsg) {
+            finish({ response: null, error: lastErrMsg });
             return;
           }
-          finish(response ?? null);
+          finish({
+            response: response ?? null,
+            error: response ? null : "Empty response from DropDock native host",
+          });
         },
       );
       if (
@@ -208,24 +217,50 @@ async function sendNativeMessageOnce(
         typeof (maybePromise as Promise<NativeResponse>).then === "function"
       ) {
         (maybePromise as Promise<NativeResponse>)
-          .then((res) => finish(res ?? null))
-          .catch(() => finish(null));
+          .then((res) =>
+            finish({
+              response: res ?? null,
+              error: res ? null : "Empty response from DropDock native host",
+            }),
+          )
+          .catch((err: unknown) =>
+            finish({
+              response: null,
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          );
       }
-    } catch {
-      finish(null);
+    } catch (err) {
+      finish({
+        response: null,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   });
+}
+
+async function sendNativeMessageDetailed(
+  request: NativeRequest,
+): Promise<NativeCallResult> {
+  const first = await sendNativeMessageOnce(request);
+  if (first.response !== null) {
+    const r = first.response as NativeEnqueueResponse;
+    if (
+      r.action !== "enqueue" ||
+      (r.reason !== "pipe_write_failed" && r.reason !== "pipe_read_failed")
+    ) {
+      return first;
+    }
+  }
+  await new Promise((r) => setTimeout(r, 200));
+  return sendNativeMessageOnce(request);
 }
 
 async function sendNativeMessage(
   request: NativeRequest,
 ): Promise<NativeResponse | null> {
-  const first = await sendNativeMessageOnce(request);
-  if (first !== null) {
-    return first;
-  }
-  await new Promise((r) => setTimeout(r, 150));
-  return sendNativeMessageOnce(request);
+  const result = await sendNativeMessageDetailed(request);
+  return result.response;
 }
 
 async function detectBrowserIdentity(): Promise<{
@@ -532,7 +567,7 @@ async function consumeAltBypassUrl(url: string): Promise<boolean> {
   return Date.now() - ts <= ALT_BYPASS_TTL_MS;
 }
 
-async function forwardBrowserDownload(
+async function forwardBrowserDownloadDetailed(
   item: {
     id?: number;
     url: string;
@@ -545,35 +580,46 @@ async function forwardBrowserDownload(
   },
   force: boolean,
   source: string,
-): Promise<boolean> {
+): Promise<{ ok: boolean; error?: string }> {
   if (!isHttpDownloadUrl(item.url)) {
-    return false;
+    return { ok: false, error: "Invalid HTTP/HTTPS download URL" };
   }
-  const state = await readState();
+  let state = DEFAULT_EXTENSION_STATE;
+  try {
+    state = await readState();
+  } catch {
+    state = { ...DEFAULT_EXTENSION_STATE };
+  }
   if (!force) {
     if (!state.enabled || !state.interceptBrowserDownloads) {
-      return false;
+      return { ok: false, error: "Browser interception is disabled" };
     }
     if (
       isDomainExcluded(item.url, item.referer ?? null, state.excludedDomains)
     ) {
-      return false;
+      return { ok: false, error: "Domain is excluded" };
     }
     if (await consumeAltBypassUrl(item.url)) {
-      return false;
+      return { ok: false, error: "Bypassed via Alt+Click" };
     }
   }
   if (
     shouldFailOpenBySize(item.fileSize, state.minimumInterceptSizeKb, force)
   ) {
-    return false;
+    return { ok: false, error: "File is smaller than minimum intercept size" };
   }
 
-  const cookies = await getCookieHeader(item.url, {
-    originalUrl: item.originalUrl ?? null,
-    referer: item.referer ?? null,
-    incognito: item.incognito,
-  });
+  let cookies: string | null = null;
+  try {
+    cookies = await getCookieHeader(item.url, {
+      originalUrl: item.originalUrl ?? null,
+      referer: item.referer ?? null,
+      incognito: item.incognito,
+    });
+  } catch {
+    cookies = null;
+  }
+
   const payload: NativeEnqueueRequest = {
     type: "enqueue_browser_download",
     url: item.url,
@@ -590,30 +636,69 @@ async function forwardBrowserDownload(
     source,
   };
 
-  const rawResp = await sendNativeMessage(payload);
+  const nativeResult = await sendNativeMessageDetailed(payload);
+  const rawResp = nativeResult.response;
   if (rawResp?.action !== "enqueue") {
-    await writeState({ hostConnected: false, lastCheckedAt: Date.now() });
-    if (force) {
-      await flashBadge("!", "#DC2626");
+    const errMsg =
+      nativeResult.error ||
+      "DropDock desktop app is offline or native host did not respond";
+    console.warn("[DropDock] Native enqueue failed:", errMsg);
+    try {
+      await writeState({ hostConnected: false, lastCheckedAt: Date.now() });
+      if (force) {
+        await flashBadge("!", "#DC2626");
+      }
+    } catch {
+      // Ignore secondary badge/storage errors
     }
-    return false;
+    return { ok: false, error: errMsg };
   }
 
   const resp = rawResp as NativeEnqueueResponse;
   if (!resp.ok || !resp.accepted) {
+    const errMsg =
+      resp.error ||
+      (resp.reason ? `DropDock rejected (${resp.reason})` : "DropDock rejected the download");
+    console.warn("[DropDock] Native enqueue rejected:", errMsg);
     if (force) {
-      await flashBadge("!", "#DC2626");
+      try {
+        await flashBadge("!", "#DC2626");
+      } catch {
+        // Ignore secondary badge errors
+      }
     }
-    return false;
+    return { ok: false, error: errMsg };
   }
 
-  await writeState({
-    hostConnected: true,
-    interceptedCount: state.interceptedCount + 1,
-    lastCheckedAt: Date.now(),
-  });
-  await flashBadge("+1", "#0D9488");
-  return true;
+  try {
+    await writeState({
+      hostConnected: true,
+      interceptedCount: state.interceptedCount + 1,
+      lastCheckedAt: Date.now(),
+    });
+    await flashBadge("+1", "#0D9488");
+  } catch {
+    // DropDock already accepted the download; never fail the caller on badge/storage error.
+  }
+  return { ok: true };
+}
+
+async function forwardBrowserDownload(
+  item: {
+    id?: number;
+    url: string;
+    originalUrl?: string | null;
+    filename?: string | null;
+    referer?: string | null;
+    mimeType?: string | null;
+    fileSize?: number | null;
+    incognito?: boolean;
+  },
+  force: boolean,
+  source: string,
+): Promise<boolean> {
+  const result = await forwardBrowserDownloadDetailed(item, force, source);
+  return result.ok;
 }
 
 let contextMenuSetupInFlight: Promise<void> | null = null;
@@ -854,23 +939,35 @@ export function registerExtensionListeners(): void {
             sendResponse({ ok: false, error: "Invalid video URL" });
             return;
           }
-          const ok = await forwardBrowserDownload(
+          const senderInfo = _sender as {
+            url?: string;
+            tab?: { url?: string; incognito?: boolean };
+          } | null;
+          const refererCandidate =
+            senderInfo?.url || senderInfo?.tab?.url || message.url;
+          const referer = isHttpDownloadUrl(refererCandidate)
+            ? refererCandidate
+            : message.url;
+          const result = await forwardBrowserDownloadDetailed(
             {
               url: message.url,
               filename: message.title ?? null,
-              referer: message.url,
+              referer,
               mimeType: "video/mp4",
               fileSize: null,
+              incognito: senderInfo?.tab?.incognito,
             },
             true,
             "floating-video-button",
           );
           sendResponse(
-            ok
+            result.ok
               ? { ok: true }
               : {
                   ok: false,
-                  error: "DropDock desktop app is offline or rejected the video",
+                  error:
+                    result.error ||
+                    "DropDock desktop app is offline or rejected the video",
                 },
           );
           return;

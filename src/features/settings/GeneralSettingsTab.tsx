@@ -214,20 +214,38 @@ export function GeneralSettingsTab({
             />
           </SettingsRow>
 
-          <SettingsRow
-            icon={<IconPaletteOutline className="w-4 h-4" />}
-            title={t("settings.appearance.accent")}
-            description={t("settings.appearance.accentDesc")}
-          >
+          <div className="py-gutter-md flex flex-col gap-gutter-md">
+            <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+              <div className="flex items-start gap-gutter-md min-w-[240px] flex-1">
+                <span className="mt-0.5 text-dd-text-muted shrink-0">
+                  <IconPaletteOutline className="w-4 h-4" />
+                </span>
+                <div className="flex flex-col gap-0.5 min-w-0">
+                  <span className="font-label text-label-lg text-dd-text">
+                    {t("settings.appearance.accent")}
+                  </span>
+                  <span className="font-body text-body-sm text-dd-text-muted">
+                    {t("settings.appearance.accentDesc")}
+                  </span>
+                </div>
+              </div>
+              <span className="font-mono text-mono-xs text-dd-text-muted tabular-nums shrink-0">
+                {t(`settings.appearance.accents.${accent}`)} ·{" "}
+                {ACCENT_OPTIONS.length}
+              </span>
+            </div>
+
             <div
               role="group"
               aria-label={t("settings.appearance.accent")}
-              className="flex flex-wrap items-center gap-gutter-sm"
+              className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-gutter-sm"
             >
               {ACCENT_OPTIONS.map((opt) => {
                 const isSelected = accent === opt.id;
                 const swatch =
                   resolved === "dark" ? opt.swatchDark : opt.swatchLight;
+                const checkColor =
+                  resolved === "dark" ? opt.onPrimaryDark : opt.onPrimaryLight;
                 const label = t(`settings.appearance.accents.${opt.id}`);
                 return (
                   <Button
@@ -237,7 +255,7 @@ export function GeneralSettingsTab({
                     aria-label={label}
                     aria-pressed={isSelected}
                     onPress={() => setAccent(opt.id as AccentColor)}
-                    className={`h-8 px-2.5 gap-1.5 rounded-lg border transition-colors ${
+                    className={`h-8 w-full justify-start px-2.5 gap-2 rounded-lg border transition-colors min-w-0 ${
                       isSelected
                         ? "border-dd-primary bg-dd-surface-container text-dd-text"
                         : "border-dd-border bg-dd-surface text-dd-text-secondary hover:border-dd-outline"
@@ -250,20 +268,19 @@ export function GeneralSettingsTab({
                     >
                       {isSelected ? (
                         <IconCheck
-                          className={`w-2.5 h-2.5 ${
-                            resolved === "dark"
-                              ? "text-[#141415]"
-                              : "text-white"
-                          }`}
+                          className="w-2.5 h-2.5"
+                          style={{ color: checkColor }}
                         />
                       ) : null}
                     </span>
-                    <span className="font-label text-label-sm">{label}</span>
+                    <span className="font-label text-label-sm truncate">
+                      {label}
+                    </span>
                   </Button>
                 );
               })}
             </div>
-          </SettingsRow>
+          </div>
 
           <SettingsRow
             icon={<IconLanguage className="w-4 h-4" />}

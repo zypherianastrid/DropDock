@@ -66,14 +66,17 @@
     video: HTMLVideoElement,
   ): { url: string; title: string | null } | null {
     const card = video.closest(
-      "ytd-rich-item-renderer, ytd-video-renderer, ytd-compact-video-renderer, ytd-grid-video-renderer, ytd-reel-video-renderer, ytd-playlist-video-renderer",
+      "ytd-rich-item-renderer, ytd-video-renderer, ytd-compact-video-renderer, ytd-grid-video-renderer, ytd-reel-video-renderer, ytd-playlist-video-renderer, ytd-video-preview",
     );
-    if (!card) return null;
-    const link = card.querySelector(
+    const link = (card?.querySelector(
       'a[href*="/watch?v="], a[href*="/shorts/"], a[href*="/live/"]',
-    ) as HTMLAnchorElement | null;
+    ) ??
+      document.querySelector(
+        'ytd-video-preview a[href*="/watch?v="], ytd-video-preview a[href*="/shorts/"]',
+      )) as HTMLAnchorElement | null;
     if (!link?.href || !isHttpUrl(link.href)) return null;
-    const titleEl = card.querySelector(
+    const scope: ParentNode | null = card ?? link.closest("ytd-video-preview");
+    const titleEl = scope?.querySelector(
       "#video-title, h3 a, .title, [aria-label]",
     ) as HTMLElement | null;
     const rawTitle =
@@ -150,7 +153,7 @@
 
   function sendRuntimeMessageOnce(
     payload: unknown,
-    timeoutMs = 4500,
+    timeoutMs = 12000,
   ): Promise<{ ok: boolean; error?: string; transient?: boolean }> {
     return new Promise((resolve) => {
       let settled = false;
@@ -258,6 +261,7 @@
   const MIN_HEIGHT = 100;
 
   let activeVideo: HTMLVideoElement | null = null;
+  let activeTarget: { url: string; title: string | null } | null = null;
   let hideTimer: number | null = null;
   let pointerInsideHost = false;
   let sending = false;
@@ -287,11 +291,15 @@
         setButtonState(btn, labelEl, "idle");
       }, 1800);
     } else if (mode === "error") {
-      labelEl.textContent = "Failed";
-      btn.title = errorText || "DropDock could not receive this video";
+      const msg = errorText || "DropDock could not receive this video";
+      console.warn("[DropDock] Video download failed:", msg);
+      labelEl.textContent = /context invalidated/i.test(msg)
+        ? "Reload tab"
+        : "Failed";
+      btn.title = msg;
       resetLabelTimer = window.setTimeout(() => {
         setButtonState(btn, labelEl, "idle");
-      }, 2600);
+      }, 3200);
     } else {
       labelEl.textContent = "Download";
       btn.title = "Download video with DropDock";
@@ -412,7 +420,7 @@
     btn.addEventListener("click", (e) => {
       stopPlayerHijack(e);
       if (sending) return;
-      const target = resolveVideoTarget(activeVideo);
+      const target = resolveVideoTarget(activeVideo) ?? activeTarget;
       if (!target) {
         setButtonState(btn, labelEl, "error", "No downloadable video URL found");
         return;
@@ -484,9 +492,13 @@
     );
   }
 
-  function positionForVideo(video: HTMLVideoElement) {
+  function positionForVideo(
+    video: HTMLVideoElement,
+    resolvedTarget?: { url: string; title: string | null } | null,
+  ) {
     if (!video.isConnected) {
       activeVideo = null;
+      activeTarget = null;
       hideImmediately();
       return;
     }
@@ -497,6 +509,9 @@
     }
     const { host, btn } = ensureFloatingButton();
     activeVideo = video;
+    if (resolvedTarget) {
+      activeTarget = resolvedTarget;
+    }
     cancelHide();
     host.style.display = "block";
     const btnWidth = btn.offsetWidth || 98;
@@ -544,8 +559,9 @@
     const hit = findVideoAtPoint(x, y);
     if (hit) {
       // Only show button when we can actually resolve a video URL (avoids broken button on blank home feed)
-      if (resolveVideoTarget(hit)) {
-        positionForVideo(hit);
+      const resolved = resolveVideoTarget(hit);
+      if (resolved) {
+        positionForVideo(hit, resolved);
       } else {
         scheduleHide(250);
       }
@@ -620,10 +636,12 @@
   // Reset state cleanly across YouTube SPA navigations
   document.addEventListener("yt-navigate-finish", () => {
     activeVideo = null;
+    activeTarget = null;
     hideImmediately();
   });
   window.addEventListener("popstate", () => {
     activeVideo = null;
+    activeTarget = null;
     hideImmediately();
   });
 })();
