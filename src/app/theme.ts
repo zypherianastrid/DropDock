@@ -42,7 +42,8 @@ export type AccentColor =
   | "amethyst"
   | "slate"
   | "espresso"
-  | "bronze";
+  | "bronze"
+  | "steel";
 
 export interface AccentOption {
   id: AccentColor;
@@ -94,6 +95,7 @@ export const ACCENT_OPTIONS: readonly AccentOption[] = [
   { id: "slate", swatchLight: "#334155", containerLight: "#2c3849", onPrimaryLight: "#ffffff", swatchDark: "#94a3b8", containerDark: "#a7b4c5", onPrimaryDark: "#111216" },
   { id: "espresso", swatchLight: "#4e342e", containerLight: "#432d28", onPrimaryLight: "#ffffff", swatchDark: "#c9a296", containerDark: "#d3b3a9", onPrimaryDark: "#111216" },
   { id: "bronze", swatchLight: "#6b4c35", containerLight: "#5c412e", onPrimaryLight: "#ffffff", swatchDark: "#d4ae8e", containerDark: "#dcbda2", onPrimaryDark: "#111216" },
+  { id: "steel", swatchLight: "#365975", containerLight: "#2e4c64", onPrimaryLight: "#ffffff", swatchDark: "#84b3d6", containerDark: "#9cc2de", onPrimaryDark: "#111216" },
 ] as const;
 
 const ACCENT_MAP = new Map<AccentColor, AccentOption>(

@@ -9,7 +9,7 @@ export function DropDockMark(props: SVGProps<SVGSVGElement>) {
       aria-label="DropDock"
       {...props}
     >
-      <g className="fill-light-on-surface dark:fill-dark-on-surface">
+      <g fill="var(--dd-primary)">
         <path d="M 35 10 H 20 A 10 10 0 0 0 10 20 V 47 H 22 V 24 A 2 2 0 0 1 24 22 H 35 Z" />
         <path d="M 56.5 10.5 A 40 40 0 0 1 89.9 47 H 77.8 A 28 28 0 0 0 56.5 22.8 Z" />
         <path d="M 10 53 V 80 A 10 10 0 0 0 20 90 H 50 A 40 40 0 0 0 89.9 53 H 77.8 A 28 28 0 0 1 50 78 H 24 A 2 2 0 0 1 22 76 V 53 Z" />
@@ -18,7 +18,7 @@ export function DropDockMark(props: SVGProps<SVGSVGElement>) {
       <path
         d="M 34.5 41.5 L 46 53 L 57.5 41.5"
         fill="none"
-        className="stroke-light-on-surface dark:stroke-dark-on-surface"
+        stroke="var(--dd-primary)"
         strokeWidth="10"
         strokeLinecap="round"
         strokeLinejoin="round"

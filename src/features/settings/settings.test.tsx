@@ -258,4 +258,44 @@ describe("Settings & Rules (6-Tab Configuration)", () => {
     });
     expect(container.querySelector(".pb-12")).toBeNull();
   });
+
+  it("renders 40 accent options with unique object-matched colored icons and syncs DropDockMark fill/stroke to --dd-primary", async () => {
+    const { hook } = memoryLocation({ path: "/settings", record: true });
+    render(<App locationHook={hook} />);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+    });
+
+    const accentGroup = screen.getByRole("group", { name: "Accent color" });
+    const accentButtons = accentGroup.querySelectorAll("button");
+    expect(accentButtons.length).toBe(40);
+    const iconPaths = new Set<string>();
+    for (const btn of accentButtons) {
+      const iconSvg = btn.querySelector("svg");
+      expect(iconSvg).toBeTruthy();
+      expect(iconSvg?.getAttribute("aria-label")).not.toBe("DropDock");
+      expect(iconSvg?.style.color).toBeTruthy();
+      iconPaths.add(iconSvg?.innerHTML ?? "");
+    }
+    expect(iconPaths.size).toBe(40);
+
+    const steelBtn = screen.getByRole("button", { name: "Steel" });
+    fireEvent.click(steelBtn);
+    await waitFor(() => {
+      expect(document.documentElement.dataset.accent).toBe("steel");
+      expect(
+        document.documentElement.style.getPropertyValue("--dd-primary"),
+      ).toBe("#365975");
+    });
+
+    const logoSvgs = document.querySelectorAll('svg[aria-label="DropDock"]');
+    expect(logoSvgs.length).toBeGreaterThanOrEqual(2);
+    for (const logo of logoSvgs) {
+      const g = logo.querySelector("g");
+      expect(g?.getAttribute("fill")).toBe("var(--dd-primary)");
+      for (const path of logo.querySelectorAll(":scope > path")) {
+        expect(path.getAttribute("stroke")).toBe("var(--dd-primary)");
+      }
+    }
+  });
 });

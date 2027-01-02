@@ -226,7 +226,8 @@
         "amethyst": "Amethyst",
         "slate": "Slate",
         "espresso": "Espresso",
-        "bronze": "Bronze"
+        "bronze": "Bronze",
+        "steel": "Steel"
       },
       "language": "Language",
       "languageDesc": "Application display language",

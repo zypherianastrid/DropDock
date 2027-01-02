@@ -14,7 +14,7 @@
 
 ### Stack Teknologi Utama
 
-[![Rilis](https://img.shields.io/badge/Rilis-v1.5.5-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Rilis](https://img.shields.io/badge/Rilis-v1.5.6-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -347,6 +347,14 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 
 ---
 
+### 25. Sinkronisasi Warna Logo DropDock & 40 Ikon Objek Accent Color (`v1.5.6`)
+
+- **Logo DropDock Mengikuti Accent Color:** Memperbarui `DropDockMark` di `src/ui/Logo.tsx` sehingga bingkai luar, panah bawah, dan tray seluruhnya memakai `var(--dd-primary)` di title bar, mini window, kartu Tentang Aplikasi, dan state kosong/error. Kotak badge logo di kartu Tentang Aplikasi juga memakai `bg-dd-accent-soft border-dd-accent-border`.
+- **Accent Color ke-40 (`Steel` / `Baja`):** Menambahkan palet WCAG AA baru (`#365975` di Light / `#84b3d6` di Dark) di `src/app/theme.ts` serta file lokalisasi sehingga grid di Pengaturan menjadi simetris **5 × 8**.
+- **40 Ikon Objek Unik pada Accent Color:** Menambahkan `src/features/settings/accentIcons.ts` yang memetakan setiap accent color ke ikon `material-symbols` yang sesuai objeknya dan berwarna sesuai aksen (mis. `Forest` → pepohonan, `Pine` → pohon cemara, `Sky` → awan, `Emerald` → berlian, `Gold` → mahkota, `Espresso` → kopi, `Steel` → perkakas), dengan ikon kiri tetap tampil saat terpilih disertai centang halus di sisi kanan.
+
+---
+
 ## Arsitektur & Stack Teknologi
 
 | Lapisan | Teknologi & Tugas |
@@ -361,7 +369,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 ## Instalasi & Mulai Cepat
 
 ### Pengguna (Windows 10/11 x64)
-1. Unduh **`DropDock_1.5.5_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Unduh **`DropDock_1.5.6_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Jalankan installer NSIS (otomatis mendaftarkan entri Native Messaging host lokal).
 3. Buka **DropDock**, masuk ke **Pengaturan -> Ekstensi** untuk menghubungkan Chrome, Edge, atau Firefox.
 

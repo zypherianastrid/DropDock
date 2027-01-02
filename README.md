@@ -14,7 +14,7 @@
 
 ### Built With Core Stack
 
-[![Release](https://img.shields.io/badge/Release-v1.5.5-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.5.6-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -407,6 +407,14 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
+### 25. Accent-Synced DropDock Mark & 40 Object-Icon Accent Palettes (`v1.5.6`)
+
+- **Accent-Synced DropDock Logo:** Updated `DropDockMark` in `src/ui/Logo.tsx` so the outer frame, downward chevron, and dock tray all use `var(--dd-primary)` across the title bar, mini window, About Application card, and empty/error states. Tinted the About Application logo badge with `bg-dd-accent-soft border-dd-accent-border`.
+- **40th Accent Color (`Steel` / `Baja`):** Added a balanced WCAG AA palette (`#365975` light / `#84b3d6` dark) to `src/app/theme.ts` and locales, completing a symmetric **5 × 8** grid in Settings.
+- **40 Unique Object-Matched Accent Icons:** Added `src/features/settings/accentIcons.ts` mapping each of the 40 accents to its own matching `material-symbols` icon tinted in that accent color (e.g., `Forest` → trees, `Pine` → conifer tree, `Sky` → cloud, `Emerald` → diamond, `Gold` → crown, `Espresso` → coffee cup, `Steel` → tool), keeping the left icon visible on the selected swatch with a subtle check mark on the right.
+
+---
+
 ## Architecture & Technology Stack
 
 | Layer | Technologies & Responsibility |
@@ -421,7 +429,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.5.5_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.5.6_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 

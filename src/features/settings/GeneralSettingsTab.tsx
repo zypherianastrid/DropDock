@@ -39,6 +39,7 @@ import {
   Select,
   Switch,
 } from "../../ui";
+import { ACCENT_ICONS } from "./accentIcons";
 import { SettingsRow } from "./SettingsRow";
 
 export interface GeneralSettingsTabProps {
@@ -244,9 +245,8 @@ export function GeneralSettingsTab({
                 const isSelected = accent === opt.id;
                 const swatch =
                   resolved === "dark" ? opt.swatchDark : opt.swatchLight;
-                const checkColor =
-                  resolved === "dark" ? opt.onPrimaryDark : opt.onPrimaryLight;
                 const label = t(`settings.appearance.accents.${opt.id}`);
+                const AccentIcon = ACCENT_ICONS[opt.id];
                 return (
                   <Button
                     key={opt.id}
@@ -255,27 +255,27 @@ export function GeneralSettingsTab({
                     aria-label={label}
                     aria-pressed={isSelected}
                     onPress={() => setAccent(opt.id as AccentColor)}
-                    className={`h-8 w-full justify-start px-2.5 gap-2 rounded-lg border transition-colors min-w-0 ${
+                    className={`h-8 w-full justify-start px-2 gap-2 rounded-lg border transition-colors min-w-0 ${
                       isSelected
-                        ? "border-dd-primary bg-dd-surface-container text-dd-text"
+                        ? "border-dd-primary bg-dd-accent-soft text-dd-text"
                         : "border-dd-border bg-dd-surface text-dd-text-secondary hover:border-dd-outline"
                     }`}
                   >
-                    <span
+                    <AccentIcon
                       aria-hidden="true"
-                      className="w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: swatch }}
-                    >
-                      {isSelected ? (
-                        <IconCheck
-                          className="w-2.5 h-2.5"
-                          style={{ color: checkColor }}
-                        />
-                      ) : null}
-                    </span>
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: swatch }}
+                    />
                     <span className="font-label text-label-sm truncate">
                       {label}
                     </span>
+                    {isSelected ? (
+                      <IconCheck
+                        aria-hidden="true"
+                        className="w-3.5 h-3.5 shrink-0 ml-auto"
+                        style={{ color: swatch }}
+                      />
+                    ) : null}
                   </Button>
                 );
               })}
@@ -533,7 +533,7 @@ export function GeneralSettingsTab({
       >
         <div className="flex flex-col gap-gutter-md">
           <div className="flex items-center gap-gutter-md">
-            <div className="w-12 h-12 rounded-lg bg-dd-surface-container border border-dd-border flex items-center justify-center shrink-0">
+            <div className="w-12 h-12 rounded-lg bg-dd-accent-soft border border-dd-accent-border flex items-center justify-center shrink-0">
               <DropDockMark className="w-7 h-7" />
             </div>
             <div className="flex flex-col gap-0.5 min-w-0">
