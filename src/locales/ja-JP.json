@@ -1,0 +1,95 @@
+{
+  "app": { "name": "DropDock" },
+  "sidebar": {
+    "personalDownloads": "個人ダウンロード",
+    "librarySection": "ライブラリ",
+    "categoriesSection": "カテゴリ",
+    "allDownloads": "すべてのダウンロード",
+    "active": "実行中",
+    "paused": "一時停止",
+    "completed": "完了",
+    "scheduled": "予約済み",
+    "detailFiles": "ファイル詳細",
+    "linkGrabber": "リンク取得",
+    "documents": "ドキュメント",
+    "media": "動画",
+    "applications": "アプリ",
+    "compressed": "圧縮ファイル",
+    "others": "その他",
+    "speedAndStorage": "速度と容量",
+    "downloadSpeed": "速度: {{speed}}",
+    "storageAvailable": "空き容量: {{available}}",
+    "settingsAndRules": "設定"
+  },
+  "search": {
+    "placeholderDownloads": "ダウンロードを検索",
+    "placeholderSettings": "設定を検索",
+    "ariaLabel": "検索"
+  },
+  "nav": {
+    "allDownloads": "すべてのダウンロード",
+    "active": "実行中",
+    "paused": "一時停止",
+    "completed": "完了",
+    "scheduled": "予約済み",
+    "detailFiles": "ファイル詳細",
+    "linkGrabber": "リンク取得",
+    "documents": "ドキュメント",
+    "video": "動画",
+    "applications": "アプリ",
+    "compressed": "圧縮ファイル",
+    "others": "その他"
+  },
+  "topbar": {
+    "searchDownloads": "ダウンロードを検索",
+    "searchSettings": "設定を検索",
+    "newUrl": "新規 URL"
+  },
+  "downloads": {
+    "status": {
+      "queued": "待機中",
+      "probing": "解析中",
+      "downloading": "ダウンロード中",
+      "paused": "一時停止",
+      "failed": "失敗",
+      "finalizing": "完了処理中",
+      "verifying": "検証中",
+      "completed": "完了",
+      "scheduled": "予約済み"
+    },
+    "menu": {
+      "open": "開く",
+      "openFolder": "フォルダを開く",
+      "copyUrl": "URL をコピー",
+      "pause": "一時停止",
+      "resume": "再開",
+      "convertMedia": "形式を変換",
+      "shrinkMedia": "サイズを圧縮",
+      "properties": "プロパティ",
+      "delete": "削除"
+    }
+  },
+  "settings": {
+    "title": "設定",
+    "tabs": {
+      "general": "一般",
+      "speed": "速度と接続",
+      "routing": "保存先ルール",
+      "schedule": "スケジュール",
+      "advanced": "詳細",
+      "extensions": "拡張機能",
+      "mcpCli": "MCP と CLI"
+    },
+    "appearance": {
+      "title": "外観と表示",
+      "theme": "テーマ",
+      "themeLight": "ライト",
+      "themeDark": "ダーク",
+      "themeSystem": "システム",
+      "accent": "アクセントカラー",
+      "language": "言語",
+      "virtualizedList": "仮想スクロール一覧",
+      "virtualizedListDesc": "ページ分割なしで数千件の項目を滑らかに表示"
+    }
+  }
+}

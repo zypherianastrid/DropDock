@@ -34,7 +34,6 @@
     "storageAvailable": "Penyimpanan: {{available}} tersedia",
     "storageChecking": "Penyimpanan: memeriksa…",
     "storageUnavailable": "Penyimpanan: tidak tersedia di pratinjau browser",
-    "uiGallery": "Galeri UI",
     "settingsAndRules": "Pengaturan"
   },
   "search": {
@@ -53,8 +52,10 @@
     "exportHistory": "Ekspor Riwayat",
     "exportCsv": "Ekspor CSV (.csv)",
     "exportJson": "Ekspor JSON (.json)",
+    "exportTxt": "Ekspor URL (.txt)",
     "exportedCsvToast": "Riwayat selesai diekspor sebagai CSV",
     "exportedJsonToast": "Riwayat selesai diekspor sebagai JSON",
+    "exportedTxtToast": "{{count}} URL diekspor ke .txt",
     "openFolder": "Buka Folder {{name}}",
     "openDownloadsFolder": "Buka Folder Unduhan",
     "scheduleUrl": "Jadwalkan URL",
@@ -175,7 +176,8 @@
       "routing": "Rute File & Aturan",
       "schedule": "Jadwal",
       "advanced": "Lanjutan",
-      "extensions": "Ekstensi"
+      "extensions": "Ekstensi",
+      "mcp": "MCP & CLI"
     },
     "appearance": {
       "title": "Tampilan & Antarmuka",
@@ -232,7 +234,11 @@
       "language": "Bahasa",
       "languageDesc": "Bahasa tampilan aplikasi",
       "langEn": "English (Default)",
-      "langId": "Bahasa Indonesia"
+      "langId": "Bahasa Indonesia",
+      "virtualizedList": "Daftar unduhan tervirtualisasi",
+      "virtualizedListDesc": "Tampilkan ribuan unduhan dalam satu daftar gulir tanpa pagination",
+      "softwareRendering": "Rendering perangkat lunak",
+      "softwareRenderingDesc": "Nonaktifkan akselerasi GPU jika jendela tampil kosong atau berkedip (berlaku setelah restart)"
     },
     "behavior": {
       "title": "Perilaku Aplikasi & Notifikasi",
@@ -505,7 +511,29 @@
       "openFirefoxPackage": "Paket Firefox (.xpi)",
       "repairIntegration": "Daftarkan Ulang",
       "repairedToast": "Integrasi browser dan host native berhasil didaftarkan",
-      "extensionManualHint": "Jika Chrome/Edge belum menampilkan prompt ekstensi otomatis (belum terbit di Web Store), buka chrome://extensions lalu aktifkan Mode Developer dan Muat yang belum dibuka dari folder berikut: {{path}}"
+      "extensionManualHint": "Jika Chrome/Edge belum menampilkan prompt ekstensi otomatis (belum terbit di Web Store), buka chrome://extensions lalu aktifkan Mode Developer dan Muat yang belum dibuka dari folder berikut: {{path}}",
+      "mediaToolsTitle": "Media dan SponsorBlock",
+      "mediaToolsSubtitle": "Penghapusan segmen SponsorBlock, penyematan chapter, serta alat konversi dan kompresi FFmpeg",
+      "sponsorblockTitle": "Hapus segmen sponsor",
+      "sponsorblockDesc": "Teruskan kategori SponsorBlock ke yt-dlp untuk melewati sponsor dan promosi",
+      "embedChaptersTitle": "Sematkan chapter video",
+      "embedChaptersDesc": "Tulis penanda chapter sumber ke file MP4 dan MKV lewat FFmpeg",
+      "hfTitle": "Model Hugging Face",
+      "hfSubtitle": "Cari varian kuantisasi GGUF, gunakan token akses gated, atau ganti host mirror",
+      "hfMirrorLabel": "URL dasar mirror",
+      "hfMirrorDesc": "Default https://huggingface.co (mendukung https://hf-mirror.com)",
+      "hfTokenLabel": "Token akses",
+      "hfTokenDesc": "Token Bearer yang hanya dipakai saat membuka atau mengunduh repositori gated",
+      "lmStudioLabel": "Folder model LM Studio",
+      "lmStudioDescFound": "Direktori model lokal terdeteksi untuk penyimpanan GGUF langsung",
+      "lmStudioDescMissing": "Jalur folder default belum dibuat di disk",
+      "hfSearchPlaceholder": "Cari model (misal Qwen3 GGUF)",
+      "hfSearchAction": "Cari model",
+      "hfInspectAction": "Lihat file",
+      "hfQueueAction": "Antrekan",
+      "hfQueuedToast": "{{file}} ditambahkan ke antrian unduhan",
+      "hfGatedBadge": "Gated",
+      "hfDownloadsMeta": "{{downloads}} unduhan · {{likes}} suka"
     },
     "updates": {
       "title": "Pembaruan Aplikasi",
@@ -529,6 +557,40 @@
       "engineValue": "Rust · Tokio · Tauri 2 · React 19",
       "storageLabel": "Basis Data & Integritas",
       "storageValue": "SQLite WAL · SHA-256 · NTFS MOTW"
+    },
+    "mcp": {
+      "accessTitle": "Akses Agen AI & MCP",
+      "accessDesc": "Izinkan klien MCP dan skrip lokal mengelola unduhan melalui dropdock-cli.",
+      "enableTitle": "Izinkan agen AI dan CLI (MCP)",
+      "enableDesc": "Nonaktif secara default. Saat mati, semua panggilan tool MCP ditolak dengan petunjuk untuk mengaktifkan opsi ini.",
+      "cliStatusTitle": "Status CLI pendamping",
+      "cliStatusLoading": "Memeriksa binary dropdock-cli lokal...",
+      "cliStatusDesc": "v{{version}} · Database: {{dbPath}}",
+      "stateEnabled": "Aktif",
+      "stateDisabled": "Nonaktif",
+      "cliReady": "CLI siap",
+      "cliMissing": "CLI belum ditemukan",
+      "toolsTitle": "Tool MCP yang tersedia",
+      "configTitle": "Konfigurasi klien",
+      "configDesc": "Salin path atau blok konfigurasi ke Claude Desktop, Cursor, VS Code, atau Claude Code.",
+      "cliPathLabel": "Path executable CLI",
+      "jsonConfigLabel": "Konfigurasi JSON MCP",
+      "claudeCodeLabel": "Perintah Claude Code",
+      "copiedToast": "{{label}} disalin",
+      "commandsTitle": "Referensi baris perintah",
+      "commandsDesc": "Jalankan dropdock-cli langsung dari PowerShell, Command Prompt, atau skrip.",
+      "cmds": {
+        "download": "Unduh URL secara lokal atau kirim ke --rpc",
+        "list": "Tampilkan daftar unduhan dari DB lokal atau --rpc",
+        "pause": "Jeda unduhan berdasarkan ID",
+        "resume": "Lanjutkan unduhan yang dijeda atau gagal",
+        "serve": "Jalankan server headless RPC, WebSocket, dan remote",
+        "mcp": "Jalankan server MCP stdio untuk klien AI",
+        "discover": "Cari perangkat DropDock di jaringan LAN",
+        "pair": "Pasangkan perangkat DropDock menggunakan kode",
+        "send": "Kirim URL ke perangkat yang sudah dipasangkan",
+        "handover": "Kirim file dengan verifikasi SHA-256"
+      }
     },
     "extensions": {
       "installerTitle": "Tambahkan Ekstensi Browser",
@@ -576,9 +638,16 @@
       "cliMcpLabel": "CLI Khusus & MCP Server",
       "cliMcpDesc": "Jalankan unduhan headless, lanjutkan unduhan, atau hubungkan asisten AI via stdio MCP.",
       "devicesLabel": "Pairing, Discovery & Handover Perangkat",
-      "devicesDesc": "Buat kode pairing 6-digit atau temukan perangkat DropDock di LAN untuk kirim URL dan handover file SHA-256.",
+      "devicesDesc": "Buat kode pairing 6-digit atau temukan perangkat DropDock dan LocalSend v2 di LAN untuk kirim URL dan handover file SHA-256",
       "pairCodeBtn": "Buat Kode Pairing",
       "discoverBtn": "Cari Perangkat LAN",
+      "discoverLocalSendBtn": "Cari LocalSend",
+      "localSendFoundToast": "Ditemukan {{count}} perangkat LocalSend v2 di LAN",
+      "webhooksLabel": "Webhook & OpenAPI 3.1",
+      "webhooksDesc": "Kirim event HMAC-SHA256 saat unduhan selesai",
+      "webhookUrlPlaceholder": "https://example.com/webhook",
+      "webhookSecretPlaceholder": "Rahasia HMAC (opsional)",
+      "openApiHint": "Skema OpenAPI: /api/v1/openapi.json",
       "copyPathAction": "Salin Path",
       "pathCopiedToast": "Path ekstensi disalin ke clipboard"
     },
@@ -677,6 +746,23 @@
       "normal": "Normal",
       "low": "Rendah"
     },
+    "queues": {
+      "label": "Antrian",
+      "all": "Semua Antrian",
+      "newQueue": "Antrian Baru",
+      "dialogTitle": "Buat antrian bernama",
+      "dialogDesc": "Kelompokkan unduhan dengan batas konkurensi dan batas kecepatan opsional sendiri.",
+      "nameLabel": "Nama antrian",
+      "namePlaceholder": "Antrian ISO Mirror",
+      "concurrentLabel": "Maks unduhan bersamaan (1-32)",
+      "speedLimitLabel": "Batas kecepatan KB/s (opsional)",
+      "saveQueue": "Simpan antrian",
+      "nameRequired": "Nama antrian wajib diisi",
+      "speedInvalid": "Batas kecepatan harus berupa angka positif",
+      "createdToast": "Antrian {{name}} dibuat",
+      "deletedToast": "Antrian {{name}} dihapus",
+      "deleteAria": "Hapus antrian {{name}}"
+    },
     "failedSection": {
       "title": "Gagal",
       "badge": "{{count}} gagal",
@@ -713,6 +799,8 @@
       "refreshAddress": "Perbarui Alamat",
       "verifyChecksum": "Verifikasi Checksum",
       "verifyArchive": "Verifikasi Arsip ZIP",
+      "convertMedia": "Konversi media",
+      "shrinkMedia": "Perkecil ukuran",
       "delete": "Hapus…",
       "removeFromList": "Hapus dari daftar",
       "properties": "Properti",
@@ -745,6 +833,17 @@
       "newUrlPlaceholder": "https://example.com/fresh-link/file.zip",
       "newUrlInvalid": "Masukkan URL unduhan http:// atau https:// yang valid",
       "updateAndResume": "Perbarui & Lanjutkan",
+      "convertTitle": "Konversi media",
+      "convertDesc": "Konversi atau remux file media ini memakai FFmpeg",
+      "convertFormatLabel": "Format tujuan",
+      "runConvert": "Konversi",
+      "shrinkTitle": "Perkecil ukuran",
+      "shrinkDesc": "Kompres video ini agar muat dalam target ukuran MB lewat FFmpeg",
+      "targetMbLabel": "Target ukuran file",
+      "targetMbError": "Masukkan target ukuran minimal 0,5 MB",
+      "runShrink": "Kompres",
+      "processingNow": "Memproses…",
+      "toolDoneBadge": "Hasil siap",
       "cancel": "Batal"
     },
     "toasts": {
@@ -766,7 +865,8 @@
       "checksumComputed": "Digest {{algorithm}} dihitung",
       "checksumMismatch": "Ketidakcocokan checksum terdeteksi",
       "archiveVerified": "Arsip terverifikasi ({{entries}} entri)",
-      "archiveInvalid": "Verifikasi arsip gagal"
+      "archiveInvalid": "Verifikasi arsip gagal",
+      "mediaToolDone": "Hasil disimpan ({{size}})"
     },
     "detail": {
       "pauseTransfer": "Jeda Transfer",

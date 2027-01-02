@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -19,8 +19,9 @@ use tracing::{info, warn};
 
 use crate::db::DbHandle;
 use crate::devices::{
-    DeviceRegistry, discover_lan_devices, handover_file_to_device, save_received_handover,
-    send_url_to_device, spawn_discovery_responder,
+    DeviceRegistry, LocalSendPrepareUploadRequest, build_localsend_info, discover_lan_devices,
+    handover_file_to_device, save_received_handover, send_url_to_device,
+    spawn_discovery_responder,
 };
 use crate::manager::{DownloadManager, EnqueueDownloadInput};
 use crate::mcp::{McpRequest, handle_mcp_request};
@@ -153,6 +154,15 @@ async fn api_health(State(state): State<RemoteState>) -> Response {
             "port": state.port,
         }),
     )
+}
+
+async fn api_openapi_spec(State(state): State<RemoteState>) -> Response {
+    let spec = crate::openapi::build_openapi_spec(
+        env!("CARGO_PKG_VERSION"),
+        state.port,
+        state.use_https,
+    );
+    json_response(StatusCode::OK, spec)
 }
 
 async fn api_list_downloads(State(state): State<RemoteState>, headers: HeaderMap) -> Response {
@@ -415,6 +425,69 @@ async fn api_handover_receive(
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalSendUploadQuery {
+    session_id: String,
+    file_id: String,
+    token: String,
+}
+
+async fn api_localsend_info(State(state): State<RemoteState>) -> Response {
+    let fingerprint = format!("dropdock-{}", state.device_name.to_ascii_lowercase());
+    let info = build_localsend_info(&state.device_name, state.port, state.use_https, &fingerprint);
+    json_response(
+        StatusCode::OK,
+        serde_json::to_value(info).unwrap_or(Value::Null),
+    )
+}
+
+async fn api_localsend_prepare_upload(State(state): State<RemoteState>, body: Bytes) -> Response {
+    let Ok(req) = serde_json::from_slice::<LocalSendPrepareUploadRequest>(&body) else {
+        return json_response(StatusCode::BAD_REQUEST, json!({ "error": "Invalid LocalSend request" }));
+    };
+    if req.files.is_empty() {
+        return json_response(StatusCode::BAD_REQUEST, json!({ "error": "No files supplied" }));
+    }
+    let resp = state
+        .devices
+        .register_localsend_session(req.info.alias, &req.files)
+        .await;
+    json_response(
+        StatusCode::OK,
+        serde_json::to_value(resp).unwrap_or(Value::Null),
+    )
+}
+
+async fn api_localsend_upload(
+    State(state): State<RemoteState>,
+    Query(q): Query<LocalSendUploadQuery>,
+    body: Bytes,
+) -> Response {
+    let Some((sender_alias, filename, expected_sha)) = state
+        .devices
+        .consume_localsend_upload_token(&q.session_id, &q.file_id, &q.token)
+        .await
+    else {
+        return json_response(StatusCode::FORBIDDEN, json!({ "error": "Invalid LocalSend token" }));
+    };
+    match save_received_handover(
+        &state.handover_dir,
+        &filename,
+        expected_sha.as_deref(),
+        &sender_alias,
+        &body,
+    )
+    .await
+    {
+        Ok(rec) => {
+            state.devices.record_handover(rec).await;
+            StatusCode::OK.into_response()
+        }
+        Err(e) => json_response(StatusCode::BAD_REQUEST, json!({ "error": e.to_string() })),
+    }
+}
+
 async fn remote_mobile_ui(State(state): State<RemoteState>) -> Html<String> {
     Html(format!(
         r#"<!doctype html>
@@ -504,6 +577,7 @@ fn build_router(state: RemoteState) -> Router {
         .route("/", get(remote_mobile_ui))
         .route("/remote", get(remote_mobile_ui))
         .route("/api/health", get(api_health))
+        .route("/api/v1/openapi.json", get(api_openapi_spec))
         .route("/api/downloads", get(api_list_downloads).post(api_add_download))
         .route("/api/downloads/{id}/pause", post(api_pause_download))
         .route("/api/downloads/{id}/resume", post(api_resume_download))
@@ -515,6 +589,9 @@ fn build_router(state: RemoteState) -> Router {
         .route("/api/devices/receive-url", post(api_add_download))
         .route("/api/handover/send", post(api_handover_send))
         .route("/api/handover/receive", post(api_handover_receive))
+        .route("/api/localsend/v2/info", get(api_localsend_info))
+        .route("/api/localsend/v2/prepare-upload", post(api_localsend_prepare_upload))
+        .route("/api/localsend/v2/upload", post(api_localsend_upload))
         .route("/jsonrpc", post(api_jsonrpc))
         .route("/mcp", post(api_mcp))
         .with_state(state)
@@ -796,5 +873,83 @@ mod tests {
             .await
             .expect("json");
         assert!(rpc_res["result"]["version"].as_str().unwrap_or("").contains("dropdock"));
+
+        let openapi: Value = client
+            .get(format!("http://127.0.0.1:{}/api/v1/openapi.json", status.port))
+            .send()
+            .await
+            .expect("openapi")
+            .json()
+            .await
+            .expect("openapi json");
+        assert_eq!(openapi["openapi"], "3.1.0");
+        assert!(openapi["paths"]["/api/downloads"].is_object());
+    }
+
+    #[tokio::test]
+    async fn remote_server_supports_localsend_v2_roundtrip() {
+        let tmp = TempDir::new().expect("tempdir");
+        let handover_dir = tmp.path().join("handovers");
+        let (db, _) = DbHandle::open(DbConfig {
+            db_path: tmp.path().join("ls.sqlite"),
+            default_downloads_dir: tmp.path().to_path_buf(),
+            default_cache_dir: tmp.path().join("cache"),
+        })
+        .expect("open db");
+        let manager = Arc::new(DownloadManager::new(
+            db.clone(),
+            tokio::runtime::Handle::current(),
+        ));
+        let devices = Arc::new(DeviceRegistry::new());
+        let status = start_remote_server(
+            manager,
+            db,
+            devices.clone(),
+            RemoteServerConfig {
+                bind_addr: "127.0.0.1".to_owned(),
+                port: 0,
+                ws_port: Some(0),
+                auth_token: Some("tok123".to_owned()),
+                use_https: false,
+                pkcs12_path: None,
+                pkcs12_password: None,
+                device_name: "DropDockPC".to_owned(),
+                handover_dir: handover_dir.clone(),
+            },
+        )
+        .await
+        .expect("start remote server");
+
+        let client = Client::new();
+        let info_val: Value = client
+            .get(format!("http://127.0.0.1:{}/api/localsend/v2/info", status.port))
+            .send()
+            .await
+            .expect("info")
+            .json()
+            .await
+            .expect("info json");
+        assert_eq!(info_val["alias"], "DropDockPC");
+        assert_eq!(info_val["version"], "2.1");
+
+        let src_file = tmp.path().join("hello-ls.txt");
+        std::fs::write(&src_file, b"hello localsend v2").expect("write src");
+        let peer = crate::devices::DiscoveredDevice {
+            name: "DropDockPC".to_owned(),
+            host: "127.0.0.1".to_owned(),
+            port: status.port,
+            use_https: false,
+            version: "localsend/2.1".to_owned(),
+            platform: "desktop".to_owned(),
+        };
+        let sent = crate::devices::send_file_via_localsend(&client, &peer, "Phone", &src_file)
+            .await
+            .expect("send via localsend");
+        assert_eq!(sent.filename, "hello-ls.txt");
+        assert_eq!(
+            std::fs::read(handover_dir.join("hello-ls.txt")).expect("received file"),
+            b"hello localsend v2"
+        );
+        assert_eq!(devices.list_handovers().await.len(), 1);
     }
 }

@@ -10,10 +10,10 @@ import {
   Button,
   EmptyState,
   IconAdd,
-  IconApps,
   IconDescriptionOutline,
   IconFolderOpenOutline,
   IconFolderZipOutline,
+  IconInstallDesktopOutline,
   IconMoreHoriz,
   IconMovieOutline,
   IconSearch,
@@ -48,7 +48,7 @@ function renderCategoryEmptyIcon(category: CategorySlug, hasSearch: boolean) {
   ) : category === "media" ? (
     <IconMovieOutline aria-hidden="true" className={iconClass} />
   ) : category === "applications" ? (
-    <IconApps aria-hidden="true" className={iconClass} />
+    <IconInstallDesktopOutline aria-hidden="true" className={iconClass} />
   ) : category === "compressed" ? (
     <IconFolderZipOutline aria-hidden="true" className={iconClass} />
   ) : (

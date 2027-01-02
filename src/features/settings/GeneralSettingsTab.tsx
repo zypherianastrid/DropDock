@@ -34,6 +34,7 @@ import {
   IconPowerSettingsNew,
   IconSpeedOutline,
   IconSyncOutline,
+  IconTableChartOutline,
   IconVolumeUpOutline,
   SegmentedControl,
   Select,
@@ -302,8 +303,44 @@ export function GeneralSettingsTab({
                   label: t("settings.appearance.langId"),
                   icon: <FlagIdIcon />,
                 },
+                { id: "es-ES", label: "Español (ES)" },
+                { id: "de-DE", label: "Deutsch (DE)" },
+                { id: "fr-FR", label: "Français (FR)" },
+                { id: "pt-BR", label: "Português (BR)" },
+                { id: "ru-RU", label: "Русский (RU)" },
+                { id: "ja-JP", label: "日本語 (JA)" },
+                { id: "zh-CN", label: "简体中文 (ZH)" },
+                { id: "ar-SA", label: "العربية (AR / RTL)" },
               ]}
               className="w-56"
+            />
+          </SettingsRow>
+
+          <SettingsRow
+            icon={<IconTableChartOutline className="w-4 h-4" />}
+            title={t("settings.appearance.virtualizedList")}
+            description={t("settings.appearance.virtualizedListDesc")}
+          >
+            <Switch
+              aria-label={t("settings.appearance.virtualizedList")}
+              isSelected={Boolean(settings.virtualizedDownloadsList)}
+              onChange={(virtualizedDownloadsList) =>
+                onPatch({ virtualizedDownloadsList })
+              }
+            />
+          </SettingsRow>
+
+          <SettingsRow
+            icon={<IconSpeedOutline className="w-4 h-4" />}
+            title={t("settings.appearance.softwareRendering")}
+            description={t("settings.appearance.softwareRenderingDesc")}
+          >
+            <Switch
+              aria-label={t("settings.appearance.softwareRendering")}
+              isSelected={settings.softwareRendering}
+              onChange={(softwareRendering) =>
+                onPatch({ softwareRendering })
+              }
             />
           </SettingsRow>
         </div>

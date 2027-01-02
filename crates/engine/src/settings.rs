@@ -233,6 +233,38 @@ pub struct AppSettings {
     pub torrent_pause_on_metered: bool,
     pub debrid_provider: DebridProvider,
     pub debrid_api_key: Option<String>,
+
+    // AI Agents & CLI (MCP)
+    #[serde(default)]
+    pub mcp_enabled: bool,
+
+    // Rendering stability fallback
+    #[serde(default)]
+    pub software_rendering: bool,
+
+    // AI Models (Hugging Face) & Media Enhancements
+    #[serde(default)]
+    pub huggingface_token: Option<String>,
+    #[serde(default = "default_hf_mirror")]
+    pub huggingface_mirror: String,
+    #[serde(default)]
+    pub media_sponsorblock_enabled: bool,
+    #[serde(default = "default_true")]
+    pub media_embed_chapters: bool,
+
+    // Webhooks & Virtualized UI
+    #[serde(default)]
+    pub webhook_enabled: bool,
+    #[serde(default)]
+    pub webhook_url: String,
+    #[serde(default)]
+    pub webhook_secret: Option<String>,
+    #[serde(default)]
+    pub virtualized_downloads_list: bool,
+}
+
+fn default_hf_mirror() -> String {
+    "https://huggingface.co".to_owned()
 }
 
 impl Default for AppSettings {
@@ -295,6 +327,16 @@ impl Default for AppSettings {
             torrent_pause_on_metered: true,
             debrid_provider: DebridProvider::None,
             debrid_api_key: None,
+            mcp_enabled: false,
+            software_rendering: false,
+            huggingface_token: None,
+            huggingface_mirror: default_hf_mirror(),
+            media_sponsorblock_enabled: false,
+            media_embed_chapters: true,
+            webhook_enabled: false,
+            webhook_url: String::new(),
+            webhook_secret: None,
+            virtualized_downloads_list: false,
         }
     }
 }
@@ -331,7 +373,10 @@ impl AppSettings {
                 "activeLibraryId cannot be empty".to_owned(),
             ));
         }
-        if self.language != "en-US" && self.language != "id-ID" {
+        const SUPPORTED_LOCALES: &[&str] = &[
+            "en-US", "id-ID", "es-ES", "de-DE", "fr-FR", "pt-BR", "ru-RU", "ja-JP", "zh-CN", "ar-SA",
+        ];
+        if !SUPPORTED_LOCALES.contains(&self.language.as_str()) {
             return Err(EngineError::InvalidInput(format!(
                 "unsupported language '{}'",
                 self.language
@@ -510,7 +555,7 @@ mod tests {
         ));
 
         let bad_lang = AppSettings {
-            language: "fr-FR".to_owned(),
+            language: "xx-YY".to_owned(),
             ..Default::default()
         };
         assert!(matches!(

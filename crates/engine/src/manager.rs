@@ -4,10 +4,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
 use chrono::{Local, Utc};
 use futures_util::StreamExt;
-use reqwest::header::{IF_RANGE, RANGE};
+use reqwest::header::RANGE;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -17,9 +16,10 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use crate::db::{DbHandle, ProgressBatchUpdate, SegmentProgressUpdate};
+use crate::db::{DbHandle, ProgressBatchUpdate};
 use crate::error::EngineError;
 use crate::filename::{deduplicate_path, sanitize_windows_filename, to_windows_long_path};
+use crate::host_limits::HostLimits;
 use crate::integrity::{
     ArchiveVerifyReport, ChecksumAlgorithm, ChecksumReport, verify_file_checksum,
     verify_zip_archive,
@@ -35,13 +35,14 @@ use crate::power::{
     PowerCountdownState, execute_system_power_action, is_microphone_in_use, is_on_battery_power,
 };
 use crate::probe::{
-    ProbeMetadata, RequestHeaders, TransferFailure, apply_request_headers, build_http_client,
-    build_http_client_with_proxy, classify_http_status, classify_http_status_with_body,
-    classify_reqwest_error, probe_download_url, resolve_effective_proxy,
+    ProbeMetadata, RequestHeaders, build_http_client, build_http_client_with_proxy,
+    probe_download_url, resolve_effective_proxy,
 };
 use crate::routing::resolve_routing_target;
 use crate::scheduler::is_scheduled_download_due;
-use crate::segment::{SegmentProgressWindow, plan_initial_segments, steal_segment_range};
+use crate::checkpoint::{build_final_segment_records, build_segment_progress_updates};
+use crate::segment::{SegmentProgressWindow, plan_initial_segments};
+use crate::worker::{WorkerContext, worker_loop};
 use crate::settings::{AppSettings, ProxyOverride, QueueCompletionAction, match_site_rule};
 use crate::storage::{storage_stats, trash_or_delete_file};
 use crate::torrent::{
@@ -142,6 +143,7 @@ struct ManagerInner {
     runtime: tokio::runtime::Handle,
     speed_limiter: SpeedLimitCoordinator,
     http_client: AsyncMutex<Option<(CachedProxyKey, Client)>>,
+    host_limits: HostLimits,
     active: AsyncMutex<HashMap<String, ActiveTransfer>>,
     torrent: TorrentCoordinator,
     reconcile_lock: AsyncMutex<()>,
@@ -200,6 +202,7 @@ impl DownloadManager {
                 runtime: runtime.clone(),
                 speed_limiter: SpeedLimitCoordinator::new(initial_limit),
                 http_client: AsyncMutex::new(None),
+                host_limits: HostLimits::default(),
                 active: AsyncMutex::new(HashMap::new()),
                 torrent: TorrentCoordinator::new(torrent_config),
                 reconcile_lock: AsyncMutex::new(()),
@@ -239,6 +242,11 @@ impl DownloadManager {
         if let Ok(mut guard) = self.inner.on_close_app.lock() {
             *guard = Some(cb);
         }
+    }
+
+    /// Returns the learned concurrent-connection cap for `url`, if one is currently active.
+    pub fn host_connection_limit_for(&self, url: &str) -> Option<u8> {
+        self.inner.host_limits.get(url)
     }
 
     /// Overrides reported free disk space (for deterministic disk-full integration testing).
@@ -418,10 +426,27 @@ impl DownloadManager {
                             "Windows Defender flagged a potential threat in this download"
                                 .to_owned(),
                         );
-                        let _ = self.inner.db.upsert_download(done_item);
+                        let _ = self.inner.db.upsert_download(done_item.clone());
                     } else if let Some(err_msg) = post.extract_error {
                         done_item.error_message = Some(err_msg);
-                        let _ = self.inner.db.upsert_download(done_item);
+                        let _ = self.inner.db.upsert_download(done_item.clone());
+                    }
+                    if settings.webhook_enabled && !settings.webhook_url.trim().is_empty() {
+                        let url = settings.webhook_url.clone();
+                        let secret = settings.webhook_secret.clone();
+                        let payload = crate::webhooks::WebhookPayload::from_download(
+                            crate::webhooks::WebhookEvent::DownloadCompleted,
+                            &done_item,
+                        );
+                        tokio::spawn(async move {
+                            let _ = crate::webhooks::dispatch_webhook(
+                                &reqwest::Client::new(),
+                                &url,
+                                secret.as_deref(),
+                                &payload,
+                            )
+                            .await;
+                        });
                     }
                 }
             }
@@ -2458,6 +2483,57 @@ impl DownloadManager {
                 .or_insert_with(|| cookie.trim().to_owned());
         }
 
+        // Native Rust HLS (.m3u8) & DASH (.mpd) transfer (parallel segments + AES-128-CBC)
+        if crate::streaming::is_native_stream_url(&item.url) {
+            self.sync_destination_from_db(&mut item);
+            item.status = DownloadStatus::Downloading;
+            item.error_message = None;
+            item.updated_at = Utc::now().timestamp_millis();
+            let _ = self.inner.db.upsert_download(item.clone());
+            self.notify_snapshot();
+            let out_path = PathBuf::from(&item.save_path);
+            let db_prog = self.inner.db.clone();
+            let mgr_prog = self.clone();
+            let mut item_prog = item.clone();
+            let stream_res = crate::streaming::download_native_stream(
+                &item.id,
+                &client,
+                &item.url,
+                &req_headers,
+                &out_path,
+                connection_budget,
+                Some(&self.inner.speed_limiter),
+                &cancel,
+                |bytes, _done, _total| {
+                    item_prog.downloaded_bytes = bytes;
+                    item_prog.updated_at = Utc::now().timestamp_millis();
+                    let _ = db_prog.upsert_download(item_prog.clone());
+                    mgr_prog.notify_snapshot();
+                },
+            ).await;
+            match stream_res {
+                Ok(report) => {
+                    item.downloaded_bytes = report.bytes_written;
+                    item.total_bytes = Some(report.bytes_written);
+                    item.status = DownloadStatus::Completed;
+                    item.speed_bytes_per_sec = 0;
+                    item.completed_at = Some(Utc::now().timestamp_millis());
+                    item.updated_at = Utc::now().timestamp_millis();
+                    let _ = self.inner.db.upsert_download(item.clone());
+                    let _ = self.inner.db.flush();
+                    self.notify_snapshot_force();
+                }
+                Err(err) => {
+                    if cancel.is_cancelled() {
+                        self.pause_transfer_state(&mut item, None);
+                    } else {
+                        self.fail_transfer(&mut item, err.to_string());
+                    }
+                }
+            }
+            return;
+        }
+
         // Transition to Probing
         self.sync_destination_from_db(&mut item);
         item.status = DownloadStatus::Probing;
@@ -2730,8 +2806,21 @@ impl DownloadManager {
         let worker_count = if !item.resumable || item.total_bytes.is_none() {
             1
         } else {
-            usize::from(item.max_connections.min(connection_budget).max(1))
-                .min(segments.len().max(1))
+            let requested = item.max_connections.min(connection_budget).max(1);
+            let host_capped = self
+                .inner
+                .host_limits
+                .effective_limit(&probe.final_url, requested);
+            if host_capped < requested {
+                debug!(
+                    download_id = %item.id,
+                    url = %probe.final_url,
+                    requested,
+                    host_capped,
+                    "Applying learned per-host connection cap"
+                );
+            }
+            usize::from(host_capped).min(segments.len().max(1))
         };
 
         let db_ticker = self.inner.db.clone();
@@ -2769,30 +2858,7 @@ impl DownloadManager {
                 let seg_updates = {
                     let guard = windows_ticker.lock().await;
                     let speed_map = speeds_ticker.lock().ok();
-                    guard
-                        .iter()
-                        .map(|w| {
-                            let s = speed_map
-                                .as_ref()
-                                .and_then(|m| m.get(&w.segment_index).copied())
-                                .unwrap_or(0);
-                            let status = if w.completed {
-                                SegmentStatus::Completed
-                            } else if w.active {
-                                SegmentStatus::Active
-                            } else {
-                                SegmentStatus::Pending
-                            };
-                            SegmentProgressUpdate {
-                                segment_index: w.segment_index,
-                                start_byte: w.start_byte,
-                                end_byte: w.end_byte,
-                                downloaded_bytes: w.current_offset.saturating_sub(w.start_byte),
-                                speed_bytes_per_sec: if w.active { s } else { 0 },
-                                status,
-                            }
-                        })
-                        .collect::<Vec<_>>()
+                    build_segment_progress_updates(&guard, speed_map.as_deref())
                 };
 
                 let _ = db_ticker.flush_progress_batch_async(vec![ProgressBatchUpdate {
@@ -2812,6 +2878,7 @@ impl DownloadManager {
             }
         }
 
+        let had_concurrency_cap = Arc::new(AtomicBool::new(false));
         let worker_ctx = Arc::new(WorkerContext {
             download_id: item.id.clone(),
             client: client.clone(),
@@ -2834,6 +2901,8 @@ impl DownloadManager {
             live_workers: Arc::new(AtomicUsize::new(worker_count.max(1))),
             connected_workers: Arc::new(AtomicUsize::new(0)),
             any_worker_connected: Arc::new(AtomicBool::new(false)),
+            host_limits: self.inner.host_limits.clone(),
+            had_concurrency_cap: had_concurrency_cap.clone(),
             expected_binary_ext: crate::probe::expected_binary_extension(
                 &item.url,
                 (item.filename != "pending_download").then_some(item.filename.as_str()),
@@ -2855,26 +2924,7 @@ impl DownloadManager {
         let _ = progress_task.await;
 
         let final_windows = shared_windows.lock().await;
-        let updated_segments: Vec<SegmentItem> = final_windows
-            .iter()
-            .map(|w| SegmentItem {
-                id: 0,
-                download_id: item.id.clone(),
-                segment_index: w.segment_index,
-                start_byte: w.start_byte,
-                end_byte: w.end_byte,
-                downloaded_bytes: w.current_offset.saturating_sub(w.start_byte),
-                status: if w.completed {
-                    SegmentStatus::Completed
-                } else if cancel.is_cancelled() {
-                    SegmentStatus::Paused
-                } else {
-                    SegmentStatus::Failed
-                },
-                speed_bytes_per_sec: 0,
-                error_message: None,
-            })
-            .collect();
+        let updated_segments = build_final_segment_records(&item.id, &final_windows, cancel.is_cancelled());
         drop(final_windows);
 
         let _ = self.inner.db.upsert_segments(&item.id, updated_segments);
@@ -2913,6 +2963,11 @@ impl DownloadManager {
             return PhaseOutcome::Failed(msg);
         }
 
+        if !had_concurrency_cap.load(Ordering::Acquire) {
+            self.inner
+                .host_limits
+                .record_clean_completion(&probe.final_url, worker_count);
+        }
         PhaseOutcome::Completed
     }
 
@@ -3021,7 +3076,27 @@ impl DownloadManager {
         }
 
         let post_summary = if let Ok(post_settings) = self.inner.db.get_settings() {
-            execute_post_download_actions(Path::new(&item.save_path), &post_settings).await
+            let summary = execute_post_download_actions(Path::new(&item.save_path), &post_settings).await;
+            if post_settings.webhook_enabled && !post_settings.webhook_url.trim().is_empty() {
+                let url = post_settings.webhook_url.clone();
+                let secret = post_settings.webhook_secret.clone();
+                let mut snap = item.clone();
+                snap.status = DownloadStatus::Completed;
+                let payload = crate::webhooks::WebhookPayload::from_download(
+                    crate::webhooks::WebhookEvent::DownloadCompleted,
+                    &snap,
+                );
+                tokio::spawn(async move {
+                    let _ = crate::webhooks::dispatch_webhook(
+                        &reqwest::Client::new(),
+                        &url,
+                        secret.as_deref(),
+                        &payload,
+                    )
+                    .await;
+                });
+            }
+            summary
         } else {
             Default::default()
         };
@@ -3119,591 +3194,6 @@ fn probe_webpage_warning_for_item(item: &DownloadItem, probe: &ProbeMetadata) ->
     )
 }
 
-struct WorkerContext {
-    download_id: String,
-    client: Client,
-    url: String,
-    sources: Vec<String>,
-    headers: RequestHeaders,
-    etag: Option<String>,
-    last_modified: Option<String>,
-    resumable: bool,
-    known_total: Option<u64>,
-    writer: crate::writer::PositionalWriter,
-    speed_limiter: SpeedLimitCoordinator,
-    windows: Arc<AsyncMutex<Vec<SegmentProgressWindow>>>,
-    total_written: Arc<AtomicU64>,
-    restart_flag: Arc<AtomicBool>,
-    fatal_error: Arc<AsyncMutex<Option<String>>>,
-    cancel: CancellationToken,
-    seg_speeds: Arc<Mutex<HashMap<u32, u64>>>,
-    progress_notify: Arc<Notify>,
-    live_workers: Arc<AtomicUsize>,
-    connected_workers: Arc<AtomicUsize>,
-    any_worker_connected: Arc<AtomicBool>,
-    expected_binary_ext: Option<String>,
-}
-
-struct ConnectedWorkerGuard {
-    counter: Arc<AtomicUsize>,
-}
-
-impl Drop for ConnectedWorkerGuard {
-    fn drop(&mut self) {
-        self.counter.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-/// Atomically retires an excess worker while guaranteeing at least one worker remains alive.
-fn try_retire_excess_worker(live_workers: &AtomicUsize) -> bool {
-    let mut current = live_workers.load(Ordering::Acquire);
-    while current > 1 {
-        match live_workers.compare_exchange_weak(
-            current,
-            current - 1,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        ) {
-            Ok(_) => return true,
-            Err(observed) => current = observed,
-        }
-    }
-    false
-}
-
-async fn claim_next_window(
-    windows: &AsyncMutex<Vec<SegmentProgressWindow>>,
-) -> Option<SegmentProgressWindow> {
-    let mut guard = windows.lock().await;
-    if let Some(pending) = guard
-        .iter_mut()
-        .find(|w| !w.active && !w.completed && (w.end_byte == 0 || w.current_offset <= w.end_byte))
-    {
-        pending.active = true;
-        return Some(pending.clone());
-    }
-
-    if let Some(stolen) = steal_segment_range(&mut guard) {
-        return Some(stolen);
-    }
-    None
-}
-
-async fn worker_loop(ctx: Arc<WorkerContext>) {
-    let mut sole_worker_limit_retries: u8 = 0;
-
-    loop {
-        if ctx.cancel.is_cancelled() || ctx.restart_flag.load(Ordering::Acquire) {
-            let _ = try_retire_excess_worker(&ctx.live_workers);
-            break;
-        }
-
-        let Some(win) = claim_next_window(&ctx.windows).await else {
-            let _ = try_retire_excess_worker(&ctx.live_workers);
-            break;
-        };
-        ctx.progress_notify.notify_one();
-        let seg_idx = win.segment_index;
-
-        let result = download_single_segment(ctx.clone(), seg_idx).await;
-        match result {
-            Ok(()) => {
-                sole_worker_limit_retries = 0;
-                let mut guard = ctx.windows.lock().await;
-                if let Some(entry) = guard.iter_mut().find(|w| w.segment_index == seg_idx) {
-                    entry.active = false;
-                    entry.completed = true;
-                }
-                drop(guard);
-                if let Ok(mut map) = ctx.seg_speeds.lock() {
-                    map.remove(&seg_idx);
-                }
-                ctx.progress_notify.notify_one();
-            }
-            Err(TransferFailure::Cancelled) => {
-                let mut guard = ctx.windows.lock().await;
-                if let Some(entry) = guard.iter_mut().find(|w| w.segment_index == seg_idx) {
-                    entry.active = false;
-                }
-                drop(guard);
-                if let Ok(mut map) = ctx.seg_speeds.lock() {
-                    map.remove(&seg_idx);
-                }
-                ctx.progress_notify.notify_one();
-                let _ = try_retire_excess_worker(&ctx.live_workers);
-                break;
-            }
-            Err(TransferFailure::ConcurrencyLimited {
-                retry_after,
-                message,
-            }) => {
-                {
-                    let mut guard = ctx.windows.lock().await;
-                    if let Some(entry) = guard.iter_mut().find(|w| w.segment_index == seg_idx) {
-                        entry.active = false;
-                    }
-                }
-                if let Ok(mut map) = ctx.seg_speeds.lock() {
-                    map.remove(&seg_idx);
-                }
-                ctx.progress_notify.notify_one();
-
-                if try_retire_excess_worker(&ctx.live_workers) {
-                    debug!(
-                        download_id = %ctx.download_id,
-                        segment = seg_idx,
-                        remaining_workers = ctx.live_workers.load(Ordering::Acquire),
-                        reason = %message,
-                        "Retiring excess worker after server concurrent-connection cap"
-                    );
-                    break;
-                }
-
-                sole_worker_limit_retries = sole_worker_limit_retries.saturating_add(1);
-                if sole_worker_limit_retries <= 5 {
-                    let wait = retry_after.unwrap_or(Duration::from_millis(
-                        500 * u64::from(sole_worker_limit_retries),
-                    ));
-                    tokio::select! {
-                        _ = ctx.cancel.cancelled() => break,
-                        _ = tokio::time::sleep(wait) => {}
-                    }
-                    continue;
-                }
-
-                {
-                    let mut guard = ctx.fatal_error.lock().await;
-                    if guard.is_none() {
-                        *guard = Some(EngineError::Io(message).to_string());
-                    }
-                }
-                ctx.cancel.cancel();
-                break;
-            }
-            Err(TransferFailure::RestartFromZero(_)) => {
-                ctx.restart_flag.store(true, Ordering::Release);
-                ctx.cancel.cancel();
-                break;
-            }
-            Err(err) => {
-                let msg = err.into_engine_error().to_string();
-                {
-                    let mut guard = ctx.fatal_error.lock().await;
-                    if guard.is_none() {
-                        *guard = Some(msg);
-                    }
-                }
-                ctx.cancel.cancel();
-                break;
-            }
-        }
-    }
-}
-
-async fn attempt_segment_once(
-    ctx: Arc<WorkerContext>,
-    seg_idx: u32,
-) -> Result<(), TransferFailure> {
-    let source_count = ctx.sources.len().max(1);
-    let start_idx = (seg_idx as usize) % source_count;
-    let mut last_err: Option<TransferFailure> = None;
-
-    for offset in 0..source_count {
-        let source_url = ctx
-            .sources
-            .get((start_idx + offset) % source_count)
-            .unwrap_or(&ctx.url);
-        let res = if crate::ftp::is_ftp_url(source_url) {
-            attempt_ftp_segment_once(ctx.clone(), seg_idx, source_url).await
-        } else {
-            attempt_http_segment_once(ctx.clone(), seg_idx, source_url).await
-        };
-        match res {
-            Ok(()) => return Ok(()),
-            Err(TransferFailure::Cancelled) => return Err(TransferFailure::Cancelled),
-            Err(TransferFailure::RestartFromZero(msg)) => {
-                return Err(TransferFailure::RestartFromZero(msg));
-            }
-            Err(err) if offset + 1 < source_count => {
-                last_err = Some(err);
-                continue;
-            }
-            Err(err) => return Err(err),
-        }
-    }
-
-    Err(last_err.unwrap_or_else(|| TransferFailure::Fatal(EngineError::Io("no download sources available".to_owned()))))
-}
-
-async fn attempt_ftp_segment_once(
-    ctx: Arc<WorkerContext>,
-    seg_idx: u32,
-    source_url: &str,
-) -> Result<(), TransferFailure> {
-    let (start_byte, current_offset, end_byte) = {
-        let guard = ctx.windows.lock().await;
-        let Some(live) = guard.iter().find(|w| w.segment_index == seg_idx) else {
-            return Ok(());
-        };
-        (live.start_byte, live.current_offset, live.end_byte)
-    };
-    if ctx.known_total.is_some() && end_byte > 0 && current_offset > end_byte {
-        return Ok(());
-    }
-    if ctx.cancel.is_cancelled() {
-        return Err(TransferFailure::Cancelled);
-    }
-
-    let writer = Arc::new(ctx.writer.clone());
-    let limiter = Arc::new(ctx.speed_limiter.clone());
-    let end_opt = if ctx.resumable && end_byte > 0 {
-        Some(end_byte)
-    } else {
-        None
-    };
-
-    let mut prev_downloaded = 0_u64;
-    let windows_ref = ctx.windows.clone();
-    let total_ref = ctx.total_written.clone();
-    let seg_speeds_ref = ctx.seg_speeds.clone();
-    let mut last_tick = Instant::now();
-    let mut bytes_since_tick = 0_u64;
-
-    let _written = crate::ftp::download_ftp_range(
-        &ctx.download_id,
-        source_url,
-        current_offset,
-        end_opt,
-        writer,
-        limiter,
-        ctx.cancel.clone(),
-        |cum_bytes| {
-            let delta = cum_bytes.saturating_sub(prev_downloaded);
-            prev_downloaded = cum_bytes;
-            if delta > 0 {
-                total_ref.fetch_add(delta, Ordering::Relaxed);
-                bytes_since_tick += delta;
-                if let Ok(mut guard) = windows_ref.try_lock()
-                    && let Some(win) = guard.iter_mut().find(|w| w.segment_index == seg_idx)
-                {
-                    win.current_offset = current_offset + cum_bytes;
-                }
-                let elapsed = last_tick.elapsed().as_secs_f64();
-                if elapsed >= 0.25 {
-                    let speed = (bytes_since_tick as f64 / elapsed) as u64;
-                    if let Ok(mut map) = seg_speeds_ref.lock() {
-                        map.insert(seg_idx, speed);
-                    }
-                    last_tick = Instant::now();
-                    bytes_since_tick = 0;
-                }
-            }
-        },
-    )
-    .await?;
-
-    let mut guard = ctx.windows.lock().await;
-    if let Some(win) = guard.iter_mut().find(|w| w.segment_index == seg_idx) {
-        win.current_offset = current_offset + prev_downloaded;
-        win.completed = true;
-    }
-    if let Ok(mut map) = ctx.seg_speeds.lock() {
-        map.insert(seg_idx, 0);
-    }
-    let _ = start_byte;
-    Ok(())
-}
-
-async fn attempt_http_segment_once(
-    ctx: Arc<WorkerContext>,
-    seg_idx: u32,
-    source_url: &str,
-) -> Result<(), TransferFailure> {
-    let (start_byte, mut current_offset, mut end_byte) = {
-        let guard = ctx.windows.lock().await;
-        let Some(live) = guard.iter().find(|w| w.segment_index == seg_idx) else {
-            return Ok(());
-        };
-        (live.start_byte, live.current_offset, live.end_byte)
-    };
-
-    if ctx.known_total.is_some() && end_byte > 0 && current_offset > end_byte {
-        return Ok(());
-    }
-    if ctx.cancel.is_cancelled() {
-        return Err(TransferFailure::Cancelled);
-    }
-
-    let mut req = apply_request_headers(ctx.client.get(source_url), &ctx.headers);
-    if ctx.resumable && end_byte > 0 {
-        req = req.header(RANGE, format!("bytes={current_offset}-{end_byte}"));
-        if current_offset > start_byte
-            && let Some(validator) = ctx.etag.as_deref().or(ctx.last_modified.as_deref())
-        {
-            req = req.header(IF_RANGE, validator);
-        }
-    }
-
-    let resp = tokio::select! {
-        _ = ctx.cancel.cancelled() => return Err(TransferFailure::Cancelled),
-        res = req.send() => res.map_err(|err| classify_reqwest_error(&err))?,
-    };
-
-    let status = resp.status();
-    if status == StatusCode::RANGE_NOT_SATISFIABLE {
-        if let Some(total) = ctx.known_total
-            && current_offset >= total
-        {
-            return Ok(());
-        }
-        return Err(TransferFailure::RestartFromZero(
-            "HTTP 416 Range Not Satisfiable on segment".to_owned(),
-        ));
-    }
-
-    if status == StatusCode::OK && current_offset > 0 {
-        return Err(TransferFailure::RestartFromZero(
-            "Server returned 200 OK instead of 206 Partial Content on resume".to_owned(),
-        ));
-    }
-
-    if status == StatusCode::OK && ctx.resumable && start_byte > 0 {
-        return Err(TransferFailure::RestartFromZero(
-            "Server ignored Range header for non-zero offset".to_owned(),
-        ));
-    }
-
-    if !(status == StatusCode::PARTIAL_CONTENT || status == StatusCode::OK) {
-        if status == StatusCode::FORBIDDEN
-            || status == StatusCode::TOO_MANY_REQUESTS
-            || status == StatusCode::SERVICE_UNAVAILABLE
-        {
-            let headers = resp.headers().clone();
-            let mut resp = resp;
-            let body_snippet = resp
-                .chunk()
-                .await
-                .ok()
-                .flatten()
-                .map(|b| String::from_utf8_lossy(&b[..b.len().min(1024)]).into_owned());
-            let has_active_peers = ctx.connected_workers.load(Ordering::Acquire) > 0
-                || ctx.any_worker_connected.load(Ordering::Acquire);
-            return Err(classify_http_status_with_body(
-                status,
-                &headers,
-                body_snippet.as_deref(),
-                has_active_peers,
-            ));
-        }
-        return Err(classify_http_status(status, resp.headers()));
-    }
-
-    ctx.any_worker_connected.store(true, Ordering::Release);
-    ctx.connected_workers.fetch_add(1, Ordering::AcqRel);
-    let _connected_guard = ConnectedWorkerGuard {
-        counter: ctx.connected_workers.clone(),
-    };
-
-    let bounded = status == StatusCode::PARTIAL_CONTENT && end_byte > 0;
-    let mut stream = resp.bytes_stream();
-    let mut last_tick = Instant::now();
-    let mut bytes_since_tick: u64 = 0;
-
-    loop {
-        let next_chunk = tokio::select! {
-            _ = ctx.cancel.cancelled() => return Err(TransferFailure::Cancelled),
-            chunk = stream.next() => chunk,
-        };
-
-        let Some(chunk_res) = next_chunk else {
-            break;
-        };
-
-        let mut chunk: Bytes = chunk_res.map_err(|err| classify_reqwest_error(&err))?;
-        if chunk.is_empty() {
-            continue;
-        }
-
-        // Universal runtime guard: abort immediately if the server unexpectedly sends an HTML
-        // login/challenge/error page at offset 0 for a binary/archive file (even mislabeled as
-        // application/octet-stream).
-        if current_offset == 0
-            && start_byte == 0
-            && let Some(ref ext) = ctx.expected_binary_ext
-            && ctx.known_total.is_none_or(|t| t < 256 * 1024)
-            && crate::probe::looks_like_html_body(&chunk)
-        {
-            return Err(TransferFailure::Fatal(EngineError::Io(format!(
-                "Server returned an HTML webpage instead of a .{ext} file; browser cookies, login, or an active session token may be required"
-            ))));
-        }
-
-        let effective_end = {
-            let guard = ctx.windows.lock().await;
-            guard
-                .iter()
-                .find(|w| w.segment_index == seg_idx)
-                .map_or(end_byte, |w| w.end_byte)
-        };
-        end_byte = effective_end;
-
-        if bounded && effective_end > 0 {
-            if current_offset > effective_end {
-                break;
-            }
-            let allowed = usize::try_from(effective_end - current_offset + 1).unwrap_or(usize::MAX);
-            if chunk.len() > allowed {
-                chunk = chunk.slice(..allowed);
-            }
-        }
-
-        if !ctx
-            .speed_limiter
-            .acquire_for(&ctx.download_id, chunk.len(), &ctx.cancel)
-            .await
-        {
-            return Err(TransferFailure::Cancelled);
-        }
-
-        let len = chunk.len() as u64;
-        ctx.writer
-            .write_at(current_offset, chunk)
-            .await
-            .map_err(TransferFailure::Fatal)?;
-
-        current_offset += len;
-        bytes_since_tick += len;
-        ctx.total_written.fetch_add(len, Ordering::Relaxed);
-
-        {
-            let mut guard = ctx.windows.lock().await;
-            if let Some(live) = guard.iter_mut().find(|w| w.segment_index == seg_idx) {
-                live.current_offset = current_offset;
-            }
-        }
-
-        let elapsed = last_tick.elapsed();
-        if elapsed >= Duration::from_millis(250) {
-            let speed = (bytes_since_tick as f64 / elapsed.as_secs_f64()) as u64;
-            if let Ok(mut map) = ctx.seg_speeds.lock() {
-                map.insert(seg_idx, speed);
-            }
-            bytes_since_tick = 0;
-            last_tick = Instant::now();
-        }
-
-        if bounded && effective_end > 0 && current_offset > effective_end {
-            break;
-        }
-    }
-
-    if bounded && end_byte > 0 && current_offset <= end_byte {
-        return Err(TransferFailure::Retryable {
-            retry_after: None,
-            message: format!(
-                "segment {seg_idx} ended prematurely at {current_offset} (expected {end_byte})"
-            ),
-        });
-    }
-
-    Ok(())
-}
-
-const MAX_CONSECUTIVE_NO_PROGRESS_RETRIES: u32 = 5;
-const MAX_PROGRESS_RECONNECTS_PER_SEGMENT: u32 = 256;
-
-fn retry_delay_for_no_progress(attempt: u32, seg_idx: u32) -> Duration {
-    let exp = attempt.saturating_sub(1).min(7);
-    let base_ms = 150_u64.saturating_mul(1_u64 << exp).min(12_000);
-    let jitter_ms = (u64::from(seg_idx).wrapping_mul(37) + u64::from(attempt).wrapping_mul(53)) % 180;
-    Duration::from_millis((base_ms + jitter_ms).min(12_000))
-}
-
-async fn segment_current_offset(ctx: &WorkerContext, seg_idx: u32) -> u64 {
-    let guard = ctx.windows.lock().await;
-    guard
-        .iter()
-        .find(|w| w.segment_index == seg_idx)
-        .map_or(0, |w| w.current_offset)
-}
-
-async fn download_single_segment(
-    ctx: Arc<WorkerContext>,
-    seg_idx: u32,
-) -> Result<(), TransferFailure> {
-    let mut consecutive_no_progress: u32 = 0;
-    let mut progress_reconnects: u32 = 0;
-
-    loop {
-        if ctx.cancel.is_cancelled() {
-            return Err(TransferFailure::Cancelled);
-        }
-
-        let offset_before = segment_current_offset(&ctx, seg_idx).await;
-        match attempt_segment_once(ctx.clone(), seg_idx).await {
-            Ok(()) => return Ok(()),
-            Err(TransferFailure::Retryable {
-                retry_after,
-                message,
-            }) => {
-                let offset_after = segment_current_offset(&ctx, seg_idx).await;
-                let wait = if offset_after > offset_before {
-                    // Server/proxy dropped the stream after delivering real bytes (e.g. per-connection
-                    // cap or transient EOF). Reset consecutive failures and resume from offset_after.
-                    progress_reconnects = progress_reconnects.saturating_add(1);
-                    if progress_reconnects > MAX_PROGRESS_RECONNECTS_PER_SEGMENT {
-                        return Err(TransferFailure::Retryable {
-                            retry_after,
-                            message,
-                        });
-                    }
-                    consecutive_no_progress = 0;
-                    debug!(
-                        download_id = %ctx.download_id,
-                        segment = seg_idx,
-                        bytes_gained = offset_after - offset_before,
-                        offset = offset_after,
-                        reconnect = progress_reconnects,
-                        reason = %message,
-                        "Segment stream dropped after progress; resuming from current offset"
-                    );
-                    retry_after.unwrap_or_else(|| {
-                        let jitter_ms = (u64::from(seg_idx).wrapping_mul(29)
-                            + u64::from(progress_reconnects).wrapping_mul(17))
-                            % 150;
-                        Duration::from_millis(120 + jitter_ms)
-                    })
-                } else {
-                    consecutive_no_progress = consecutive_no_progress.saturating_add(1);
-                    if consecutive_no_progress > MAX_CONSECUTIVE_NO_PROGRESS_RETRIES {
-                        return Err(TransferFailure::Retryable {
-                            retry_after,
-                            message,
-                        });
-                    }
-                    debug!(
-                        download_id = %ctx.download_id,
-                        segment = seg_idx,
-                        attempt = consecutive_no_progress,
-                        offset = offset_after,
-                        reason = %message,
-                        "Retrying segment after transient failure"
-                    );
-                    retry_after.unwrap_or_else(|| {
-                        retry_delay_for_no_progress(consecutive_no_progress, seg_idx)
-                    })
-                };
-
-                tokio::select! {
-                    _ = ctx.cancel.cancelled() => return Err(TransferFailure::Cancelled),
-                    _ = tokio::time::sleep(wait) => {}
-                }
-            }
-            Err(err) => return Err(err),
-        }
-    }
-}
-
 fn extract_request_headers(item: &DownloadItem) -> RequestHeaders {
     let stored: StoredHeadersPayload = serde_json::from_str(&item.headers_json).unwrap_or_default();
     RequestHeaders {
@@ -3735,6 +3225,7 @@ fn compute_file_sha256(path: &Path) -> Result<String, EngineError> {
 mod tests {
     use super::*;
     use crate::db::DbConfig;
+    use crate::probe::apply_request_headers;
     use tempfile::TempDir;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4321,6 +3812,9 @@ mod tests {
                 cookies_from_browser: None,
                 cookies_header: None,
                 start_paused: false,
+                sponsorblock_remove: None,
+                sponsorblock_mark: None,
+                embed_chapters: None,
             })
             .await
             .expect("start_media_download should enqueue");
@@ -4520,6 +4014,217 @@ mod tests {
             drops.load(Ordering::Relaxed) >= 7,
             "expected >= 7 forced truncations, saw {}",
             drops.load(Ordering::Relaxed)
+        );
+
+        srv.abort();
+        manager.inner.shutdown_supervisor.cancel();
+        db.shutdown().expect("shutdown");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn learns_host_limit_and_rejects_mislabeled_206_limit_body_without_corruption() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let total_size = 2 * 1024 * 1024_usize; // 2 MiB
+        let payload: Vec<u8> = (0..total_size)
+            .map(|i| ((i.wrapping_mul(31).wrapping_add(17)) & 0xFF) as u8)
+            .collect();
+        let expected_hash = hex::encode(Sha256::digest(&payload));
+        let payload_arc = Arc::new(payload);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let active_reqs = Arc::new(AtomicUsize::new(0));
+        let poisoned_sent = Arc::new(AtomicUsize::new(0));
+        let max_seen_on_second = Arc::new(AtomicUsize::new(0));
+        let phase = Arc::new(AtomicUsize::new(1));
+
+        let srv_payload = payload_arc.clone();
+        let srv_active = active_reqs.clone();
+        let srv_poisoned = poisoned_sent.clone();
+        let srv_max_second = max_seen_on_second.clone();
+        let srv_phase = phase.clone();
+
+        let srv = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let data = srv_payload.clone();
+                let active = srv_active.clone();
+                let poisoned = srv_poisoned.clone();
+                let max_second = srv_max_second.clone();
+                let ph = srv_phase.clone();
+                tokio::spawn(async move {
+                    let mut req_buf = vec![0u8; 4096];
+                    let n = match sock.read(&mut req_buf).await {
+                        Ok(n) if n > 0 => n,
+                        _ => return,
+                    };
+                    let req = String::from_utf8_lossy(&req_buf[..n]);
+                    let is_head = req.starts_with("HEAD ");
+                    let range = req.lines().find_map(|line| {
+                        let lower = line.to_ascii_lowercase();
+                        lower.strip_prefix("range: bytes=").map(|v| {
+                            let (a, b) = v.trim().split_once('-').unwrap_or(("0", ""));
+                            (a.parse::<usize>().unwrap_or(0), b.parse::<usize>().ok())
+                        })
+                    });
+
+                    if is_head {
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                            data.len()
+                        );
+                        let _ = sock.write_all(hdr.as_bytes()).await;
+                        return;
+                    }
+
+                    let cur = active.fetch_add(1, Ordering::AcqRel) + 1;
+                    if ph.load(Ordering::Acquire) == 2 {
+                        max_second.fetch_max(cur, Ordering::AcqRel);
+                    }
+
+                    if let Some((start, end_opt)) = range {
+                        let end = end_opt.unwrap_or(data.len() - 1).min(data.len() - 1);
+                        if cur > 1 && ph.load(Ordering::Acquire) == 1 && poisoned.load(Ordering::Acquire) == 0 {
+                            poisoned.fetch_add(1, Ordering::AcqRel);
+                            let body = b"too many connections, please retry later";
+                            let hdr = format!(
+                                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                data.len(),
+                                body.len()
+                            );
+                            let _ = sock.write_all(hdr.as_bytes()).await;
+                            let _ = sock.write_all(body).await;
+                            active.fetch_sub(1, Ordering::AcqRel);
+                            return;
+                        }
+                        if cur > 1 && ph.load(Ordering::Acquire) == 1 {
+                            tokio::time::sleep(Duration::from_millis(80)).await;
+                        }
+                        let slice = &data[start..=end];
+                        let hdr = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            data.len(),
+                            slice.len()
+                        );
+                        let _ = sock.write_all(hdr.as_bytes()).await;
+                        if cur == 1 && ph.load(Ordering::Acquire) == 1 {
+                            tokio::time::sleep(Duration::from_millis(450)).await;
+                        }
+                        let _ = sock.write_all(slice).await;
+                    } else {
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                            data.len()
+                        );
+                        let _ = sock.write_all(hdr.as_bytes()).await;
+                        let _ = sock.write_all(&data).await;
+                    }
+                    active.fetch_sub(1, Ordering::AcqRel);
+                });
+            }
+        });
+
+        let tmp = TempDir::new().expect("tempdir");
+        let downloads_dir = tmp.path().join("Downloads");
+        std::fs::create_dir_all(&downloads_dir).expect("mkdir");
+        let (db, _) = DbHandle::open(DbConfig {
+            db_path: tmp.path().join("dropdock.db"),
+            default_downloads_dir: downloads_dir.clone(),
+            default_cache_dir: tmp.path().join("Cache"),
+        })
+        .expect("open db");
+        let manager = DownloadManager::new(db.clone(), tokio::runtime::Handle::current());
+        let url = format!("http://{addr}/bundle.zip");
+
+        let item1 = manager
+            .start_download(EnqueueDownloadInput {
+                library_id: "default".to_owned(),
+                url: url.clone(),
+                filename_override: Some("bundle1.zip".to_owned()),
+                save_dir: downloads_dir.to_string_lossy().into_owned(),
+                category: Some(Category::Compressed),
+                apply_routing: Some(false),
+                referrer: None,
+                user_agent: None,
+                basic_auth_username: None,
+                basic_auth_password: None,
+                expected_sha256: Some(expected_hash.clone()),
+                max_connections: Some(2),
+                priority: None,
+                start_paused: false,
+                schedule_for_next_window: None,
+                scheduled_for: None,
+                mirror_urls: None,
+                proxy_override: None,
+                browser_mode: None,
+                media_quality: None,
+            })
+            .await
+            .expect("enqueue1");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let done1 = loop {
+            let cur = db.get_download(&item1.id).expect("get").expect("exists");
+            if cur.status == DownloadStatus::Completed || cur.status == DownloadStatus::Failed {
+                break cur;
+            }
+            assert!(std::time::Instant::now() < deadline, "timed out on download 1");
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        };
+
+        assert_eq!(done1.status, DownloadStatus::Completed, "err: {:?}", done1.error_message);
+        assert_eq!(done1.integrity_status, IntegrityStatus::Sha256Verified);
+        assert!(poisoned_sent.load(Ordering::Acquire) >= 1);
+        assert_eq!(manager.host_connection_limit_for(&url), Some(1));
+
+        // Second download must immediately respect the learned cap of 1 connection.
+        phase.store(2, Ordering::Release);
+        let item2 = manager
+            .start_download(EnqueueDownloadInput {
+                library_id: "default".to_owned(),
+                url: url.clone(),
+                filename_override: Some("bundle2.zip".to_owned()),
+                save_dir: downloads_dir.to_string_lossy().into_owned(),
+                category: Some(Category::Compressed),
+                apply_routing: Some(false),
+                referrer: None,
+                user_agent: None,
+                basic_auth_username: None,
+                basic_auth_password: None,
+                expected_sha256: Some(expected_hash.clone()),
+                max_connections: Some(4),
+                priority: None,
+                start_paused: false,
+                schedule_for_next_window: None,
+                scheduled_for: None,
+                mirror_urls: None,
+                proxy_override: None,
+                browser_mode: None,
+                media_quality: None,
+            })
+            .await
+            .expect("enqueue2");
+
+        let deadline2 = std::time::Instant::now() + Duration::from_secs(20);
+        let done2 = loop {
+            let cur = db.get_download(&item2.id).expect("get").expect("exists");
+            if cur.status == DownloadStatus::Completed || cur.status == DownloadStatus::Failed {
+                break cur;
+            }
+            assert!(std::time::Instant::now() < deadline2, "timed out on download 2");
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        };
+
+        assert_eq!(done2.status, DownloadStatus::Completed);
+        assert_eq!(done2.integrity_status, IntegrityStatus::Sha256Verified);
+        assert!(
+            max_seen_on_second.load(Ordering::Acquire) <= 1,
+            "expected host limit of 1 on second download, saw {}",
+            max_seen_on_second.load(Ordering::Acquire)
         );
 
         srv.abort();

@@ -37,6 +37,7 @@ import {
   IconFolderOpenOutline,
   IconHubOutline,
   IconLink,
+  IconMovieOutline,
   IconPauseCircleOutline,
   IconPlayArrow,
   IconRestartAlt,
@@ -53,6 +54,7 @@ import {
 } from "../../ui";
 import {
   DeleteDownloadsDialog,
+  MediaToolDialog,
   RefreshUrlDialog,
   VerifyChecksumDialog,
 } from "./DownloadDialogs";
@@ -63,6 +65,7 @@ import {
   formatEtaDuration,
   formatTransferDuration,
   isActiveTransferStatus,
+  isMediaFileItem,
   isZipArchiveItem,
   mapIntegrityDisplay,
 } from "./downloadFormatters";
@@ -118,6 +121,9 @@ export function DownloadDetailView({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
+  const [mediaToolMode, setMediaToolMode] = useState<
+    "convert" | "shrink" | null
+  >(null);
   const [refreshUrlOpen, setRefreshUrlOpen] = useState(false);
   const updateDownloadProxy = useAppStore((s) => s.updateDownloadProxy);
   const updateDownloadMirrors = useAppStore((s) => s.updateDownloadMirrors);
@@ -438,6 +444,7 @@ export function DownloadDetailView({
     item.status === "failed" ||
     item.status === "scheduled";
   const isZip = isZipArchiveItem(item);
+  const isMedia = isMediaFileItem(item);
 
   return (
     <div className="flex flex-col gap-gutter-xl flex-1">
@@ -994,6 +1001,24 @@ export function DownloadDetailView({
                   <span>{t("downloads.menu.verifyArchive")}</span>
                 </Button>
               ) : null}
+              {isMedia ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    onPress={() => setMediaToolMode("convert")}
+                  >
+                    <IconMovieOutline aria-hidden="true" className="w-4 h-4" />
+                    <span>{t("downloads.menu.convertMedia")}</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onPress={() => setMediaToolMode("shrink")}
+                  >
+                    <IconSpeedOutline aria-hidden="true" className="w-4 h-4" />
+                    <span>{t("downloads.menu.shrinkMedia")}</span>
+                  </Button>
+                </>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -1258,6 +1283,27 @@ export function DownloadDetailView({
           await loadDetail();
         }}
       />
+
+      {mediaToolMode ? (
+        <MediaToolDialog
+          isOpen
+          mode={mediaToolMode}
+          filename={item.filename}
+          savePath={item.savePath}
+          locale={locale}
+          onOpenChange={(open) => {
+            if (!open) setMediaToolMode(null);
+          }}
+          onCompleted={(res) => {
+            addToast({
+              title: t("downloads.toasts.mediaToolDone", {
+                size: formatBytes(res.sizeBytes, locale),
+              }),
+              tone: "success",
+            });
+          }}
+        />
+      ) : null}
     </div>
   );
 }

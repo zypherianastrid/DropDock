@@ -530,6 +530,52 @@ pub fn looks_like_html_body(bytes: &[u8]) -> bool {
         || (head.starts_with("<!--") && (head.contains("<!doctype html") || head.contains("<html")))
 }
 
+/// Inspects a small opening chunk of a binary/archive response (HTTP 200 or mislabeled 206) for
+/// error/rate-limit payloads so poisoned server messages are never written into the target file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EarlyBodyPoison {
+    HtmlWebpage,
+    ConcurrencyLimit,
+    ErrorMessage,
+}
+
+pub fn detect_early_body_poison(bytes: &[u8]) -> Option<EarlyBodyPoison> {
+    if bytes.is_empty() {
+        return None;
+    }
+    if looks_like_html_body(bytes) {
+        return Some(EarlyBodyPoison::HtmlWebpage);
+    }
+    // Only inspect short UTF-8 textual chunks so arbitrary binary content is never misclassified.
+    if bytes.len() > 2048 {
+        return None;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return None;
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if is_concurrency_limit_body(trimmed) {
+        return Some(EarlyBodyPoison::ConcurrencyLimit);
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let looks_like_rate_or_err_json = lower.starts_with('{')
+        && (lower.contains("\"error\"") || lower.contains("\"status\":\"error\""))
+        && (lower.contains("rate limit")
+            || lower.contains("too many requests")
+            || lower.contains("forbidden")
+            || lower.contains("unauthorized")
+            || lower.contains("access denied")
+            || lower.contains("limit exceeded")
+            || lower.contains("temporarily unavailable"));
+    if looks_like_rate_or_err_json {
+        return Some(EarlyBodyPoison::ErrorMessage);
+    }
+    None
+}
+
 /// Returns the recognized binary/download extension for a URL or filename, if any.
 pub fn expected_binary_extension(requested_url: &str, expected_filename: Option<&str>) -> Option<String> {
     expected_filename

@@ -18,6 +18,51 @@ use crate::filename::sanitize_windows_filename;
 pub const DISCOVERY_UDP_PORT: u16 = 47890;
 const DISCOVERY_QUERY: &[u8] = b"DROPDOCK_DISCOVER_V1";
 
+pub const LOCALSEND_MULTICAST_ADDR: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 167);
+pub const LOCALSEND_PORT: u16 = 53317;
+pub const LOCALSEND_PROTOCOL_VERSION: &str = "2.1";
+
+/// LocalSend v2 device descriptor (`GET /api/localsend/v2/info` & multicast announcement).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSendInfo {
+    pub alias: String,
+    pub version: String,
+    pub device_model: Option<String>,
+    pub device_type: Option<String>,
+    pub fingerprint: String,
+    pub port: u16,
+    pub protocol: String,
+    pub download: bool,
+}
+
+/// File descriptor inside a LocalSend v2 `prepare-upload` request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSendFileMeta {
+    pub id: String,
+    pub file_name: String,
+    pub size: u64,
+    pub file_type: String,
+    pub sha256: Option<String>,
+}
+
+/// Request payload for `POST /api/localsend/v2/prepare-upload`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSendPrepareUploadRequest {
+    pub info: LocalSendInfo,
+    pub files: HashMap<String, LocalSendFileMeta>,
+}
+
+/// Response payload for `POST /api/localsend/v2/prepare-upload`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSendPrepareUploadResponse {
+    pub session_id: String,
+    pub files: HashMap<String, String>,
+}
+
 /// Paired peer device metadata for remote URL push and file handover.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -79,12 +124,19 @@ struct DiscoveryBeacon {
     platform: String,
 }
 
-/// Thread-safe registry of paired devices, active pairing codes, and file handovers.
+/// Thread-safe registry of paired devices, active pairing codes, file handovers, and LocalSend v2 upload sessions.
 #[derive(Debug, Default)]
 pub struct DeviceRegistry {
     paired: RwLock<HashMap<String, PairedDevice>>,
     challenges: RwLock<HashMap<String, PairingChallenge>>,
     handovers: RwLock<Vec<HandoverRecord>>,
+    localsend_sessions: RwLock<HashMap<String, LocalSendSession>>,
+}
+
+#[derive(Debug, Clone)]
+struct LocalSendSession {
+    sender_alias: String,
+    files: HashMap<String, (String, String, Option<String>)>,
 }
 
 impl DeviceRegistry {
@@ -176,6 +228,221 @@ impl DeviceRegistry {
     pub async fn list_handovers(&self) -> Vec<HandoverRecord> {
         self.handovers.read().await.clone()
     }
+
+    pub async fn register_localsend_session(
+        &self,
+        sender_alias: String,
+        files: &HashMap<String, LocalSendFileMeta>,
+    ) -> LocalSendPrepareUploadResponse {
+        let session_id = Uuid::new_v4().to_string();
+        let mut token_map = HashMap::with_capacity(files.len());
+        let mut stored = HashMap::with_capacity(files.len());
+        for (file_id, meta) in files {
+            let token = Uuid::new_v4().simple().to_string();
+            token_map.insert(file_id.clone(), token.clone());
+            stored.insert(
+                file_id.clone(),
+                (token, meta.file_name.clone(), meta.sha256.clone()),
+            );
+        }
+        self.localsend_sessions.write().await.insert(
+            session_id.clone(),
+            LocalSendSession {
+                sender_alias,
+                files: stored,
+            },
+        );
+        LocalSendPrepareUploadResponse {
+            session_id,
+            files: token_map,
+        }
+    }
+
+    pub async fn consume_localsend_upload_token(
+        &self,
+        session_id: &str,
+        file_id: &str,
+        token: &str,
+    ) -> Option<(String, String, Option<String>)> {
+        let mut guard = self.localsend_sessions.write().await;
+        let session = guard.get_mut(session_id)?;
+        let entry = session.files.get(file_id)?;
+        if entry.0 != token {
+            return None;
+        }
+        let (_, filename, sha256) = session.files.remove(file_id)?;
+        let alias = session.sender_alias.clone();
+        if session.files.is_empty() {
+            guard.remove(session_id);
+        }
+        Some((alias, filename, sha256))
+    }
+}
+
+/// Builds a LocalSend v2 device descriptor matching this DropDock instance.
+pub fn build_localsend_info(alias: &str, port: u16, use_https: bool, fingerprint: &str) -> LocalSendInfo {
+    LocalSendInfo {
+        alias: alias.to_owned(),
+        version: LOCALSEND_PROTOCOL_VERSION.to_owned(),
+        device_model: Some("DropDock Desktop".to_owned()),
+        device_type: Some("desktop".to_owned()),
+        fingerprint: fingerprint.to_owned(),
+        port,
+        protocol: if use_https { "https" } else { "http" }.to_owned(),
+        download: false,
+    }
+}
+
+/// Parses a LocalSend v2 multicast announcement datagram into a `DiscoveredDevice`.
+pub fn parse_localsend_announcement(raw: &[u8], sender_ip: &str) -> Option<DiscoveredDevice> {
+    let info = serde_json::from_slice::<LocalSendInfo>(raw).ok()?;
+    if info.alias.trim().is_empty() || info.port == 0 {
+        return None;
+    }
+    Some(DiscoveredDevice {
+        name: info.alias,
+        host: sender_ip.to_owned(),
+        port: info.port,
+        use_https: info.protocol.eq_ignore_ascii_case("https"),
+        version: format!("localsend/{}", info.version),
+        platform: info.device_type.unwrap_or_else(|| "localsend".to_owned()),
+    })
+}
+
+/// Discovers LocalSend v2 peers via UDP multicast (`224.0.0.167:53317`) on the LAN.
+pub async fn discover_localsend_devices(timeout_ms: u64) -> Vec<DiscoveredDevice> {
+    let mut found = Vec::new();
+    let Ok(socket) = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)).await else {
+        return found;
+    };
+    let _ = socket.join_multicast_v4(LOCALSEND_MULTICAST_ADDR, Ipv4Addr::UNSPECIFIED);
+    let _ = socket.set_broadcast(true);
+    let probe = serde_json::json!({
+        "alias": "DropDock",
+        "version": LOCALSEND_PROTOCOL_VERSION,
+        "deviceModel": "DropDock Desktop",
+        "deviceType": "desktop",
+        "fingerprint": Uuid::new_v4().simple().to_string(),
+        "port": LOCALSEND_PORT,
+        "protocol": "http",
+        "download": false,
+        "announcement": true,
+        "announce": true,
+    });
+    let payload = serde_json::to_vec(&probe).unwrap_or_default();
+    let target = SocketAddrV4::new(LOCALSEND_MULTICAST_ADDR, LOCALSEND_PORT);
+    let _ = socket.send_to(&payload, target).await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms.clamp(150, 3000));
+    let mut buf = [0u8; 4096];
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, socket.recv_from(&mut buf)).await {
+            Ok(Ok((n, addr))) => {
+                if let Some(dev) = parse_localsend_announcement(&buf[..n], &addr.ip().to_string())
+                    && !found.iter().any(|d: &DiscoveredDevice| d.host == dev.host && d.port == dev.port)
+                {
+                    found.push(dev);
+                }
+            }
+            _ => break,
+        }
+    }
+    found
+}
+
+/// Sends a local file to a LocalSend v2 peer (`prepare-upload` followed by `upload`).
+pub async fn send_file_via_localsend(
+    client: &Client,
+    target: &DiscoveredDevice,
+    alias: &str,
+    file_path: &Path,
+) -> Result<HandoverRecord, EngineError> {
+    let bytes = tokio::fs::read(file_path)
+        .await
+        .map_err(|e| EngineError::Io(format!("unable to read file for LocalSend: {e}")))?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    let sha256_hex = hex::encode(hasher.finalize());
+    let raw_name = file_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file.bin");
+    let filename = sanitize_windows_filename(raw_name);
+    let file_id = "f1".to_owned();
+    let mut files = HashMap::new();
+    files.insert(
+        file_id.clone(),
+        LocalSendFileMeta {
+            id: file_id.clone(),
+            file_name: filename.clone(),
+            size: bytes.len() as u64,
+            file_type: mime_guess::from_path(&filename)
+                .first_or_octet_stream()
+                .to_string(),
+            sha256: Some(sha256_hex.clone()),
+        },
+    );
+    let req_body = LocalSendPrepareUploadRequest {
+        info: build_localsend_info(alias, 0, false, &Uuid::new_v4().simple().to_string()),
+        files,
+    };
+    let scheme = if target.use_https { "https" } else { "http" };
+    let prep_url = format!(
+        "{scheme}://{}:{}/api/localsend/v2/prepare-upload",
+        target.host, target.port
+    );
+    let prep_resp = client
+        .post(&prep_url)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(serde_json::to_string(&req_body).unwrap_or_default())
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| EngineError::Io(format!("LocalSend prepare-upload failed: {e}")))?;
+    if !prep_resp.status().is_success() {
+        return Err(EngineError::Io(format!(
+            "LocalSend peer rejected prepare-upload (HTTP {})",
+            prep_resp.status().as_u16()
+        )));
+    }
+    let prep_text = prep_resp.text().await.unwrap_or_default();
+    let prep: LocalSendPrepareUploadResponse = serde_json::from_str(&prep_text)
+        .map_err(|e| EngineError::Serialization(format!("invalid LocalSend prepare response: {e}")))?;
+    let upload_token = prep
+        .files
+        .get(&file_id)
+        .ok_or_else(|| EngineError::Io("LocalSend peer did not return an upload token".to_owned()))?;
+    let upload_url = format!(
+        "{scheme}://{}:{}/api/localsend/v2/upload?sessionId={}&fileId={}&token={}",
+        target.host, target.port, prep.session_id, file_id, upload_token
+    );
+    let up_resp = client
+        .post(&upload_url)
+        .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+        .body(bytes.clone())
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|e| EngineError::Io(format!("LocalSend upload failed: {e}")))?;
+    if !up_resp.status().is_success() {
+        return Err(EngineError::Io(format!(
+            "LocalSend upload rejected (HTTP {})",
+            up_resp.status().as_u16()
+        )));
+    }
+    Ok(HandoverRecord {
+        id: Uuid::new_v4().to_string(),
+        filename,
+        size_bytes: bytes.len() as u64,
+        sha256: sha256_hex,
+        saved_path: file_path.to_string_lossy().into_owned(),
+        from_device: alias.to_owned(),
+        received_at: Utc::now().timestamp(),
+    })
 }
 
 /// Broadcasts a UDP LAN discovery probe and collects DropDock instances on the local network.
@@ -448,5 +715,39 @@ mod tests {
         assert_eq!(ok.filename, "report.pdf");
         assert_eq!(ok.sha256, good_hash);
         assert_eq!(std::fs::read(ok.saved_path).expect("read"), payload);
+    }
+
+    #[tokio::test]
+    async fn parses_localsend_announcement_and_consumes_session_token_once() {
+        let raw = br#"{"alias":"Pixel 9","version":"2.1","deviceType":"mobile","fingerprint":"abc","port":53317,"protocol":"http","download":false}"#;
+        let dev = parse_localsend_announcement(raw, "192.168.1.44").expect("announcement");
+        assert_eq!(dev.name, "Pixel 9");
+        assert_eq!(dev.host, "192.168.1.44");
+        assert_eq!(dev.port, 53317);
+
+        let reg = DeviceRegistry::new();
+        let mut files = HashMap::new();
+        files.insert(
+            "f1".to_owned(),
+            LocalSendFileMeta {
+                id: "f1".to_owned(),
+                file_name: "notes.txt".to_owned(),
+                size: 12,
+                file_type: "text/plain".to_owned(),
+                sha256: None,
+            },
+        );
+        let prep = reg
+            .register_localsend_session("Pixel 9".to_owned(), &files)
+            .await;
+        let tok = prep.files.get("f1").expect("token");
+        assert!(reg.consume_localsend_upload_token(&prep.session_id, "f1", "wrong").await.is_none());
+        let ok = reg
+            .consume_localsend_upload_token(&prep.session_id, "f1", tok)
+            .await
+            .expect("valid token");
+        assert_eq!(ok.0, "Pixel 9");
+        assert_eq!(ok.1, "notes.txt");
+        assert!(reg.consume_localsend_upload_token(&prep.session_id, "f1", tok).await.is_none());
     }
 }

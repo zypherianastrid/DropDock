@@ -13,6 +13,7 @@ import type {
 import {
   ipcDetectInstalledBrowsers,
   ipcDiscoverLanDevices,
+  ipcDiscoverLocalsendDevices,
   ipcGenerateDevicePairingCode,
   ipcGetRemoteServerStatus,
   ipcInstallBrowserExtension,
@@ -89,6 +90,20 @@ export function ExtensionsSettingsTab({
   const [pairingChallenge, setPairingChallenge] = useState<PairingChallenge | null>(null);
   const [pairedDevices, setPairedDevices] = useState<PairedDevice[]>([]);
   const [discoveredDevices, setDiscoveredDevices] = useState<DiscoveredDevice[]>([]);
+  const [webhookUrlDraft, setWebhookUrlDraft] = useState(
+    settings.webhookUrl ?? "",
+  );
+  const [webhookSecretDraft, setWebhookSecretDraft] = useState(
+    settings.webhookSecret ?? "",
+  );
+
+  useEffect(() => {
+    setWebhookUrlDraft(settings.webhookUrl ?? "");
+  }, [settings.webhookUrl]);
+
+  useEffect(() => {
+    setWebhookSecretDraft(settings.webhookSecret ?? "");
+  }, [settings.webhookSecret]);
 
   useEffect(() => {
     void ipcGetRemoteServerStatus()
@@ -138,6 +153,32 @@ export function ExtensionsSettingsTab({
       setDiscoveredDevices(found);
       const paired = await ipcListPairedDevices();
       setPairedDevices(paired);
+    } catch (err) {
+      addToast({
+        title: err instanceof Error ? err.message : String(err),
+        tone: "error",
+      });
+    }
+  };
+
+  const handleDiscoverLocalSend = async () => {
+    try {
+      const peers = await ipcDiscoverLocalsendDevices();
+      setDiscoveredDevices((prev) => {
+        const merged = [...prev];
+        for (const p of peers) {
+          if (!merged.some((x) => x.host === p.host && x.port === p.port)) {
+            merged.push(p);
+          }
+        }
+        return merged;
+      });
+      addToast({
+        title: t("settings.extensions.localSendFoundToast", {
+          count: peers.length,
+        }),
+        tone: peers.length > 0 ? "success" : "info",
+      });
     } catch (err) {
       addToast({
         title: err instanceof Error ? err.message : String(err),
@@ -617,11 +658,16 @@ export function ExtensionsSettingsTab({
         className="p-gutter-xl"
       >
         <div className="flex flex-col divide-y divide-dd-border">
-          <SettingsRow
-            title={t("settings.extensions.remoteServerLabel")}
-            description={t("settings.extensions.remoteServerDesc")}
-          >
-            <div className="flex flex-wrap items-center gap-gutter-sm">
+          <div className="py-gutter-md first:pt-0 flex flex-col gap-gutter-sm">
+            <div className="flex flex-col gap-0.5">
+              <span className="font-label text-label-lg text-dd-text">
+                {t("settings.extensions.remoteServerLabel")}
+              </span>
+              <span className="font-body text-body-sm text-dd-text-muted">
+                {t("settings.extensions.remoteServerDesc")}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-gutter-sm pt-gutter-xs">
               <div className="w-24">
                 <TextField
                   aria-label="Remote Port"
@@ -631,7 +677,7 @@ export function ExtensionsSettingsTab({
                   inputMode="numeric"
                 />
               </div>
-              <div className="w-40">
+              <div className="flex-1 min-w-[180px] max-w-xs">
                 <TextField
                   aria-label="RPC Auth Token"
                   placeholder={t("settings.extensions.remoteTokenPlaceholder")}
@@ -640,19 +686,30 @@ export function ExtensionsSettingsTab({
                   mono
                 />
               </div>
-              <Switch
-                aria-label="HTTPS"
-                label="HTTPS"
-                isSelected={remoteHttps}
-                onChange={setRemoteHttps}
-              />
-              <Button variant="primary" size="sm" onPress={() => void handleStartRemote()}>
+              <div className="flex items-center gap-2 shrink-0 px-1">
+                <Switch
+                  aria-label="HTTPS"
+                  isSelected={remoteHttps}
+                  onChange={setRemoteHttps}
+                />
+                <span className="font-label text-label-sm text-dd-text-secondary">
+                  HTTPS
+                </span>
+              </div>
+              <Button
+                variant="primary"
+                size="sm"
+                onPress={() => void handleStartRemote()}
+              >
                 {remoteStatus?.running
                   ? t("settings.extensions.remoteRunningBtn")
                   : t("settings.extensions.remoteStartBtn")}
               </Button>
             </div>
-          </SettingsRow>
+            <span className="font-mono text-mono-xs text-dd-text-muted">
+              {t("settings.extensions.openApiHint")}
+            </span>
+          </div>
 
           {remoteStatus ? (
             <div className="py-gutter-md flex flex-col gap-gutter-xs">
@@ -677,6 +734,52 @@ export function ExtensionsSettingsTab({
             </code>
           </SettingsRow>
 
+          <div className="py-gutter-md flex flex-col gap-gutter-sm">
+            <SettingsRow
+              title={t("settings.extensions.webhooksLabel")}
+              description={t("settings.extensions.webhooksDesc")}
+            >
+              <Switch
+                aria-label={t("settings.extensions.webhooksLabel")}
+                isSelected={Boolean(settings.webhookEnabled)}
+                onChange={(webhookEnabled) => onPatch({ webhookEnabled })}
+              />
+            </SettingsRow>
+            <div className="flex flex-wrap items-center gap-gutter-sm">
+              <div className="flex-1 min-w-[220px]">
+                <TextField
+                  aria-label={t("settings.extensions.webhookUrlPlaceholder")}
+                  placeholder={t("settings.extensions.webhookUrlPlaceholder")}
+                  value={webhookUrlDraft}
+                  onChange={setWebhookUrlDraft}
+                  mono
+                />
+              </div>
+              <div className="w-56">
+                <TextField
+                  aria-label={t("settings.extensions.webhookSecretPlaceholder")}
+                  placeholder={t("settings.extensions.webhookSecretPlaceholder")}
+                  type="password"
+                  value={webhookSecretDraft}
+                  onChange={setWebhookSecretDraft}
+                  mono
+                />
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onPress={() =>
+                  onPatch({
+                    webhookUrl: webhookUrlDraft.trim(),
+                    webhookSecret: webhookSecretDraft.trim() || null,
+                  })
+                }
+              >
+                {t("settings.saveAction")}
+              </Button>
+            </div>
+          </div>
+
           <SettingsRow
             title={t("settings.extensions.devicesLabel")}
             description={t("settings.extensions.devicesDesc")}
@@ -687,6 +790,9 @@ export function ExtensionsSettingsTab({
               </Button>
               <Button variant="secondary" size="sm" onPress={() => void handleDiscoverDevices()}>
                 {t("settings.extensions.discoverBtn")}
+              </Button>
+              <Button variant="secondary" size="sm" onPress={() => void handleDiscoverLocalSend()}>
+                {t("settings.extensions.discoverLocalSendBtn")}
               </Button>
               {pairingChallenge ? (
                 <Badge variant="neutral" className="font-mono text-mono-sm tabular-nums">

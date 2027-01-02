@@ -31,6 +31,31 @@ export function isActiveTransferStatus(status: DownloadStatus): boolean {
   return ACTIVE_STATUS_SET.has(status);
 }
 
+const MEDIA_EXT_SET = new Set([
+  ".mp4",
+  ".mkv",
+  ".webm",
+  ".mov",
+  ".avi",
+  ".flv",
+  ".wmv",
+  ".m4v",
+  ".mp3",
+  ".wav",
+  ".flac",
+  ".opus",
+  ".m4a",
+  ".ogg",
+  ".aac",
+]);
+
+export function isMediaFileItem(item: DownloadItem_Serialize): boolean {
+  const lower = item.filename.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  if (dot < 0) return false;
+  return MEDIA_EXT_SET.has(lower.slice(dot));
+}
+
 export function extractHost(rawUrl: string): string {
   try {
     return new URL(rawUrl).hostname || rawUrl;

@@ -1,7 +1,32 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 
-export type SupportedLocale = "en-US" | "id-ID";
+export type SupportedLocale =
+  | "en-US"
+  | "id-ID"
+  | "es-ES"
+  | "de-DE"
+  | "fr-FR"
+  | "pt-BR"
+  | "ru-RU"
+  | "ja-JP"
+  | "zh-CN"
+  | "ar-SA";
+
+const ALL_LOCALES: readonly SupportedLocale[] = [
+  "en-US",
+  "id-ID",
+  "es-ES",
+  "de-DE",
+  "fr-FR",
+  "pt-BR",
+  "ru-RU",
+  "ja-JP",
+  "zh-CN",
+  "ar-SA",
+];
+
+const RTL_LOCALES = new Set<SupportedLocale>(["ar-SA"]);
 
 const LOCALE_STORAGE_KEY = "dropdock-locale";
 
@@ -11,12 +36,30 @@ const localeLoaders: Record<
 > = {
   "en-US": () => import("../locales/en-US.json"),
   "id-ID": () => import("../locales/id-ID.json"),
+  "es-ES": () => import("../locales/es-ES.json"),
+  "de-DE": () => import("../locales/de-DE.json"),
+  "fr-FR": () => import("../locales/fr-FR.json"),
+  "pt-BR": () => import("../locales/pt-BR.json"),
+  "ru-RU": () => import("../locales/ru-RU.json"),
+  "ja-JP": () => import("../locales/ja-JP.json"),
+  "zh-CN": () => import("../locales/zh-CN.json"),
+  "ar-SA": () => import("../locales/ar-SA.json"),
 };
 
-function normalizeLocale(raw: string | null | undefined): SupportedLocale {
+export function normalizeLocale(
+  raw: string | null | undefined,
+): SupportedLocale {
   if (!raw) return "en-US";
   const lower = raw.toLowerCase();
   if (lower.startsWith("id")) return "id-ID";
+  if (lower.startsWith("es")) return "es-ES";
+  if (lower.startsWith("de")) return "de-DE";
+  if (lower.startsWith("fr")) return "fr-FR";
+  if (lower.startsWith("pt")) return "pt-BR";
+  if (lower.startsWith("ru")) return "ru-RU";
+  if (lower.startsWith("ja")) return "ja-JP";
+  if (lower.startsWith("zh")) return "zh-CN";
+  if (lower.startsWith("ar")) return "ar-SA";
   return "en-US";
 }
 
@@ -24,7 +67,9 @@ function readStoredLocale(): SupportedLocale {
   if (typeof window === "undefined") return "en-US";
   try {
     const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
-    if (stored === "en-US" || stored === "id-ID") return stored;
+    if (stored && ALL_LOCALES.includes(stored as SupportedLocale)) {
+      return stored as SupportedLocale;
+    }
     return normalizeLocale(window.navigator.language);
   } catch {
     return "en-US";
@@ -34,6 +79,7 @@ function readStoredLocale(): SupportedLocale {
 function syncDocumentLang(locale: SupportedLocale) {
   if (typeof document !== "undefined") {
     document.documentElement.lang = locale;
+    document.documentElement.dir = RTL_LOCALES.has(locale) ? "rtl" : "ltr";
   }
 }
 

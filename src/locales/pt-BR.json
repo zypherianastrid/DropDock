@@ -1,0 +1,97 @@
+{
+  "app": { "name": "DropDock" },
+  "sidebar": {
+    "personalDownloads": "Downloads pessoais",
+    "librarySection": "Biblioteca",
+    "categoriesSection": "Categorias",
+    "allDownloads": "Todos os downloads",
+    "active": "Ativos",
+    "paused": "Pausados",
+    "completed": "Concluídos",
+    "scheduled": "Agendados",
+    "detailFiles": "Detalhes de arquivos",
+    "linkGrabber": "Capturador de links",
+    "documents": "Documentos",
+    "media": "Vídeo",
+    "applications": "Aplicativos",
+    "compressed": "Compactados",
+    "others": "Outros",
+    "speedAndStorage": "Velocidade e espaço",
+    "downloadSpeed": "Velocidade: {{speed}}",
+    "storageAvailable": "Espaço: {{available}} livre",
+    "switchLibrary": "Trocar biblioteca",
+    "manageLibraries": "Gerenciar bibliotecas",
+    "settingsAndRules": "Configurações"
+  },
+  "search": {
+    "placeholderDownloads": "Buscar downloads",
+    "placeholderSettings": "Buscar configurações",
+    "ariaLabel": "Buscar"
+  },
+  "nav": {
+    "allDownloads": "Todos os downloads",
+    "active": "Ativos",
+    "paused": "Pausados",
+    "completed": "Concluídos",
+    "scheduled": "Agendados",
+    "detailFiles": "Detalhes de arquivos",
+    "linkGrabber": "Capturador de links",
+    "documents": "Documentos",
+    "video": "Vídeo",
+    "applications": "Aplicativos",
+    "compressed": "Compactados",
+    "others": "Outros"
+  },
+  "topbar": {
+    "searchDownloads": "Buscar downloads",
+    "searchSettings": "Buscar configurações",
+    "newUrl": "Nova URL"
+  },
+  "downloads": {
+    "status": {
+      "queued": "Na fila",
+      "probing": "Analisando",
+      "downloading": "Baixando",
+      "paused": "Pausado",
+      "failed": "Falhou",
+      "finalizing": "Finalizando",
+      "verifying": "Verificando",
+      "completed": "Concluído",
+      "scheduled": "Agendado"
+    },
+    "menu": {
+      "open": "Abrir",
+      "openFolder": "Abrir pasta",
+      "copyUrl": "Copiar URL",
+      "pause": "Pausar",
+      "resume": "Retomar",
+      "convertMedia": "Converter mídia",
+      "shrinkMedia": "Reduzir tamanho",
+      "properties": "Propriedades",
+      "delete": "Excluir"
+    }
+  },
+  "settings": {
+    "title": "Configurações",
+    "tabs": {
+      "general": "Geral",
+      "speed": "Velocidade e conexão",
+      "routing": "Rotas e regras",
+      "schedule": "Agendamento",
+      "advanced": "Avançado",
+      "extensions": "Extensões",
+      "mcpCli": "MCP e CLI"
+    },
+    "appearance": {
+      "title": "Aparência e interface",
+      "theme": "Tema",
+      "themeLight": "Claro",
+      "themeDark": "Escuro",
+      "themeSystem": "Sistema",
+      "accent": "Cor de destaque",
+      "language": "Idioma",
+      "virtualizedList": "Lista virtualizada",
+      "virtualizedListDesc": "Exibir milhares de downloads sem paginação"
+    }
+  }
+}

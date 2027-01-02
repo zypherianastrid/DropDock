@@ -90,10 +90,19 @@ fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
 }
 
 fn normalized_cache_key(path: &Path) -> String {
-    strip_windows_verbatim_prefix(path)
-        .to_string_lossy()
-        .replace('/', "\\")
-        .to_ascii_lowercase()
+    #[cfg(windows)]
+    {
+        strip_windows_verbatim_prefix(path)
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_ascii_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        strip_windows_verbatim_prefix(path)
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 /// Computes total and safely clearable cache bytes inside `cache_dir`, excluding protected `.part` paths.

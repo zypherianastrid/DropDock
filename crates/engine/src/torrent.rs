@@ -51,6 +51,8 @@ pub struct TorrentProbeMetadata {
     pub files: Vec<TorrentFileEntry>,
     pub suggested_category: Category,
     pub is_magnet: bool,
+    #[serde(default)]
+    pub web_seeds: Vec<String>,
 }
 
 /// Input payload for starting or queuing a BitTorrent / Magnet download.
@@ -107,6 +109,147 @@ pub fn merge_trackers_into_magnet(
         }
     }
     out
+}
+
+/// Extracts BEP 19 HTTP/FTP Web Seed URLs (`ws=` and `as=` parameters) from a magnet URI.
+pub fn extract_web_seeds_from_magnet(raw_url: &str) -> Vec<String> {
+    if !is_magnet_uri(raw_url) {
+        return Vec::new();
+    }
+    let Ok(parsed) = Url::parse(raw_url.trim()) else {
+        return Vec::new();
+    };
+    let mut seeds = Vec::new();
+    for (k, v) in parsed.query_pairs() {
+        if (k.eq_ignore_ascii_case("ws") || k.eq_ignore_ascii_case("as"))
+            && (v.starts_with("http://") || v.starts_with("https://") || v.starts_with("ftp://"))
+        {
+            let s = v.trim().to_owned();
+            if !seeds.contains(&s) {
+                seeds.push(s);
+            }
+        }
+    }
+    seeds
+}
+
+/// Appends unique BEP 19 HTTP/FTP Web Seed URLs (`&ws=...`) to a magnet URI.
+pub fn merge_web_seeds_into_magnet(raw_url: &str, web_seeds: &[String]) -> String {
+    if !is_magnet_uri(raw_url) {
+        return raw_url.to_owned();
+    }
+    let existing = extract_web_seeds_from_magnet(raw_url);
+    let mut out = raw_url.trim().to_owned();
+    for raw in web_seeds {
+        let s = raw.trim();
+        if !(s.starts_with("http://") || s.starts_with("https://") || s.starts_with("ftp://")) {
+            continue;
+        }
+        if existing.iter().any(|e| e == s) {
+            continue;
+        }
+        let encoded = url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+        out.push_str("&ws=");
+        out.push_str(&encoded);
+    }
+    out
+}
+
+fn bencode_read_string(data: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
+    let colon = data[*pos..].iter().position(|&b| b == b':')?;
+    let len_str = std::str::from_utf8(&data[*pos..*pos + colon]).ok()?;
+    let len = len_str.parse::<usize>().ok()?;
+    let start = *pos + colon + 1;
+    let end = start.checked_add(len)?;
+    if end > data.len() {
+        return None;
+    }
+    *pos = end;
+    Some(data[start..end].to_vec())
+}
+
+fn bencode_skip_value(data: &[u8], pos: &mut usize) -> Option<()> {
+    let &b = data.get(*pos)?;
+    match b {
+        b'i' => {
+            *pos += 1;
+            let rel_end = data[*pos..].iter().position(|&x| x == b'e')?;
+            *pos += rel_end + 1;
+            Some(())
+        }
+        b'l' | b'd' => {
+            *pos += 1;
+            while data.get(*pos).copied() != Some(b'e') {
+                bencode_skip_value(data, pos)?;
+            }
+            *pos += 1;
+            Some(())
+        }
+        b'0'..=b'9' => {
+            let _ = bencode_read_string(data, pos)?;
+            Some(())
+        }
+        _ => None,
+    }
+}
+
+/// Extracts BEP 19 `url-list` HTTP/FTP web seed URLs directly from a bencoded `.torrent` payload.
+pub fn extract_bep19_url_list_from_torrent(bytes: &[u8]) -> Vec<String> {
+    if bytes.first().copied() != Some(b'd') {
+        return Vec::new();
+    }
+    let mut pos = 1;
+    let mut seeds = Vec::new();
+    while bytes.get(pos).copied() != Some(b'e') {
+        let Some(key_bytes) = bencode_read_string(bytes, &mut pos) else {
+            break;
+        };
+        if key_bytes.as_slice() == b"url-list" {
+            match bytes.get(pos).copied() {
+                Some(b'l') => {
+                    pos += 1;
+                    while bytes.get(pos).copied() != Some(b'e') {
+                        if let Some(item) = bencode_read_string(bytes, &mut pos)
+                            && let Ok(s) = String::from_utf8(item)
+                        {
+                            let trimmed = s.trim().to_owned();
+                            if (trimmed.starts_with("http://")
+                                || trimmed.starts_with("https://")
+                                || trimmed.starts_with("ftp://"))
+                                && !seeds.contains(&trimmed)
+                            {
+                                seeds.push(trimmed);
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    pos += 1;
+                }
+                Some(b'0'..=b'9') => {
+                    if let Some(item) = bencode_read_string(bytes, &mut pos)
+                        && let Ok(s) = String::from_utf8(item)
+                    {
+                        let trimmed = s.trim().to_owned();
+                        if trimmed.starts_with("http://")
+                            || trimmed.starts_with("https://")
+                            || trimmed.starts_with("ftp://")
+                        {
+                            seeds.push(trimmed);
+                        }
+                    }
+                }
+                _ => {
+                    if bencode_skip_value(bytes, &mut pos).is_none() {
+                        break;
+                    }
+                }
+            }
+        } else if bencode_skip_value(bytes, &mut pos).is_none() {
+            break;
+        }
+    }
+    seeds
 }
 
 /// Evaluates whether `ip` matches any rule in `blocklist` (single IP, `CIDR`, or `start-end` IPv4 range).
@@ -227,6 +370,7 @@ fn infer_magnet_fallback_meta(raw: &str) -> Result<TorrentProbeMetadata, EngineE
         files: Vec::new(),
         suggested_category: Category::Others,
         is_magnet: true,
+        web_seeds: extract_web_seeds_from_magnet(raw),
     })
 }
 
@@ -288,6 +432,7 @@ pub fn parse_torrent_bytes_metadata(bytes: &[u8]) -> Result<TorrentProbeMetadata
         files,
         suggested_category,
         is_magnet: false,
+        web_seeds: extract_bep19_url_list_from_torrent(bytes),
     })
 }
 
@@ -495,6 +640,7 @@ impl TorrentCoordinator {
                         files,
                         suggested_category,
                         is_magnet: true,
+                        web_seeds: fallback.web_seeds,
                     })
                 }
                 _ => Ok(fallback),
@@ -1284,5 +1430,39 @@ mod tests {
         assert!(is_ip_blocked("192.168.1.50".parse().unwrap(), &rules));
         assert!(is_ip_blocked("203.0.113.15".parse().unwrap(), &rules));
         assert!(!is_ip_blocked("8.8.8.8".parse().unwrap(), &rules));
+    }
+
+    #[test]
+    fn extracts_and_merges_bep19_web_seeds() {
+        let magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&ws=https%3A%2F%2Fmirror1.example.com%2Fiso";
+        let found = extract_web_seeds_from_magnet(magnet);
+        assert_eq!(found, vec!["https://mirror1.example.com/iso"]);
+
+        let merged = merge_web_seeds_into_magnet(
+            magnet,
+            &[
+                "https://mirror1.example.com/iso".to_owned(),
+                "https://mirror2.example.org/iso".to_owned(),
+            ],
+        );
+        let merged_seeds = extract_web_seeds_from_magnet(&merged);
+        assert_eq!(
+            merged_seeds,
+            vec![
+                "https://mirror1.example.com/iso",
+                "https://mirror2.example.org/iso"
+            ]
+        );
+
+        let bencode = b"d8:announce17:http://t/announce8:url-listl22:https://a.example/file22:https://b.example/fileee";
+        assert_eq!(
+            extract_bep19_url_list_from_torrent(bencode),
+            vec!["https://a.example/file", "https://b.example/file"]
+        );
+        let single_bencode = b"d8:url-list22:https://s.example/filee";
+        assert_eq!(
+            extract_bep19_url_list_from_torrent(single_bencode),
+            vec!["https://s.example/file"]
+        );
     }
 }

@@ -14,7 +14,7 @@
 
 ### Stack Teknologi Utama
 
-[![Rilis](https://img.shields.io/badge/Rilis-v1.5.6-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Rilis](https://img.shields.io/badge/Rilis-v1.6.0-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -355,6 +355,17 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 
 ---
 
+### 26. Peningkatan P0–P3: Streaming Native, Hugging Face, LocalSend v2, 10 Bahasa & Docker (`v1.6.0`)
+
+- **Ketahanan HTTP Engine (`P0`):** Menambahkan `HostLimits` per host (`crates/engine/src/host_limits.rs`) dan `detect_early_body_poison()` untuk menolak respons `200`/`206` palsu berisi pesan limit/HTML/error sebelum menulis byte ke file.
+- **Bundel CLI & 12 Tool MCP (`P0`):** Membundel `dropdock-cli.exe` ke dalam installer, menyamakan path database ke `dropdock.db`, memperluas `crates/engine/src/mcp.rs` dari 7 ke **12 tool**, serta menambahkan tab **Pengaturan -> MCP & CLI**.
+- **HLS/DASH Native, Multiple Named Queues, HTML Drop & Software Rendering (`P1`):** Menambahkan downloader `.m3u8` (AES-128-CBC + PKCS7) dan `.mpd` native (`crates/engine/src/streaming.rs`), fallback `--software-rendering`, modularisasi `manager.rs`, migrasi SQLite v4 untuk antrian bernama, *drag & drop* HTML multi-tautan, ekspor URL `.txt`, `bench_server`, dan paket Windows portabel `.zip`.
+- **Hugging Face, SponsorBlock, Convert/Make Smaller, Digest/NTLM, BEP 19 & LocalSend v2 (`P2`):** Menambahkan pencarian/inspeksi/antrian GGUF Hugging Face (`crates/engine/src/huggingface.rs`, deteksi LM Studio, mirror & token gated), SponsorBlock + chapter + dialog FFmpeg **Convert** / **Make Smaller** target MB, autentikasi HTTP **Digest** & **NTLM** (`crates/engine/src/http_auth.rs`), **BEP 19 Web Seeds**, serta kompatibilitas **LocalSend v2** (`/api/localsend/v2/*`).
+- **Layer OS Lintas Platform, Webhooks, OpenAPI 3.1, Docker, 10 Bahasa (termasuk RTL) & Daftar Virtualized (`P3`):** Menambahkan dukungan daya Linux/macOS & path cache POSIX, webhook HMAC-SHA256 (`crates/engine/src/webhooks.rs`), `GET /api/v1/openapi.json`, `Dockerfile` + `docker-compose.yml` headless, **10 bahasa UI** (EN, ID, ES, DE, FR, PT-BR, RU, JA, ZH-CN, dan Arab **RTL**), serta toggle **Daftar unduhan tervirtualisasi**.
+- **Perapian UI:** Mengganti ikon *Applications* 9-titik menjadi `install-desktop-outline`, menghapus tab/route dev *UI Gallery*, dan merapikan baris **Remote & JSON-RPC Server** menjadi satu baris horizontal.
+
+---
+
 ## Arsitektur & Stack Teknologi
 
 | Lapisan | Teknologi & Tugas |
@@ -369,7 +380,7 @@ Mulai dari file tunggal, pembaruan tautan CDN kedaluwarsa tanpa mengulang dari n
 ## Instalasi & Mulai Cepat
 
 ### Pengguna (Windows 10/11 x64)
-1. Unduh **`DropDock_1.5.6_x64-setup.exe`** dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Unduh **`DropDock_1.6.0_x64-setup.exe`** (atau **`DropDock_1.6.0_windows-x64-portable.zip`**) dari **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Jalankan installer NSIS (otomatis mendaftarkan entri Native Messaging host lokal).
 3. Buka **DropDock**, masuk ke **Pengaturan -> Ekstensi** untuk menghubungkan Chrome, Edge, atau Firefox.
 

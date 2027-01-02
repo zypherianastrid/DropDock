@@ -7,7 +7,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::db::DbHandle;
 use crate::devices::{DeviceRegistry, send_url_to_device};
+use crate::integrity::ChecksumAlgorithm;
 use crate::manager::{DownloadManager, EnqueueDownloadInput};
+use crate::models::DownloadStatus;
+use std::time::{Duration, Instant};
 
 /// MCP JSON-RPC 2.0 request payload.
 #[derive(Debug, Clone, Deserialize)]
@@ -137,6 +140,65 @@ pub fn mcp_tool_definitions() -> Value {
                 },
                 "required": ["deviceId", "url"]
             }
+        },
+        {
+            "name": "wait_for_download",
+            "description": "Wait until a download finishes, fails, or is paused (up to 1800 seconds).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Download ID" },
+                    "timeoutSecs": { "type": "integer", "description": "Maximum seconds to wait (default 60, max 1800)" }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "remove_downloads",
+            "description": "Remove one or more downloads from DropDock's list (keeps files on disk unless deleteFiles is true).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ids": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Download IDs to remove"
+                    },
+                    "deleteFiles": { "type": "boolean", "description": "Whether to delete downloaded files from disk (default false)" }
+                },
+                "required": ["ids"]
+            }
+        },
+        {
+            "name": "set_speed_limit",
+            "description": "Set or clear the global download speed limit in KB/s (0 or null lifts the limit).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kbps": { "type": ["integer", "null"], "description": "Global speed limit in KB/s (0 or null for uncapped)" }
+                }
+            }
+        },
+        {
+            "name": "list_queues",
+            "description": "Return queue summary counts, active global speed limit, and schedule window status.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "verify_download",
+            "description": "Verify a completed download against an expected hash (sha256, sha1, md5, or crc32).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Download ID" },
+                    "algorithm": { "type": "string", "description": "Hash algorithm: sha256 (default), sha1, md5, crc32" },
+                    "expectedHash": { "type": "string", "description": "Expected hex digest" }
+                },
+                "required": ["id", "expectedHash"]
+            }
         }
     ])
 }
@@ -170,6 +232,19 @@ pub async fn handle_mcp_request(
         "ping" => McpResponse::ok(id, json!({})),
         "tools/list" => McpResponse::ok(id, json!({ "tools": mcp_tool_definitions() })),
         "tools/call" => {
+            let mcp_enabled = db.get_settings().map(|s| s.mcp_enabled).unwrap_or(false);
+            if !mcp_enabled {
+                return Some(McpResponse::ok(
+                    id,
+                    json!({
+                        "content": [{
+                            "type": "text",
+                            "text": "MCP & CLI access is disabled. Enable it in DropDock -> Settings -> MCP & CLI."
+                        }],
+                        "isError": true
+                    }),
+                ));
+            }
             let params = req.params.unwrap_or(Value::Null);
             let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
@@ -342,6 +417,145 @@ async fn dispatch_mcp_tool(
                 .map_err(|e| e.to_string())?;
             Ok(format!("Sent {url} to device {}", dev.name))
         }
+        "wait_for_download" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing id".to_owned())?;
+            let timeout_secs = args
+                .get("timeoutSecs")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(60)
+                .clamp(1, 1800);
+            let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+            loop {
+                let item = db
+                    .get_download(id)
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| format!("Download {id} not found"))?;
+                if matches!(
+                    item.status,
+                    DownloadStatus::Completed | DownloadStatus::Failed | DownloadStatus::Paused
+                ) {
+                    return serde_json::to_string_pretty(&item).map_err(|e| e.to_string());
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "Timed out waiting for download {id} after {timeout_secs}s (status: {:?})",
+                        item.status
+                    ));
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        "remove_downloads" => {
+            let ids: Vec<String> = args
+                .get("ids")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| "missing ids array".to_owned())?
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+            if ids.is_empty() {
+                return Err("ids array cannot be empty".to_owned());
+            }
+            let delete_files = args
+                .get("deleteFiles")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let count = ids.len();
+            manager
+                .remove_downloads(ids, delete_files, true)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(format!(
+                "Removed {count} download(s) (deleteFiles={delete_files})"
+            ))
+        }
+        "set_speed_limit" => {
+            let raw = args.get("kbps").and_then(|v| v.as_u64());
+            let limit = raw.filter(|&n| n > 0);
+            let mut settings = db.get_settings().map_err(|e| e.to_string())?;
+            settings.speed_limit_kbps = limit;
+            db.update_settings(settings.clone())
+                .map_err(|e| e.to_string())?;
+            manager.apply_live_settings(&settings).await;
+            match limit {
+                Some(v) => Ok(format!("Global speed limit set to {v} KB/s")),
+                None => Ok("Global speed limit cleared (uncapped)".to_owned()),
+            }
+        }
+        "list_queues" => {
+            let settings = db.get_settings().map_err(|e| e.to_string())?;
+            let items = db
+                .list_downloads(None, None, None)
+                .map_err(|e| e.to_string())?;
+            let mut downloading = 0usize;
+            let mut queued = 0usize;
+            let mut paused = 0usize;
+            let mut completed = 0usize;
+            let mut failed = 0usize;
+            let mut scheduled = 0usize;
+            for item in &items {
+                match item.status {
+                    DownloadStatus::Downloading
+                    | DownloadStatus::Probing
+                    | DownloadStatus::Finalizing
+                    | DownloadStatus::Verifying => {
+                        downloading += 1;
+                    }
+                    DownloadStatus::Queued => queued += 1,
+                    DownloadStatus::Paused => paused += 1,
+                    DownloadStatus::Completed => completed += 1,
+                    DownloadStatus::Failed => failed += 1,
+                    DownloadStatus::Scheduled => scheduled += 1,
+                }
+            }
+            serde_json::to_string_pretty(&json!({
+                "total": items.len(),
+                "downloading": downloading,
+                "queued": queued,
+                "paused": paused,
+                "scheduled": scheduled,
+                "completed": completed,
+                "failed": failed,
+                "speedLimitKbps": settings.speed_limit_kbps,
+                "simultaneousDownloads": settings.simultaneous_downloads,
+                "connectionsPerDownload": settings.connections_per_download,
+                "scheduleWindowEnabled": settings.schedule_window_enabled,
+                "scheduleStartTime": settings.schedule_start_time,
+                "scheduleStopTime": settings.schedule_stop_time,
+            }))
+            .map_err(|e| e.to_string())
+        }
+        "verify_download" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing id".to_owned())?;
+            let expected = args
+                .get("expectedHash")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing expectedHash".to_owned())?;
+            let alg = match args
+                .get("algorithm")
+                .and_then(|v| v.as_str())
+                .unwrap_or("sha256")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "sha256" | "sha-256" => ChecksumAlgorithm::Sha256,
+                "sha1" | "sha-1" => ChecksumAlgorithm::Sha1,
+                "md5" => ChecksumAlgorithm::Md5,
+                "crc32" | "crc-32" => ChecksumAlgorithm::Crc32,
+                other => return Err(format!("Unsupported algorithm: {other}")),
+            };
+            let report = manager
+                .verify_download_checksum(id, alg, Some(expected.to_owned()))
+                .await
+                .map_err(|e| e.to_string())?;
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
+        }
         other => Err(format!("Unknown MCP tool: {other}")),
     }
 }
@@ -426,9 +640,10 @@ mod tests {
         .await
         .expect("tools list");
         let tools = list.result.unwrap()["tools"].as_array().unwrap().len();
-        assert_eq!(tools, 7);
+        assert_eq!(tools, 12);
 
-        let call = handle_mcp_request(
+        // Disabled by default -> tool calls must be rejected with guidance message.
+        let blocked = handle_mcp_request(
             &manager,
             &db,
             &devices,
@@ -440,7 +655,75 @@ mod tests {
             },
         )
         .await
+        .expect("blocked call");
+        let blocked_res = blocked.result.unwrap();
+        assert_eq!(blocked_res["isError"], true);
+        assert!(
+            blocked_res["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Settings -> MCP & CLI")
+        );
+
+        // Enable MCP access in settings and verify new tools work cleanly.
+        let mut settings = db.get_settings().expect("get settings");
+        settings.mcp_enabled = true;
+        db.update_settings(settings).expect("update settings");
+
+        let call = handle_mcp_request(
+            &manager,
+            &db,
+            &devices,
+            McpRequest {
+                jsonrpc: Some("2.0".to_owned()),
+                id: Some(json!(4)),
+                method: "tools/call".to_owned(),
+                params: Some(json!({ "name": "list_downloads", "arguments": {} })),
+            },
+        )
+        .await
         .expect("tools call");
         assert_eq!(call.result.unwrap()["isError"], false);
+
+        let limit_call = handle_mcp_request(
+            &manager,
+            &db,
+            &devices,
+            McpRequest {
+                jsonrpc: Some("2.0".to_owned()),
+                id: Some(json!(5)),
+                method: "tools/call".to_owned(),
+                params: Some(json!({ "name": "set_speed_limit", "arguments": { "kbps": 2048 } })),
+            },
+        )
+        .await
+        .expect("speed limit call");
+        assert_eq!(limit_call.result.unwrap()["isError"], false);
+        assert_eq!(
+            db.get_settings().expect("settings").speed_limit_kbps,
+            Some(2048)
+        );
+
+        let queues_call = handle_mcp_request(
+            &manager,
+            &db,
+            &devices,
+            McpRequest {
+                jsonrpc: Some("2.0".to_owned()),
+                id: Some(json!(6)),
+                method: "tools/call".to_owned(),
+                params: Some(json!({ "name": "list_queues", "arguments": {} })),
+            },
+        )
+        .await
+        .expect("list queues call");
+        let queues_res = queues_call.result.unwrap();
+        assert_eq!(queues_res["isError"], false);
+        assert!(
+            queues_res["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("\"speedLimitKbps\": 2048")
+        );
     }
 }

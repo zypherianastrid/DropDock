@@ -43,7 +43,7 @@ export const commands = {
 	grabPageLinks: (url: string, depth: number, maxPages: number | null, options?: InvokeOptions) => __TAURI_INVOKE<GrabPageResult_Serialize>("grab_page_links", { url, depth, maxPages }, options),
 	resolveGoogleDriveUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<GoogleDriveResolved_Serialize | null>("resolve_google_drive_url", { url }, options),
 	pickTorrentFile: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_torrent_file", undefined, options),
-	probeTorrent: (input: ProbeTorrentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TorrentProbeMetadata>("probe_torrent", { input }, options),
+	probeTorrent: (input: ProbeTorrentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TorrentProbeMetadata_Serialize>("probe_torrent", { input }, options),
 	isTorrentSourceUrl: (source: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_torrent_source_url", { source }, options),
 	startTorrent: (input: EnqueueTorrentInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<DownloadItem_Serialize>("start_torrent", { input }, options),
 	updateTorrentFiles: (id: string, selectedIndices: number[], options?: InvokeOptions) => __TAURI_INVOKE<TorrentFileEntry[]>("update_torrent_files", { id, selectedIndices }, options),
@@ -99,6 +99,13 @@ export const commands = {
 	restoreBuiltinRules: (options?: InvokeOptions) => __TAURI_INVOKE<RoutingRule_Serialize[]>("restore_builtin_rules", undefined, options),
 	getTempCacheStats: (options?: InvokeOptions) => __TAURI_INVOKE<CacheStats>("get_temp_cache_stats", undefined, options),
 	purgeTempCache: (options?: InvokeOptions) => __TAURI_INVOKE<CacheStats>("purge_temp_cache", undefined, options),
+	listQueues: (options?: InvokeOptions) => __TAURI_INVOKE<DownloadQueue_Serialize[]>("list_queues", undefined, options),
+	upsertQueue: (queue: DownloadQueue_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<DownloadQueue_Serialize>("upsert_queue", { queue }, options),
+	deleteQueue: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_queue", { id }, options),
+	assignDownloadQueue: (downloadId: string, queueId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("assign_download_queue", { downloadId, queueId }, options),
+	listDownloadQueueMap: (options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: string }>("list_download_queue_map", undefined, options),
+	reloadWebview: (options?: InvokeOptions) => __TAURI_INVOKE<null>("reload_webview", undefined, options),
+	getMcpCliInfo: (options?: InvokeOptions) => __TAURI_INVOKE<McpCliInfo>("get_mcp_cli_info", undefined, options),
 	getNativeMessagingStatus: (options?: InvokeOptions) => __TAURI_INVOKE<NativeMessagingStatus>("get_native_messaging_status", undefined, options),
 	repairBrowserIntegration: (options?: InvokeOptions) => __TAURI_INVOKE<NativeMessagingStatus>("repair_browser_integration", undefined, options),
 	detectInstalledBrowsers: (options?: InvokeOptions) => __TAURI_INVOKE<DetectedBrowserInfo_Serialize[]>("detect_installed_browsers", undefined, options),
@@ -114,6 +121,11 @@ export const commands = {
 	discoverLanDevices: (options?: InvokeOptions) => __TAURI_INVOKE<DiscoveredDevice[]>("discover_lan_devices", undefined, options),
 	sendUrlToDevice: (deviceId: string, url: string, filename: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("send_url_to_device", { deviceId, url, filename }, options),
 	handoverFileToDevice: (deviceId: string, filePath: string, options?: InvokeOptions) => __TAURI_INVOKE<HandoverRecord>("handover_file_to_device", { deviceId, filePath }, options),
+	discoverLocalsendDevices: (options?: InvokeOptions) => __TAURI_INVOKE<DiscoveredDevice[]>("discover_localsend_devices", undefined, options),
+	searchHuggingfaceModels: (query: string, limit: number | null, mirrorBase: string | null, options?: InvokeOptions) => __TAURI_INVOKE<HuggingFaceModelSummary_Serialize[]>("search_huggingface_models", { query, limit, mirrorBase }, options),
+	listHuggingfaceModelFiles: (repoOrUrl: string, revision: string | null, quantFilter: string | null, mirrorBase: string | null, options?: InvokeOptions) => __TAURI_INVOKE<HuggingFaceModelPlan_Serialize>("list_huggingface_model_files", { repoOrUrl, revision, quantFilter, mirrorBase }, options),
+	getLmStudioModelsDir: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_lm_studio_models_dir", undefined, options),
+	convertOrShrinkMedia: (inputPath: string, outputPath: string | null, format: MediaConvertFormat | null, targetMb: number | null, options?: InvokeOptions) => __TAURI_INVOKE<MediaToolResult_Serialize>("convert_or_shrink_media", { inputPath, outputPath, format, targetMb }, options),
 };
 
 /** Built-in Tauri events */
@@ -213,6 +225,16 @@ export type AppSettings_Deserialize = {
 	torrentPauseOnMetered?: boolean,
 	debridProvider?: DebridProvider,
 	debridApiKey?: string | null,
+	mcpEnabled?: boolean,
+	softwareRendering?: boolean,
+	huggingfaceToken?: string | null,
+	huggingfaceMirror?: string,
+	mediaSponsorblockEnabled?: boolean,
+	mediaEmbedChapters?: boolean,
+	webhookEnabled?: boolean,
+	webhookUrl?: string,
+	webhookSecret?: string | null,
+	virtualizedDownloadsList?: boolean,
 };
 
 /**  Full persisted DropDock configuration covering all Settings tabs (Section 7.1). */
@@ -266,6 +288,16 @@ export type AppSettings_Serialize = {
 	torrentPauseOnMetered: boolean,
 	debridProvider: DebridProvider,
 	debridApiKey: string | null,
+	mcpEnabled: boolean,
+	softwareRendering: boolean,
+	huggingfaceToken: string | null,
+	huggingfaceMirror: string,
+	mediaSponsorblockEnabled: boolean,
+	mediaEmbedChapters: boolean,
+	webhookEnabled: boolean,
+	webhookUrl: string,
+	webhookSecret: string | null,
+	virtualizedDownloadsList: boolean,
 };
 
 /**  Result returned by non-extracting ZIP archive CRC verification. */
@@ -591,6 +623,33 @@ export type DownloadPreviewInfo_Serialize = {
 	mimeHint: string,
 };
 
+/**  Persistent named download queue with independent concurrency and rate limit policies. */
+export type DownloadQueue = DownloadQueue_Serialize | DownloadQueue_Deserialize;
+
+/**  Persistent named download queue with independent concurrency and rate limit policies. */
+export type DownloadQueue_Deserialize = {
+	id: string,
+	name: string,
+	maxConcurrent: number,
+	speedLimitKbps?: number | null,
+	position: number,
+	isBuiltin: boolean,
+	createdAt: number,
+	updatedAt: number,
+};
+
+/**  Persistent named download queue with independent concurrency and rate limit policies. */
+export type DownloadQueue_Serialize = {
+	id: string,
+	name: string,
+	maxConcurrent: number,
+	speedLimitKbps: number | null,
+	position: number,
+	isBuiltin: boolean,
+	createdAt: number,
+	updatedAt: number,
+};
+
 /**  Transfer lifecycle states aligned with Section 7.2 & Tahap 5 state machine. */
 export type DownloadStatus = "queued" | "probing" | "downloading" | "paused" | "failed" | "finalizing" | "verifying" | "completed" | "scheduled";
 
@@ -851,7 +910,74 @@ export type HandoverRecord = {
 	receivedAt: number,
 };
 
-export type HistoryExportFormat = "csv" | "json";
+export type HistoryExportFormat = "csv" | "json" | "txt";
+
+/**  Downloadable repository file entry with optional LFS SHA-256 digest and detected GGUF quant tag. */
+export type HuggingFaceFileEntry = HuggingFaceFileEntry_Serialize | HuggingFaceFileEntry_Deserialize;
+
+/**  Downloadable repository file entry with optional LFS SHA-256 digest and detected GGUF quant tag. */
+export type HuggingFaceFileEntry_Deserialize = {
+	path: string,
+	sizeBytes?: number | null,
+	sha256?: string | null,
+	downloadUrl: string,
+	isGguf: boolean,
+	quantization?: string | null,
+};
+
+/**  Downloadable repository file entry with optional LFS SHA-256 digest and detected GGUF quant tag. */
+export type HuggingFaceFileEntry_Serialize = {
+	path: string,
+	sizeBytes: number | null,
+	sha256: string | null,
+	downloadUrl: string,
+	isGguf: boolean,
+	quantization: string | null,
+};
+
+/**  Resolved file list for a Hugging Face model repository. */
+export type HuggingFaceModelPlan = HuggingFaceModelPlan_Serialize | HuggingFaceModelPlan_Deserialize;
+
+/**  Resolved file list for a Hugging Face model repository. */
+export type HuggingFaceModelPlan_Deserialize = {
+	repoId: string,
+	revision: string,
+	mirrorBaseUrl: string,
+	files: HuggingFaceFileEntry_Deserialize[],
+	ggufVariants: string[],
+};
+
+/**  Resolved file list for a Hugging Face model repository. */
+export type HuggingFaceModelPlan_Serialize = {
+	repoId: string,
+	revision: string,
+	mirrorBaseUrl: string,
+	files: HuggingFaceFileEntry_Serialize[],
+	ggufVariants: string[],
+};
+
+/**  Search summary returned by Hugging Face's `/api/models` endpoint. */
+export type HuggingFaceModelSummary = HuggingFaceModelSummary_Serialize | HuggingFaceModelSummary_Deserialize;
+
+/**  Search summary returned by Hugging Face's `/api/models` endpoint. */
+export type HuggingFaceModelSummary_Deserialize = {
+	id: string,
+	downloads: number,
+	likes: number,
+	gated: boolean,
+	pipelineTag?: string | null,
+	lastModified?: string | null,
+};
+
+/**  Search summary returned by Hugging Face's `/api/models` endpoint. */
+export type HuggingFaceModelSummary_Serialize = {
+	id: string,
+	downloads: number,
+	likes: number,
+	gated: boolean,
+	pipelineTag: string | null,
+	lastModified: string | null,
+};
 
 /**  Result returned when automatically locating a browser and adding/registering the DropDock extension. */
 export type InstallBrowserExtensionResult = InstallBrowserExtensionResult_Serialize | InstallBrowserExtensionResult_Deserialize;
@@ -893,8 +1019,18 @@ export type Library = {
 	updatedAt: number,
 };
 
+export type McpCliInfo = {
+	cliPath: string,
+	cliInstalled: boolean,
+	dbPath: string,
+	version: string,
+};
+
 /**  Audio conversion target when downloading audio-only media via yt-dlp + FFmpeg. */
 export type MediaAudioFormat = "original" | "mp3" | "opus" | "flac";
+
+/**  Target format for post-download FFmpeg conversion. */
+export type MediaConvertFormat = "mp4" | "mkv" | "webm" | "mp3" | "opus" | "flac";
 
 /**  Options for enqueuing a `yt-dlp` + `FFmpeg` media/playlist/channel download. */
 export type MediaDownloadInput = MediaDownloadInput_Serialize | MediaDownloadInput_Deserialize;
@@ -915,6 +1051,9 @@ export type MediaDownloadInput_Deserialize = {
 	cookiesFromBrowser?: string | null,
 	cookiesHeader?: string | null,
 	startPaused: boolean,
+	sponsorblockRemove?: string | null,
+	sponsorblockMark?: string | null,
+	embedChapters?: boolean | null,
 };
 
 /**  Options for enqueuing a `yt-dlp` + `FFmpeg` media/playlist/channel download. */
@@ -933,6 +1072,9 @@ export type MediaDownloadInput_Serialize = {
 	cookiesFromBrowser: string | null,
 	cookiesHeader: string | null,
 	startPaused: boolean,
+	sponsorblockRemove?: string | null,
+	sponsorblockMark?: string | null,
+	embedChapters?: boolean | null,
 };
 
 /**  Selectable video/audio quality format discovered by `yt-dlp`. */
@@ -1012,6 +1154,25 @@ export type MediaProbeResult_Serialize = {
 	formats: MediaFormatOption_Serialize[],
 	subtitleLangs: string[],
 	entries: MediaPlaylistEntry_Serialize[],
+};
+
+/**  Result metadata returned by post-download FFmpeg **Convert** or **Make Smaller** tools. */
+export type MediaToolResult = MediaToolResult_Serialize | MediaToolResult_Deserialize;
+
+/**  Result metadata returned by post-download FFmpeg **Convert** or **Make Smaller** tools. */
+export type MediaToolResult_Deserialize = {
+	outputPath: string,
+	sizeBytes: number,
+	targetBytes?: number | null,
+	videoBitrateKbps?: number | null,
+};
+
+/**  Result metadata returned by post-download FFmpeg **Convert** or **Make Smaller** tools. */
+export type MediaToolResult_Serialize = {
+	outputPath: string,
+	sizeBytes: number,
+	targetBytes: number | null,
+	videoBitrateKbps: number | null,
 };
 
 /**  Availability of external `yt-dlp` and `ffmpeg` binaries on the host. */
@@ -1385,13 +1546,28 @@ export type TorrentLiveStats = {
 };
 
 /**  Extracted BitTorrent metadata used to preview and select files before starting. */
-export type TorrentProbeMetadata = {
+export type TorrentProbeMetadata = TorrentProbeMetadata_Serialize | TorrentProbeMetadata_Deserialize;
+
+/**  Extracted BitTorrent metadata used to preview and select files before starting. */
+export type TorrentProbeMetadata_Deserialize = {
 	name: string,
 	infoHash: string,
 	totalBytes: number,
 	files: TorrentFileEntry[],
 	suggestedCategory: Category,
 	isMagnet: boolean,
+	webSeeds?: string[],
+};
+
+/**  Extracted BitTorrent metadata used to preview and select files before starting. */
+export type TorrentProbeMetadata_Serialize = {
+	name: string,
+	infoHash: string,
+	totalBytes: number,
+	files: TorrentFileEntry[],
+	suggestedCategory: Category,
+	isMagnet: boolean,
+	webSeeds: string[],
 };
 
 /**  Persistent RSS/Atom torrent feed subscription with regex and size filters. */

@@ -5,10 +5,10 @@ import {
 } from "../../lib/fileExtensions";
 import {
   IconAlbumOutline,
-  IconApps,
   IconAudioFileOutline,
   IconCode,
   IconDatabaseOutline,
+  IconDeployedCodeOutline,
   IconDescriptionOutline,
   IconDraftOutline,
   IconDrawOutline,
@@ -16,6 +16,7 @@ import {
   IconFontDownloadOutline,
   IconHubOutline,
   IconImageOutline,
+  IconInstallDesktopOutline,
   IconKeyOutline,
   IconMemory,
   IconMenuBookOutline,
@@ -182,7 +183,9 @@ function renderCategoryGlyph(category: Category, sizeClass: string) {
     case "media":
       return <IconMovieOutline aria-hidden="true" className={sizeClass} />;
     case "applications":
-      return <IconApps aria-hidden="true" className={sizeClass} />;
+      return (
+        <IconInstallDesktopOutline aria-hidden="true" className={sizeClass} />
+      );
     case "compressed":
       return <IconFolderZipOutline aria-hidden="true" className={sizeClass} />;
     default:
@@ -201,11 +204,15 @@ function renderFamilyGlyph(
     case "disc":
       return <IconAlbumOutline aria-hidden="true" className={sizeClass} />;
     case "installer":
-      return <IconApps aria-hidden="true" className={sizeClass} />;
+      return (
+        <IconInstallDesktopOutline aria-hidden="true" className={sizeClass} />
+      );
     case "mobile":
       return <IconPhoneAndroidOutline aria-hidden="true" className={sizeClass} />;
     case "package":
-      return <IconApps aria-hidden="true" className={sizeClass} />;
+      return (
+        <IconDeployedCodeOutline aria-hidden="true" className={sizeClass} />
+      );
     case "terminal":
       return <IconTerminal aria-hidden="true" className={sizeClass} />;
     case "pdf":

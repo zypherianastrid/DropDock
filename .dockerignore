@@ -1,0 +1,10 @@
+target
+node_modules
+dist
+extension/dist
+.git
+.github
+docs
+src
+*.png
+*.jpg

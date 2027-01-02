@@ -1402,6 +1402,11 @@ async fn process_pipe_request(
                         cookies_from_browser: None,
                         cookies_header: custom_headers.get("Cookie").cloned(),
                         start_paused,
+                        sponsorblock_remove: settings
+                            .media_sponsorblock_enabled
+                            .then(|| "sponsor,selfpromo,interaction".to_owned()),
+                        sponsorblock_mark: None,
+                        embed_chapters: Some(settings.media_embed_chapters),
                     })
                     .await;
                 return match media_res {

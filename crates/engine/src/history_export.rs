@@ -9,6 +9,7 @@ use crate::models::DownloadHistoryItem;
 pub enum HistoryExportFormat {
     Csv,
     Json,
+    Txt,
 }
 
 fn csv_escape_field(value: &str) -> String {
@@ -20,12 +21,34 @@ fn csv_escape_field(value: &str) -> String {
     }
 }
 
-/// Formats RFC-4180 CSV or pretty JSON reports from persisted `DownloadHistoryItem` rows.
+/// Formats a plain UTF-8 list of unique non-empty URLs, one per line (`\r\n` on Windows).
+pub fn export_urls_txt(urls: &[String]) -> String {
+    let mut seen = std::collections::HashSet::new();
+    let mut lines = Vec::new();
+    for raw in urls {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && seen.insert(trimmed.to_owned()) {
+            lines.push(trimmed);
+        }
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut out = lines.join("\r\n");
+    out.push_str("\r\n");
+    out
+}
+
+/// Formats RFC-4180 CSV, pretty JSON, or one-URL-per-line TXT reports from persisted `DownloadHistoryItem` rows.
 pub fn export_history_items(
     items: &[DownloadHistoryItem],
     format: HistoryExportFormat,
 ) -> Result<String, EngineError> {
     match format {
+        HistoryExportFormat::Txt => {
+            let urls: Vec<String> = items.iter().map(|i| i.url.clone()).collect();
+            Ok(export_urls_txt(&urls))
+        }
         HistoryExportFormat::Json => serde_json::to_string_pretty(items)
             .map_err(|err| EngineError::Serialization(err.to_string())),
         HistoryExportFormat::Csv => {
@@ -111,5 +134,17 @@ mod tests {
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded[0]["id"], "hist-1");
         assert_eq!(decoded[0]["totalBytes"], 2048);
+    }
+
+    #[test]
+    fn export_history_txt_outputs_deduplicated_urls_one_per_line() {
+        let mut rows = sample_rows();
+        rows.push(rows[0].clone());
+        let txt = export_history_items(&rows, HistoryExportFormat::Txt)
+            .expect("txt export succeeds");
+        assert_eq!(
+            txt,
+            "https://cdn.example.org/report.zip?a=1&b=2\r\n"
+        );
     }
 }

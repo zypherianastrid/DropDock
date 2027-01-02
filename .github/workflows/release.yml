@@ -1,0 +1,111 @@
+name: Release Windows Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-x64-release
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Rust engine tests
+        run: cargo test -p engine --lib
+
+      - name: Run frontend typecheck & tests
+        run: |
+          pnpm typecheck
+          pnpm test
+
+      - name: Build browser extensions
+        run: pnpm build:extension
+
+      - name: Build release dropdock-cli
+        run: cargo build --release -p dropdock-cli
+
+      - name: Build Windows NSIS & MSI installers
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm tauri build --bundles nsis,msi --config src-tauri/tauri.release.conf.json
+
+      - name: Package Windows portable ZIP
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $stage = Join-Path $env:RUNNER_TEMP "dropdock-portable-$ver"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/dropdock.exe" $stage
+          Copy-Item "target/release/dropdock-cli.exe" $stage
+          Copy-Item "extension/dist" (Join-Path $stage "extensions") -Recurse
+          "portable=true`nversion=$ver" | Set-Content -LiteralPath (Join-Path $stage "portable.txt") -Encoding utf8
+          New-Item -ItemType Directory -Force -Path "target/release/bundle/portable" | Out-Null
+          Compress-Archive -Path "$stage/*" -DestinationPath "target/release/bundle/portable/DropDock_${ver}_windows-x64-portable.zip" -CompressionLevel Optimal
+
+      - name: Generate signed latest.json (when signing key configured)
+        if: ${{ env.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: node scripts/generate-latest-json.mjs
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $files = @(
+            Get-ChildItem "target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue
+            Get-ChildItem "target/release/bundle/msi/*.msi" -ErrorAction SilentlyContinue
+            Get-ChildItem "target/release/bundle/portable/*.zip" -ErrorAction SilentlyContinue
+            Get-ChildItem "extension/dist/*.zip" -ErrorAction SilentlyContinue
+            Get-ChildItem "extension/dist/firefox/*.xpi" -ErrorAction SilentlyContinue
+          )
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLower()
+            "$h  $($f.Name)"
+          }
+          $lines | Set-Content -LiteralPath "SHA256SUMS.txt" -Encoding ascii
+          Get-Content "SHA256SUMS.txt"
+
+      - name: Upload release artifacts
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.sig
+            target/release/bundle/nsis/latest.json
+            target/release/bundle/msi/*.msi
+            target/release/bundle/portable/*.zip
+            extension/dist/dropdock-chromium.zip
+            extension/dist/dropdock-chrome-store.zip
+            extension/dist/firefox/dropdock@dropdock.app.xpi
+            SHA256SUMS.txt

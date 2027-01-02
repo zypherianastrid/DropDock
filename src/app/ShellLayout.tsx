@@ -31,7 +31,6 @@ import {
   Button,
   DropDockMark,
   IconAdd,
-  IconApps,
   IconCheck,
   IconClose,
   IconCropSquareOutline,
@@ -41,11 +40,11 @@ import {
   IconFilterNoneOutline,
   IconFolderZipOutline,
   IconGraphicEq,
+  IconInstallDesktopOutline,
   IconInventory2Outline,
   IconLink,
   IconMoreHoriz,
   IconMovieOutline,
-  IconPaletteOutline,
   IconPauseOutline,
   IconRemove,
   IconScheduleOutline,
@@ -72,15 +71,10 @@ const MANAGE_LIBRARIES_MENU_ID = "__manage_libraries__";
 
 export interface ShellLayoutProps {
   metadata: AppMetadata;
-  showDevGallery: boolean;
   children: ReactNode;
 }
 
-export function ShellLayout({
-  metadata,
-  showDevGallery,
-  children,
-}: ShellLayoutProps) {
+export function ShellLayout({ metadata, children }: ShellLayoutProps) {
   const { t, i18n } = useTranslation();
   const [location, navigate] = useLocation();
   const { searchQuery, setSearchQuery } = useAppSearch();
@@ -248,7 +242,7 @@ export function ShellLayout({
     {
       path: "/categories/applications",
       label: t("sidebar.applications"),
-      icon: IconApps,
+      icon: IconInstallDesktopOutline,
     },
     {
       path: "/categories/compressed",
@@ -311,6 +305,7 @@ export function ShellLayout({
       const types = Array.from(event.dataTransfer?.types ?? []);
       return (
         types.includes("text/uri-list") ||
+        types.includes("text/html") ||
         types.includes("text/plain") ||
         types.includes("Files")
       );
@@ -344,7 +339,22 @@ export function ShellLayout({
 
       const uriList = event.dataTransfer?.getData("text/uri-list") ?? "";
       const plain = event.dataTransfer?.getData("text/plain") ?? "";
-      const directUrls = extractUrlsFromText(`${uriList}\n${plain}`);
+      const html = event.dataTransfer?.getData("text/html") ?? "";
+      const htmlLinks: string[] = [];
+      if (html && typeof DOMParser !== "undefined") {
+        try {
+          const doc = new DOMParser().parseFromString(html, "text/html");
+          for (const anchor of Array.from(doc.querySelectorAll("a[href]"))) {
+            const href = anchor.getAttribute("href");
+            if (href) htmlLinks.push(href);
+          }
+        } catch {
+          // Ignore malformed dragged HTML fragments
+        }
+      }
+      const directUrls = extractUrlsFromText(
+        `${uriList}\n${htmlLinks.join("\n")}\n${plain}`,
+      );
       if (directUrls.length > 0) {
         openAddModal(directUrls);
         return;
@@ -662,15 +672,6 @@ export function ShellLayout({
                   {storageLabel}
                 </span>
               </div>
-              {showDevGallery ? (
-                <SidebarItem
-                  label={t("sidebar.uiGallery")}
-                  icon={<IconPaletteOutline className="w-4 h-4" />}
-                  layoutId="sidebar-active-pill"
-                  active={normalizedPath === "/gallery"}
-                  onPress={() => navigate("/gallery")}
-                />
-              ) : null}
               <SidebarItem
                 label={t("sidebar.settingsAndRules")}
                 icon={<IconSettingsOutline className="w-4 h-4" />}

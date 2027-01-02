@@ -42,6 +42,7 @@ import IconGraphicEq from "~icons/material-symbols/graphic-eq";
 import IconHubOutline from "~icons/material-symbols/hub-outline";
 import IconImageOutline from "~icons/material-symbols/image-outline";
 import IconInfoOutline from "~icons/material-symbols/info-outline";
+import IconInstallDesktopOutline from "~icons/material-symbols/install-desktop-outline";
 import IconInventory2Outline from "~icons/material-symbols/inventory-2-outline";
 import IconKeyOutline from "~icons/material-symbols/key-outline";
 import IconKeyboardReturn from "~icons/material-symbols/keyboard-return";
@@ -141,6 +142,7 @@ export {
   IconHubOutline,
   IconImageOutline,
   IconInfoOutline,
+  IconInstallDesktopOutline,
   IconInventory2Outline,
   IconKeyboardReturn,
   IconKeyOutline,

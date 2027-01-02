@@ -298,4 +298,35 @@ describe("Settings & Rules (6-Tab Configuration)", () => {
       }
     }
   });
+
+  it("renders the MCP & CLI tab with default-off toggle, 12 tools, and ready client config", async () => {
+    const { hook } = memoryLocation({ path: "/settings", record: true });
+    render(<App locationHook={hook} />);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "MCP & CLI" }));
+    await waitFor(() => {
+      expect(screen.getByText("AI Agents & MCP Access")).toBeTruthy();
+    });
+
+    const toggle = screen.getByRole("switch", {
+      name: "Allow AI agents and CLI (MCP)",
+    }) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(useAppStore.getState().settings.mcpEnabled).toBe(true);
+    });
+
+    expect(screen.getByText("wait_for_download")).toBeTruthy();
+    expect(screen.getByText("remove_downloads")).toBeTruthy();
+    expect(screen.getByText("set_speed_limit")).toBeTruthy();
+    expect(screen.getByText("list_queues")).toBeTruthy();
+    expect(screen.getByText("verify_download")).toBeTruthy();
+    expect(
+      screen.getByLabelText("Claude Code command") as HTMLInputElement,
+    ).toBeTruthy();
+  });
 });

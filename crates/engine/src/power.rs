@@ -40,7 +40,33 @@ pub fn is_microphone_in_use() -> bool {
         }
         false
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                let kind = std::fs::read_to_string(p.join("type")).unwrap_or_default();
+                if kind.trim().eq_ignore_ascii_case("Mains")
+                    && let Ok(online) = std::fs::read_to_string(p.join("online"))
+                {
+                    return online.trim() == "0";
+                }
+            }
+        }
+        false
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("pmset")
+            .args(["-g", "batt"])
+            .output();
+        if let Ok(o) = out {
+            let txt = String::from_utf8_lossy(&o.stdout);
+            return txt.contains("Battery Power");
+        }
+        false
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         false
     }
@@ -76,7 +102,33 @@ pub fn is_on_battery_power() -> bool {
         }
         false
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                let kind = std::fs::read_to_string(p.join("type")).unwrap_or_default();
+                if kind.trim().eq_ignore_ascii_case("Mains")
+                    && let Ok(online) = std::fs::read_to_string(p.join("online"))
+                {
+                    return online.trim() == "0";
+                }
+            }
+        }
+        false
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("pmset")
+            .args(["-g", "batt"])
+            .output();
+        if let Ok(o) = out {
+            let txt = String::from_utf8_lossy(&o.stdout);
+            return txt.contains("Battery Power");
+        }
+        false
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         false
     }
@@ -103,7 +155,33 @@ pub fn is_on_metered_connection() -> bool {
         }
         false
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                let kind = std::fs::read_to_string(p.join("type")).unwrap_or_default();
+                if kind.trim().eq_ignore_ascii_case("Mains")
+                    && let Ok(online) = std::fs::read_to_string(p.join("online"))
+                {
+                    return online.trim() == "0";
+                }
+            }
+        }
+        false
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("pmset")
+            .args(["-g", "batt"])
+            .output();
+        if let Ok(o) = out {
+            let txt = String::from_utf8_lossy(&o.stdout);
+            return txt.contains("Battery Power");
+        }
+        false
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         false
     }
@@ -141,10 +219,37 @@ pub fn execute_system_power_action(action: QueueCompletionAction) -> Result<(), 
         }
         #[cfg(windows)]
         QueueCompletionAction::ShutDown => shutdown_windows(),
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        QueueCompletionAction::Sleep => run_unix_power_cmd("systemctl", &["suspend"]),
+        #[cfg(target_os = "linux")]
+        QueueCompletionAction::Hibernate => run_unix_power_cmd("systemctl", &["hibernate"]),
+        #[cfg(target_os = "linux")]
+        QueueCompletionAction::ShutDown => run_unix_power_cmd("systemctl", &["poweroff"]),
+        #[cfg(target_os = "macos")]
+        QueueCompletionAction::Sleep => run_unix_power_cmd("pmset", &["sleepnow"]),
+        #[cfg(target_os = "macos")]
+        QueueCompletionAction::Hibernate => run_unix_power_cmd("pmset", &["sleepnow"]),
+        #[cfg(target_os = "macos")]
+        QueueCompletionAction::ShutDown => run_unix_power_cmd("shutdown", &["-h", "now"]),
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         QueueCompletionAction::Sleep
         | QueueCompletionAction::Hibernate
         | QueueCompletionAction::ShutDown => Ok(()),
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run_unix_power_cmd(program: &str, args: &[&str]) -> Result<(), EngineError> {
+    let status = std::process::Command::new(program)
+        .args(args)
+        .status()
+        .map_err(|err| EngineError::Io(format!("failed invoking {program}: {err}")))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(EngineError::Io(format!(
+            "{program} exited with status {status}"
+        )))
     }
 }
 

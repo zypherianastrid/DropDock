@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { SupportedLocale } from "../../app/i18n";
+import { normalizeLocale, type SupportedLocale } from "../../app/i18n";
 import {
   useAppSettings,
   useCacheStats,
@@ -15,6 +15,7 @@ import {
   IconContentPaste,
   IconDownload,
   IconExtensionOutline,
+  IconHubOutline,
   IconRestartAlt,
   IconScheduleOutline,
   IconSettingsOutline,
@@ -28,6 +29,7 @@ import {
 import { AdvancedSettingsTab } from "./AdvancedSettingsTab";
 import { ExtensionsSettingsTab } from "./ExtensionsSettingsTab";
 import { GeneralSettingsTab } from "./GeneralSettingsTab";
+import { McpCliSettingsTab } from "./McpCliSettingsTab";
 import { RoutingRulesTab } from "./RoutingRulesTab";
 import { ScheduleSettingsTab } from "./ScheduleSettingsTab";
 import { SpeedSettingsTab } from "./SpeedSettingsTab";
@@ -62,8 +64,7 @@ export function SettingsPage() {
   const [importError, setImportError] = useState<string | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
-  const currentLocale: SupportedLocale =
-    i18n.language === "id-ID" ? "id-ID" : "en-US";
+  const currentLocale: SupportedLocale = normalizeLocale(i18n.language);
 
   const persistPatch = (patch: Partial<typeof settings>) => {
     void updateSettings(patch).catch((err) => {
@@ -181,6 +182,14 @@ export function SettingsPage() {
       icon: <IconExtensionOutline className="w-4 h-4" />,
       content: (
         <ExtensionsSettingsTab settings={settings} onPatch={persistPatch} />
+      ),
+    },
+    {
+      id: "mcp",
+      label: t("settings.tabs.mcp"),
+      icon: <IconHubOutline className="w-4 h-4" />,
+      content: (
+        <McpCliSettingsTab settings={settings} onPatch={persistPatch} />
       ),
     },
   ];

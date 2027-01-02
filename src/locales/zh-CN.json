@@ -1,0 +1,95 @@
+{
+  "app": { "name": "DropDock" },
+  "sidebar": {
+    "personalDownloads": "个人下载",
+    "librarySection": "资源库",
+    "categoriesSection": "分类",
+    "allDownloads": "全部下载",
+    "active": "进行中",
+    "paused": "已暂停",
+    "completed": "已完成",
+    "scheduled": "已计划",
+    "detailFiles": "文件详情",
+    "linkGrabber": "链接嗅探",
+    "documents": "文档",
+    "media": "视频",
+    "applications": "应用程序",
+    "compressed": "压缩包",
+    "others": "其他",
+    "speedAndStorage": "速度与存储",
+    "downloadSpeed": "速度: {{speed}}",
+    "storageAvailable": "可用: {{available}}",
+    "settingsAndRules": "设置"
+  },
+  "search": {
+    "placeholderDownloads": "搜索下载",
+    "placeholderSettings": "搜索设置",
+    "ariaLabel": "搜索"
+  },
+  "nav": {
+    "allDownloads": "全部下载",
+    "active": "进行中",
+    "paused": "已暂停",
+    "completed": "已完成",
+    "scheduled": "已计划",
+    "detailFiles": "文件详情",
+    "linkGrabber": "链接嗅探",
+    "documents": "文档",
+    "video": "视频",
+    "applications": "应用程序",
+    "compressed": "压缩包",
+    "others": "其他"
+  },
+  "topbar": {
+    "searchDownloads": "搜索下载",
+    "searchSettings": "搜索设置",
+    "newUrl": "新建 URL"
+  },
+  "downloads": {
+    "status": {
+      "queued": "排队中",
+      "probing": "探测中",
+      "downloading": "下载中",
+      "paused": "已暂停",
+      "failed": "失败",
+      "finalizing": "收尾中",
+      "verifying": "校验中",
+      "completed": "已完成",
+      "scheduled": "已计划"
+    },
+    "menu": {
+      "open": "打开",
+      "openFolder": "打开文件夹",
+      "copyUrl": "复制链接",
+      "pause": "暂停",
+      "resume": "继续",
+      "convertMedia": "格式转换",
+      "shrinkMedia": "压缩体积",
+      "properties": "属性",
+      "delete": "删除"
+    }
+  },
+  "settings": {
+    "title": "设置",
+    "tabs": {
+      "general": "常规",
+      "speed": "速度与连接",
+      "routing": "分类规则",
+      "schedule": "计划任务",
+      "advanced": "高级",
+      "extensions": "扩展",
+      "mcpCli": "MCP 与 CLI"
+    },
+    "appearance": {
+      "title": "外观与界面",
+      "theme": "主题",
+      "themeLight": "浅色",
+      "themeDark": "深色",
+      "themeSystem": "跟随系统",
+      "accent": "强调色",
+      "language": "语言",
+      "virtualizedList": "虚拟滚动列表",
+      "virtualizedListDesc": "无需分页即可流畅显示数千条下载记录"
+    }
+  }
+}

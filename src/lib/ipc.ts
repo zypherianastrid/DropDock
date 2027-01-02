@@ -28,6 +28,7 @@ import {
   type GalleryProbeResult,
   type GalleryToolsStatus,
   type DiscoveredDevice,
+  type DownloadQueue,
   type GoogleDriveResolved,
   type GrabPageResult_Serialize,
   type HandoverRecord,
@@ -35,10 +36,15 @@ import {
   type PairingChallenge,
   type RemoteServerStatus,
   type HistoryExportFormat,
+  type HuggingFaceModelPlan,
+  type HuggingFaceModelSummary,
   type InstallBrowserExtensionResult_Serialize,
   type Library,
+  type McpCliInfo,
+  type MediaConvertFormat,
   type MediaDownloadInput,
   type MediaProbeResult,
+  type MediaToolResult,
   type MediaToolsStatus,
   type MiniWindowState_Serialize,
   type NativeMessagingStatus,
@@ -300,6 +306,16 @@ function baseDefaultPreviewSettings(): AppSettings_Serialize {
     torrentPauseOnMetered: true,
     debridProvider: "none",
     debridApiKey: null,
+    mcpEnabled: false,
+    softwareRendering: false,
+    huggingfaceToken: null,
+    huggingfaceMirror: "https://huggingface.co",
+    mediaSponsorblockEnabled: false,
+    mediaEmbedChapters: true,
+    webhookEnabled: false,
+    webhookUrl: "",
+    webhookSecret: null,
+    virtualizedDownloadsList: false,
   };
 }
 
@@ -316,7 +332,19 @@ function defaultPreviewSettings(): AppSettings_Serialize {
         defaults.theme = storedTheme;
       }
       const storedLocale = window.localStorage.getItem("dropdock-locale");
-      if (storedLocale === "en-US" || storedLocale === "id-ID") {
+      const allowedLocales = [
+        "en-US",
+        "id-ID",
+        "es-ES",
+        "de-DE",
+        "fr-FR",
+        "pt-BR",
+        "ru-RU",
+        "ja-JP",
+        "zh-CN",
+        "ar-SA",
+      ];
+      if (storedLocale && allowedLocales.includes(storedLocale)) {
         defaults.language = storedLocale;
       }
     } catch {
@@ -445,7 +473,19 @@ function validatePreviewSettings(settings: AppSettings_Serialize): void {
   if (!settings.activeLibraryId.trim()) {
     throw new Error("activeLibraryId cannot be empty");
   }
-  if (settings.language !== "en-US" && settings.language !== "id-ID") {
+  const supportedLocales = [
+    "en-US",
+    "id-ID",
+    "es-ES",
+    "de-DE",
+    "fr-FR",
+    "pt-BR",
+    "ru-RU",
+    "ja-JP",
+    "zh-CN",
+    "ar-SA",
+  ];
+  if (!supportedLocales.includes(settings.language)) {
     throw new Error(`Unsupported language '${settings.language}'`);
   }
   if (settings.speedLimitKbps !== null && settings.speedLimitKbps <= 0) {
@@ -2944,5 +2984,290 @@ export async function ipcHandoverFileToDevice(
     savedPath: filePath,
     fromDevice: "DropDock-PC",
     receivedAt: Math.floor(Date.now() / 1000),
+  };
+}
+
+export async function ipcGetMcpCliInfo(): Promise<McpCliInfo> {
+  if (isTauriRuntime()) {
+    return commands.getMcpCliInfo();
+  }
+  return {
+    cliPath: "C:\\Users\\User\\AppData\\Local\\DropDock\\dropdock-cli.exe",
+    cliInstalled: true,
+    dbPath: "C:\\Users\\User\\AppData\\Local\\DropDock\\dropdock.db",
+    version: APP_VERSION,
+  };
+}
+
+const PREVIEW_QUEUES_KEY = "dropdock-preview-queues-v1";
+const PREVIEW_QUEUE_MAP_KEY = "dropdock-preview-queue-map-v1";
+
+function readPreviewQueues(): DownloadQueue[] {
+  const now = Date.now();
+  const defaults: DownloadQueue[] = [
+    {
+      id: "main",
+      name: "Main Queue",
+      maxConcurrent: 3,
+      speedLimitKbps: null,
+      position: 0,
+      isBuiltin: true,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "night",
+      name: "Night Queue",
+      maxConcurrent: 2,
+      speedLimitKbps: null,
+      position: 1,
+      isBuiltin: true,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  if (typeof window === "undefined") return defaults;
+  try {
+    const raw = window.localStorage.getItem(PREVIEW_QUEUES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as DownloadQueue[];
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return defaults;
+}
+
+export async function ipcListQueues(): Promise<DownloadQueue[]> {
+  if (isTauriRuntime()) {
+    return commands.listQueues();
+  }
+  return readPreviewQueues();
+}
+
+export async function ipcUpsertQueue(
+  queue: DownloadQueue,
+): Promise<DownloadQueue> {
+  if (isTauriRuntime()) {
+    return commands.upsertQueue(queue);
+  }
+  const existing = readPreviewQueues();
+  const idx = existing.findIndex((q) => q.id === queue.id);
+  const next = [...existing];
+  if (idx >= 0) next[idx] = queue;
+  else next.push(queue);
+  try {
+    window.localStorage.setItem(PREVIEW_QUEUES_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return queue;
+}
+
+export async function ipcDeleteQueue(id: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await commands.deleteQueue(id);
+    return;
+  }
+  const next = readPreviewQueues().filter((q) => q.id !== id || q.isBuiltin);
+  try {
+    window.localStorage.setItem(PREVIEW_QUEUES_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+}
+
+export async function ipcListDownloadQueueMap(): Promise<
+  Record<string, string>
+> {
+  if (isTauriRuntime()) {
+    return commands.listDownloadQueueMap();
+  }
+  try {
+    const raw = window.localStorage.getItem(PREVIEW_QUEUE_MAP_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function ipcAssignDownloadQueue(
+  downloadId: string,
+  queueId: string,
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await commands.assignDownloadQueue(downloadId, queueId);
+    return;
+  }
+  const map = await ipcListDownloadQueueMap();
+  map[downloadId] = queueId;
+  try {
+    window.localStorage.setItem(PREVIEW_QUEUE_MAP_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export async function ipcReloadWebview(): Promise<void> {
+  if (isTauriRuntime()) {
+    await commands.reloadWebview();
+    return;
+  }
+  if (typeof window !== "undefined") {
+    window.location.reload();
+  }
+}
+
+export async function ipcSaveExportTextFile(
+  defaultFilename: string,
+  content: string,
+  extension: string,
+): Promise<string | null> {
+  if (isTauriRuntime()) {
+    return commands.saveTextExportFile(defaultFilename, content, extension);
+  }
+  if (typeof document !== "undefined") {
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = defaultFilename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+  return defaultFilename;
+}
+
+export async function ipcDiscoverLocalsendDevices(): Promise<DiscoveredDevice[]> {
+  if (isTauriRuntime()) {
+    return commands.discoverLocalsendDevices();
+  }
+  return [
+    {
+      name: "Pixel 9 (LocalSend)",
+      host: "192.168.1.44",
+      port: 53317,
+      useHttps: false,
+      version: "localsend/2.1",
+      platform: "mobile",
+    },
+  ];
+}
+
+export async function ipcSearchHuggingfaceModels(
+  query: string,
+  limit: number | null = 15,
+  mirrorBase: string | null = null,
+): Promise<HuggingFaceModelSummary[]> {
+  if (isTauriRuntime()) {
+    return commands.searchHuggingfaceModels(query, limit, mirrorBase);
+  }
+  const q = query.trim().toLowerCase();
+  const sample: HuggingFaceModelSummary[] = [
+    {
+      id: "Qwen/Qwen3-8B-GGUF",
+      downloads: 482100,
+      likes: 1940,
+      gated: false,
+      pipelineTag: "text-generation",
+      lastModified: "2026-11-18T10:20:00Z",
+    },
+    {
+      id: "bartowski/Llama-3.2-3B-Instruct-GGUF",
+      downloads: 319400,
+      likes: 880,
+      gated: false,
+      pipelineTag: "text-generation",
+      lastModified: "2026-10-29T08:15:00Z",
+    },
+    {
+      id: "meta-llama/Llama-3.3-70B-Instruct",
+      downloads: 210500,
+      likes: 2610,
+      gated: true,
+      pipelineTag: "text-generation",
+      lastModified: "2026-11-04T14:00:00Z",
+    },
+  ];
+  return q
+    ? sample.filter((m) => m.id.toLowerCase().includes(q))
+    : sample;
+}
+
+export async function ipcListHuggingfaceModelFiles(
+  repoOrUrl: string,
+  revision: string | null = "main",
+  quantFilter: string | null = null,
+  mirrorBase: string | null = null,
+): Promise<HuggingFaceModelPlan> {
+  if (isTauriRuntime()) {
+    return commands.listHuggingfaceModelFiles(
+      repoOrUrl,
+      revision,
+      quantFilter,
+      mirrorBase,
+    );
+  }
+  const base = (mirrorBase || "https://huggingface.co").replace(/\/+$/, "");
+  const repoId = repoOrUrl.trim() || "Qwen/Qwen3-8B-GGUF";
+  const allFiles = [
+    {
+      path: "Qwen3-8B-Q4_K_M.gguf",
+      sizeBytes: 4928307200,
+      sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      downloadUrl: `${base}/${repoId}/resolve/${revision || "main"}/Qwen3-8B-Q4_K_M.gguf`,
+      isGguf: true,
+      quantization: "Q4_K_M",
+    },
+    {
+      path: "Qwen3-8B-Q8_0.gguf",
+      sizeBytes: 8709120000,
+      sha256: "8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918",
+      downloadUrl: `${base}/${repoId}/resolve/${revision || "main"}/Qwen3-8B-Q8_0.gguf`,
+      isGguf: true,
+      quantization: "Q8_0",
+    },
+  ];
+  const filtered = quantFilter
+    ? allFiles.filter(
+        (f) => f.quantization?.toLowerCase() === quantFilter.toLowerCase(),
+      )
+    : allFiles;
+  return {
+    repoId,
+    revision: revision || "main",
+    mirrorBaseUrl: base,
+    files: filtered,
+    ggufVariants: ["Q4_K_M", "Q8_0"],
+  };
+}
+
+export async function ipcGetLmStudioModelsDir(): Promise<string | null> {
+  if (isTauriRuntime()) {
+    return commands.getLmStudioModelsDir();
+  }
+  return "C:\\Users\\DropDock\\.lmstudio\\models";
+}
+
+export async function ipcConvertOrShrinkMedia(
+  inputPath: string,
+  outputPath: string | null = null,
+  format: MediaConvertFormat | null = "mp4",
+  targetMb: number | null = null,
+): Promise<MediaToolResult> {
+  if (isTauriRuntime()) {
+    return commands.convertOrShrinkMedia(
+      inputPath,
+      outputPath,
+      format,
+      targetMb,
+    );
+  }
+  return {
+    outputPath: outputPath || inputPath.replace(/\.[^.]+$/, targetMb ? `-${Math.round(targetMb)}mb.mp4` : `.${format || "mp4"}`),
+    sizeBytes: targetMb ? Math.round(targetMb * 1024 * 1024 * 0.92) : 12_582_912,
+    targetBytes: targetMb ? Math.round(targetMb * 1024 * 1024) : null,
+    videoBitrateKbps: targetMb ? 1450 : null,
   };
 }

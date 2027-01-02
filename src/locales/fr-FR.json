@@ -1,0 +1,102 @@
+{
+  "app": { "name": "DropDock" },
+  "sidebar": {
+    "personalDownloads": "Téléchargements personnels",
+    "librarySection": "Bibliothèque",
+    "categoriesSection": "Catégories",
+    "allDownloads": "Tous les téléchargements",
+    "active": "Actifs",
+    "paused": "En pause",
+    "completed": "Terminés",
+    "scheduled": "Planifiés",
+    "detailFiles": "Détail des fichiers",
+    "linkGrabber": "Extracteur de liens",
+    "documents": "Documents",
+    "media": "Vidéo",
+    "applications": "Applications",
+    "compressed": "Archives",
+    "others": "Autres",
+    "speedAndStorage": "Vitesse et stockage",
+    "downloadSpeed": "Vitesse : {{speed}}",
+    "storageAvailable": "Espace : {{available}} libre",
+    "switchLibrary": "Changer de bibliothèque",
+    "manageLibraries": "Gérer les bibliothèques",
+    "settingsAndRules": "Paramètres"
+  },
+  "search": {
+    "placeholderDownloads": "Rechercher des téléchargements",
+    "placeholderSettings": "Rechercher dans les paramètres",
+    "ariaLabel": "Rechercher"
+  },
+  "nav": {
+    "allDownloads": "Tous les téléchargements",
+    "active": "Actifs",
+    "paused": "En pause",
+    "completed": "Terminés",
+    "scheduled": "Planifiés",
+    "detailFiles": "Détail des fichiers",
+    "linkGrabber": "Extracteur de liens",
+    "documents": "Documents",
+    "video": "Vidéo",
+    "applications": "Applications",
+    "compressed": "Archives",
+    "others": "Autres"
+  },
+  "topbar": {
+    "searchDownloads": "Rechercher",
+    "searchSettings": "Rechercher dans les paramètres",
+    "minimize": "Réduire",
+    "maximize": "Agrandir",
+    "close": "Fermer",
+    "newUrl": "Nouvelle URL"
+  },
+  "downloads": {
+    "status": {
+      "queued": "En file",
+      "probing": "Analyse",
+      "downloading": "Téléchargement",
+      "paused": "En pause",
+      "failed": "Échec",
+      "finalizing": "Finalisation",
+      "verifying": "Vérification",
+      "completed": "Terminé",
+      "scheduled": "Planifié"
+    },
+    "menu": {
+      "open": "Ouvrir",
+      "openFolder": "Ouvrir le dossier",
+      "copyUrl": "Copier l'URL",
+      "pause": "Pause",
+      "resume": "Reprendre",
+      "redownload": "Retélécharger",
+      "verifyChecksum": "Vérifier le hash",
+      "convertMedia": "Convertir",
+      "shrinkMedia": "Réduire la taille",
+      "properties": "Propriétés",
+      "delete": "Supprimer"
+    }
+  },
+  "settings": {
+    "title": "Paramètres",
+    "tabs": {
+      "general": "Général",
+      "speed": "Vitesse & connexion",
+      "routing": "Routage & règles",
+      "schedule": "Planification",
+      "advanced": "Avancé",
+      "extensions": "Extensions",
+      "mcpCli": "MCP & CLI"
+    },
+    "appearance": {
+      "title": "Apparence & interface",
+      "theme": "Thème",
+      "themeLight": "Clair",
+      "themeDark": "Sombre",
+      "themeSystem": "Système",
+      "accent": "Couleur d'accent",
+      "language": "Langue",
+      "virtualizedList": "Liste virtualisée",
+      "virtualizedListDesc": "Afficher des milliers de fichiers sans pagination"
+    }
+  }
+}

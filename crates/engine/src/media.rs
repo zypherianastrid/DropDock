@@ -201,6 +201,15 @@ pub struct MediaDownloadInput {
     pub cookies_from_browser: Option<String>,
     pub cookies_header: Option<String>,
     pub start_paused: bool,
+    #[serde(default)]
+    #[specta(optional)]
+    pub sponsorblock_remove: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub sponsorblock_mark: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub embed_chapters: Option<bool>,
 }
 
 fn managed_tools_dir() -> Option<std::path::PathBuf> {
@@ -620,6 +629,28 @@ pub fn build_ytdlp_download_args(
         }
     }
 
+    if let Some(sb_remove) = opts
+        .sponsorblock_remove
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        args.push("--sponsorblock-remove".to_owned());
+        args.push(sb_remove.to_owned());
+    }
+    if let Some(sb_mark) = opts
+        .sponsorblock_mark
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        args.push("--sponsorblock-mark".to_owned());
+        args.push(sb_mark.to_owned());
+    }
+    if opts.embed_chapters.unwrap_or(false) && ffmpeg_path.is_some() {
+        args.push("--embed-chapters".to_owned());
+    }
+
     args.push(opts.url.trim().to_owned());
     args
 }
@@ -931,6 +962,304 @@ pub async fn merge_media_streams_with_ffmpeg(
     Ok(())
 }
 
+/// Target format for post-download FFmpeg conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaConvertFormat {
+    Mp4,
+    Mkv,
+    Webm,
+    Mp3,
+    Opus,
+    Flac,
+}
+
+impl MediaConvertFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Mp4 => "mp4",
+            Self::Mkv => "mkv",
+            Self::Webm => "webm",
+            Self::Mp3 => "mp3",
+            Self::Opus => "opus",
+            Self::Flac => "flac",
+        }
+    }
+}
+
+/// Result metadata returned by post-download FFmpeg **Convert** or **Make Smaller** tools.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaToolResult {
+    pub output_path: String,
+    pub size_bytes: u64,
+    pub target_bytes: Option<u64>,
+    pub video_bitrate_kbps: Option<u32>,
+}
+
+/// Computes target H.264 video bitrate (kbps) to fit a video of `duration_secs` inside `target_mb`.
+pub fn compute_target_video_bitrate_kbps(
+    target_mb: f64,
+    duration_secs: f64,
+    audio_bitrate_kbps: u32,
+) -> u32 {
+    if !target_mb.is_finite() || target_mb <= 0.0 || !duration_secs.is_finite() || duration_secs <= 0.0 {
+        return 250;
+    }
+    // Leave 4% container/muxing overhead margin so the output stays under the requested cap.
+    let total_kbits = target_mb * 1024.0 * 8.0 * 0.96;
+    let total_kbps = total_kbits / duration_secs;
+    let video_kbps = (total_kbps - f64::from(audio_bitrate_kbps)).floor();
+    video_kbps.clamp(128.0, 50_000.0) as u32
+}
+
+/// Parses `Duration: HH:MM:SS.xx` from `ffmpeg -i <path>` stderr output.
+pub fn parse_ffmpeg_duration_secs(stderr: &str) -> Option<f64> {
+    let re = regex::Regex::new(r"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)").ok()?;
+    let caps = re.captures(stderr)?;
+    let h: f64 = caps.get(1)?.as_str().parse().ok()?;
+    let m: f64 = caps.get(2)?.as_str().parse().ok()?;
+    let s: f64 = caps.get(3)?.as_str().parse().ok()?;
+    let total = h * 3600.0 + m * 60.0 + s;
+    (total > 0.0).then_some(total)
+}
+
+/// Builds FFmpeg CLI arguments for converting a local media file to `format`.
+pub fn build_ffmpeg_convert_args(
+    input: &Path,
+    output: &Path,
+    format: MediaConvertFormat,
+) -> Vec<String> {
+    let mut args = vec![
+        "-y".to_owned(),
+        "-loglevel".to_owned(),
+        "error".to_owned(),
+        "-i".to_owned(),
+        input.to_string_lossy().into_owned(),
+    ];
+    match format {
+        MediaConvertFormat::Mp4 => {
+            args.extend([
+                "-c:v".to_owned(), "libx264".to_owned(),
+                "-preset".to_owned(), "veryfast".to_owned(),
+                "-crf".to_owned(), "23".to_owned(),
+                "-c:a".to_owned(), "aac".to_owned(),
+                "-movflags".to_owned(), "+faststart".to_owned(),
+            ]);
+        }
+        MediaConvertFormat::Mkv => {
+            args.extend(["-c".to_owned(), "copy".to_owned()]);
+        }
+        MediaConvertFormat::Webm => {
+            args.extend([
+                "-c:v".to_owned(), "libvpx-vp9".to_owned(),
+                "-crf".to_owned(), "32".to_owned(),
+                "-b:v".to_owned(), "0".to_owned(),
+                "-c:a".to_owned(), "libopus".to_owned(),
+            ]);
+        }
+        MediaConvertFormat::Mp3 => {
+            args.extend([
+                "-vn".to_owned(),
+                "-c:a".to_owned(), "libmp3lame".to_owned(),
+                "-q:a".to_owned(), "2".to_owned(),
+            ]);
+        }
+        MediaConvertFormat::Opus => {
+            args.extend([
+                "-vn".to_owned(),
+                "-c:a".to_owned(), "libopus".to_owned(),
+                "-b:a".to_owned(), "128k".to_owned(),
+            ]);
+        }
+        MediaConvertFormat::Flac => {
+            args.extend([
+                "-vn".to_owned(),
+                "-c:a".to_owned(), "flac".to_owned(),
+            ]);
+        }
+    }
+    args.push(output.to_string_lossy().into_owned());
+    args
+}
+
+/// Builds FFmpeg CLI arguments for shrinking a video to fit inside a target file size.
+pub fn build_ffmpeg_shrink_args(
+    input: &Path,
+    output: &Path,
+    target_video_kbps: u32,
+    audio_kbps: u32,
+) -> Vec<String> {
+    let maxrate = (target_video_kbps as f64 * 1.15).round() as u32;
+    let bufsize = maxrate.saturating_mul(2);
+    vec![
+        "-y".to_owned(),
+        "-loglevel".to_owned(),
+        "error".to_owned(),
+        "-i".to_owned(),
+        input.to_string_lossy().into_owned(),
+        "-c:v".to_owned(),
+        "libx264".to_owned(),
+        "-preset".to_owned(),
+        "veryfast".to_owned(),
+        "-b:v".to_owned(),
+        format!("{target_video_kbps}k"),
+        "-maxrate".to_owned(),
+        format!("{maxrate}k"),
+        "-bufsize".to_owned(),
+        format!("{bufsize}k"),
+        "-c:a".to_owned(),
+        "aac".to_owned(),
+        "-b:a".to_owned(),
+        format!("{audio_kbps}k"),
+        "-movflags".to_owned(),
+        "+faststart".to_owned(),
+        output.to_string_lossy().into_owned(),
+    ]
+}
+
+fn default_tool_output_path(input: &Path, suffix: &str, ext: &str) -> PathBuf {
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("media");
+    let parent = input.parent().unwrap_or_else(|| Path::new("."));
+    parent.join(format!("{stem}{suffix}.{ext}"))
+}
+
+async fn probe_duration_with_ffmpeg(ffmpeg_path: &str, input: &Path) -> Result<f64, EngineError> {
+    let mut cmd = Command::new(ffmpeg_path);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    if is_unified_tools_binary(ffmpeg_path) {
+        cmd.arg("ffmpeg");
+    }
+    let out = cmd
+        .arg("-hide_banner")
+        .arg("-i")
+        .arg(input)
+        .output()
+        .await
+        .map_err(|e| EngineError::Io(format!("failed probing media duration: {e}")))?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    parse_ffmpeg_duration_secs(&stderr)
+        .ok_or_else(|| EngineError::Io("unable to detect video duration with ffmpeg".to_owned()))
+}
+
+/// Converts a local media file to another container or audio format using FFmpeg.
+pub async fn run_ffmpeg_convert(
+    input_path: &Path,
+    output_path: Option<&Path>,
+    format: MediaConvertFormat,
+) -> Result<MediaToolResult, EngineError> {
+    if !input_path.is_file() {
+        return Err(EngineError::NotFound(format!(
+            "media file '{}' does not exist",
+            input_path.display()
+        )));
+    }
+    let ffmpeg = crate::helpers::ensure_ffmpeg_ready().await?;
+    let target = output_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| default_tool_output_path(input_path, "-converted", format.extension()));
+    let args = build_ffmpeg_convert_args(input_path, &target, format);
+    let mut cmd = Command::new(&ffmpeg);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    if is_unified_tools_binary(&ffmpeg) {
+        cmd.arg("ffmpeg");
+    }
+    let out = cmd
+        .args(&args)
+        .output()
+        .await
+        .map_err(|e| EngineError::Io(format!("ffmpeg convert failed to start: {e}")))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        return Err(EngineError::Io(if stderr.is_empty() {
+            "ffmpeg convert failed".to_owned()
+        } else {
+            stderr
+        }));
+    }
+    let size_bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+    Ok(MediaToolResult {
+        output_path: target.to_string_lossy().into_owned(),
+        size_bytes,
+        target_bytes: None,
+        video_bitrate_kbps: None,
+    })
+}
+
+/// Compresses a local video to fit under `target_mb` megabytes using FFmpeg.
+pub async fn run_ffmpeg_shrink(
+    input_path: &Path,
+    output_path: Option<&Path>,
+    target_mb: f64,
+    duration_secs_hint: Option<f64>,
+) -> Result<MediaToolResult, EngineError> {
+    if !input_path.is_file() {
+        return Err(EngineError::NotFound(format!(
+            "media file '{}' does not exist",
+            input_path.display()
+        )));
+    }
+    if !target_mb.is_finite() || target_mb < 0.5 {
+        return Err(EngineError::InvalidInput(
+            "target size must be at least 0.5 MB".to_owned(),
+        ));
+    }
+    let ffmpeg = crate::helpers::ensure_ffmpeg_ready().await?;
+    let duration_secs = match duration_secs_hint {
+        Some(d) if d.is_finite() && d > 0.0 => d,
+        _ => probe_duration_with_ffmpeg(&ffmpeg, input_path).await?,
+    };
+    let audio_kbps = if target_mb <= 10.0 { 64 } else { 128 };
+    let video_kbps = compute_target_video_bitrate_kbps(target_mb, duration_secs, audio_kbps);
+    let suffix = format!("-{}mb", target_mb.round() as u64);
+    let target = output_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| default_tool_output_path(input_path, &suffix, "mp4"));
+    let args = build_ffmpeg_shrink_args(input_path, &target, video_kbps, audio_kbps);
+    let mut cmd = Command::new(&ffmpeg);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    if is_unified_tools_binary(&ffmpeg) {
+        cmd.arg("ffmpeg");
+    }
+    let out = cmd
+        .args(&args)
+        .output()
+        .await
+        .map_err(|e| EngineError::Io(format!("ffmpeg shrink failed to start: {e}")))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        return Err(EngineError::Io(if stderr.is_empty() {
+            "ffmpeg shrink failed".to_owned()
+        } else {
+            stderr
+        }));
+    }
+    let size_bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+    let target_bytes = (target_mb * 1024.0 * 1024.0).round() as u64;
+    Ok(MediaToolResult {
+        output_path: target.to_string_lossy().into_owned(),
+        size_bytes,
+        target_bytes: Some(target_bytes),
+        video_bitrate_kbps: Some(video_kbps),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -987,6 +1316,9 @@ mod tests {
             cookies_from_browser: Some("chrome".to_owned()),
             cookies_header: None,
             start_paused: false,
+            sponsorblock_remove: Some("sponsor,intro".to_owned()),
+            sponsorblock_mark: Some("outro".to_owned()),
+            embed_chapters: Some(true),
         };
         let args = build_ytdlp_download_args(
             &opts,
@@ -1003,6 +1335,11 @@ mod tests {
         assert!(args.contains(&"opus".to_owned()));
         assert!(args.contains(&"--write-subs".to_owned()));
         assert!(!args.contains(&"--embed-subs".to_owned()));
+        assert!(args.contains(&"--sponsorblock-remove".to_owned()));
+        assert!(args.contains(&"sponsor,intro".to_owned()));
+        assert!(args.contains(&"--sponsorblock-mark".to_owned()));
+        assert!(args.contains(&"outro".to_owned()));
+        assert!(args.contains(&"--embed-chapters".to_owned()));
     }
 
     #[test]
@@ -1038,6 +1375,9 @@ mod tests {
             cookies_from_browser: None,
             cookies_header: Some("SID=secret".to_owned()),
             start_paused: false,
+            sponsorblock_remove: None,
+            sponsorblock_mark: None,
+            embed_chapters: None,
         };
         let args = build_ytdlp_download_args(
             &opts,
@@ -1075,5 +1415,25 @@ mod tests {
             normalize_video_filename_hint(Some("Rick Astley - Never Gonna Give You Up - YouTube")),
             "Rick Astley - Never Gonna Give You Up.mp4"
         );
+    }
+
+    #[test]
+    fn computes_shrink_bitrate_and_ffmpeg_args() {
+        let kbps = compute_target_video_bitrate_kbps(25.0, 60.0, 128);
+        assert!(kbps > 3000 && kbps < 3500);
+        let dur = parse_ffmpeg_duration_secs("  Duration: 00:02:15.50, start: 0.0").unwrap();
+        assert!((dur - 135.5).abs() < 0.01);
+
+        let conv = build_ffmpeg_convert_args(
+            Path::new("in.mkv"),
+            Path::new("out.mp3"),
+            MediaConvertFormat::Mp3,
+        );
+        assert!(conv.contains(&"libmp3lame".to_owned()));
+        assert!(conv.contains(&"-vn".to_owned()));
+
+        let shrink = build_ffmpeg_shrink_args(Path::new("in.mp4"), Path::new("small.mp4"), 1500, 96);
+        assert!(shrink.contains(&"1500k".to_owned()));
+        assert!(shrink.contains(&"+faststart".to_owned()));
     }
 }

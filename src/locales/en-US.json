@@ -34,7 +34,6 @@
     "storageAvailable": "Storage: {{available}} available",
     "storageChecking": "Storage: checking…",
     "storageUnavailable": "Storage: unavailable in browser preview",
-    "uiGallery": "UI Gallery",
     "settingsAndRules": "Settings"
   },
   "search": {
@@ -53,8 +52,10 @@
     "exportHistory": "Export History",
     "exportCsv": "Export CSV (.csv)",
     "exportJson": "Export JSON (.json)",
+    "exportTxt": "Export URLs (.txt)",
     "exportedCsvToast": "Exported completed history as CSV",
     "exportedJsonToast": "Exported completed history as JSON",
+    "exportedTxtToast": "Exported {{count}} URL(s) to .txt",
     "openFolder": "Open {{name}} Folder",
     "openDownloadsFolder": "Open Downloads Folder",
     "scheduleUrl": "Schedule URL",
@@ -175,7 +176,8 @@
       "routing": "File Routing & Rules",
       "schedule": "Schedule",
       "advanced": "Advanced",
-      "extensions": "Extensions"
+      "extensions": "Extensions",
+      "mcp": "MCP & CLI"
     },
     "appearance": {
       "title": "Appearance & Interface",
@@ -232,7 +234,11 @@
       "language": "Language",
       "languageDesc": "Application display language",
       "langEn": "English (Default)",
-      "langId": "Bahasa Indonesia"
+      "langId": "Bahasa Indonesia",
+      "virtualizedList": "Virtualized downloads list",
+      "virtualizedListDesc": "Render thousands of transfers in one scrollable list instead of pagination",
+      "softwareRendering": "Software rendering",
+      "softwareRenderingDesc": "Disable GPU acceleration if windows appear blank or flicker (takes effect after restart)"
     },
     "behavior": {
       "title": "App Behavior & Notifications",
@@ -505,7 +511,29 @@
       "openFirefoxPackage": "Firefox Package (.xpi)",
       "repairIntegration": "Re-register",
       "repairedToast": "Browser extension and native host entries refreshed",
-      "extensionManualHint": "If Chrome or Edge does not auto-prompt yet (before Web Store publication), open chrome://extensions, enable Developer mode, and Load unpacked from: {{path}}"
+      "extensionManualHint": "If Chrome or Edge does not auto-prompt yet (before Web Store publication), open chrome://extensions, enable Developer mode, and Load unpacked from: {{path}}",
+      "mediaToolsTitle": "Media and SponsorBlock",
+      "mediaToolsSubtitle": "Optional SponsorBlock removal, chapter embedding, and FFmpeg convert/shrink tools",
+      "sponsorblockTitle": "Remove sponsored segments",
+      "sponsorblockDesc": "Pass SponsorBlock categories to yt-dlp to skip sponsors, promos, and reminders",
+      "embedChaptersTitle": "Embed video chapters",
+      "embedChaptersDesc": "Write source chapter markers into downloaded MP4 and MKV files via FFmpeg",
+      "hfTitle": "Hugging Face models",
+      "hfSubtitle": "Search GGUF quantizations, use gated tokens, or switch to a mirror host",
+      "hfMirrorLabel": "Mirror base URL",
+      "hfMirrorDesc": "Default is https://huggingface.co (supports https://hf-mirror.com)",
+      "hfTokenLabel": "Access token",
+      "hfTokenDesc": "Bearer token used only when browsing or downloading gated repositories",
+      "lmStudioLabel": "LM Studio models folder",
+      "lmStudioDescFound": "Detected local models directory for direct GGUF storage",
+      "lmStudioDescMissing": "Default folder path not yet created on disk",
+      "hfSearchPlaceholder": "Search models (for example Qwen3 GGUF)",
+      "hfSearchAction": "Search models",
+      "hfInspectAction": "Inspect files",
+      "hfQueueAction": "Queue",
+      "hfQueuedToast": "Queued {{file}} for download",
+      "hfGatedBadge": "Gated",
+      "hfDownloadsMeta": "{{downloads}} downloads · {{likes}} likes"
     },
     "updates": {
       "title": "Application Updates",
@@ -529,6 +557,40 @@
       "engineValue": "Rust · Tokio · Tauri 2 · React 19",
       "storageLabel": "Database & Integrity",
       "storageValue": "SQLite WAL · SHA-256 · NTFS MOTW"
+    },
+    "mcp": {
+      "accessTitle": "AI Agents & MCP Access",
+      "accessDesc": "Let MCP clients and local scripts manage downloads through dropdock-cli.",
+      "enableTitle": "Allow AI agents and CLI (MCP)",
+      "enableDesc": "Disabled by default. When off, MCP tool calls are rejected with guidance to enable this toggle.",
+      "cliStatusTitle": "Companion CLI status",
+      "cliStatusLoading": "Checking local dropdock-cli binary...",
+      "cliStatusDesc": "v{{version}} · Database: {{dbPath}}",
+      "stateEnabled": "Enabled",
+      "stateDisabled": "Disabled",
+      "cliReady": "CLI ready",
+      "cliMissing": "CLI not found",
+      "toolsTitle": "Exposed MCP tools",
+      "configTitle": "Client configuration",
+      "configDesc": "Copy the path or configuration block into Claude Desktop, Cursor, VS Code, or Claude Code.",
+      "cliPathLabel": "CLI executable path",
+      "jsonConfigLabel": "MCP JSON configuration",
+      "claudeCodeLabel": "Claude Code command",
+      "copiedToast": "Copied {{label}}",
+      "commandsTitle": "Command line reference",
+      "commandsDesc": "Run dropdock-cli directly from PowerShell, Command Prompt, or scripts.",
+      "cmds": {
+        "download": "Download a URL locally or push to --rpc",
+        "list": "List downloads from local DB or remote --rpc",
+        "pause": "Pause a download by ID",
+        "resume": "Resume a paused or failed download",
+        "serve": "Start headless RPC, WebSocket, and remote server",
+        "mcp": "Start the stdio MCP server for AI clients",
+        "discover": "Discover paired DropDock devices on LAN",
+        "pair": "Pair with another DropDock device using a code",
+        "send": "Send a URL to a paired device",
+        "handover": "Hand over a file with SHA-256 verification"
+      }
     },
     "extensions": {
       "installerTitle": "Browser Extension Installer",
@@ -576,9 +638,16 @@
       "cliMcpLabel": "Dedicated CLI & MCP Server",
       "cliMcpDesc": "Run headless downloads, resume transfers, or connect AI assistants via stdio MCP.",
       "devicesLabel": "Device Pairing, Discovery & Handover",
-      "devicesDesc": "Generate a 6-digit pairing code or discover DropDock devices on your LAN for URL push and SHA-256 file handover.",
+      "devicesDesc": "Generate a 6-digit pairing code or discover DropDock and LocalSend v2 devices on your LAN for URL push and SHA-256 file handover",
       "pairCodeBtn": "Generate Pairing Code",
       "discoverBtn": "Discover LAN",
+      "discoverLocalSendBtn": "Discover LocalSend",
+      "localSendFoundToast": "Found {{count}} LocalSend v2 peer(s) on LAN",
+      "webhooksLabel": "Webhooks & OpenAPI 3.1",
+      "webhooksDesc": "POST signed HMAC-SHA256 lifecycle events on transfer completion",
+      "webhookUrlPlaceholder": "https://example.com/webhook",
+      "webhookSecretPlaceholder": "HMAC secret (optional)",
+      "openApiHint": "OpenAPI schema: /api/v1/openapi.json",
       "copyPathAction": "Copy Path",
       "pathCopiedToast": "Extension path copied to clipboard"
     },
@@ -677,6 +746,23 @@
       "normal": "Normal",
       "low": "Low"
     },
+    "queues": {
+      "label": "Queues",
+      "all": "All Queues",
+      "newQueue": "New Queue",
+      "dialogTitle": "Create named queue",
+      "dialogDesc": "Group downloads with their own concurrency limit and optional speed cap.",
+      "nameLabel": "Queue name",
+      "namePlaceholder": "ISO Mirror Queue",
+      "concurrentLabel": "Max concurrent downloads (1-32)",
+      "speedLimitLabel": "Speed limit in KB/s (optional)",
+      "saveQueue": "Save queue",
+      "nameRequired": "Queue name is required",
+      "speedInvalid": "Speed limit must be a positive number",
+      "createdToast": "Created queue {{name}}",
+      "deletedToast": "Deleted queue {{name}}",
+      "deleteAria": "Delete queue {{name}}"
+    },
     "failedSection": {
       "title": "Failed",
       "badge": "{{count}} failed",
@@ -713,6 +799,8 @@
       "refreshAddress": "Refresh Address",
       "verifyChecksum": "Verify Checksum",
       "verifyArchive": "Verify ZIP Archive",
+      "convertMedia": "Convert media",
+      "shrinkMedia": "Make smaller",
       "delete": "Delete…",
       "removeFromList": "Remove from list",
       "properties": "Properties",
@@ -745,6 +833,17 @@
       "newUrlPlaceholder": "https://example.com/fresh-link/file.zip",
       "newUrlInvalid": "Enter a valid http:// or https:// download URL",
       "updateAndResume": "Update & Resume",
+      "convertTitle": "Convert media",
+      "convertDesc": "Transcode or remux this completed file using FFmpeg",
+      "convertFormatLabel": "Target format",
+      "runConvert": "Convert",
+      "shrinkTitle": "Make smaller",
+      "shrinkDesc": "Compress this video to fit within a target file size via FFmpeg",
+      "targetMbLabel": "Target file size",
+      "targetMbError": "Enter a target size of at least 0.5 MB",
+      "runShrink": "Compress",
+      "processingNow": "Processing…",
+      "toolDoneBadge": "Output ready",
       "cancel": "Cancel"
     },
     "toasts": {
@@ -766,7 +865,8 @@
       "checksumComputed": "{{algorithm}} digest computed",
       "checksumMismatch": "Checksum mismatch detected",
       "archiveVerified": "Archive verified ({{entries}} entries)",
-      "archiveInvalid": "Archive verification failed"
+      "archiveInvalid": "Archive verification failed",
+      "mediaToolDone": "Saved output ({{size}})"
     },
     "detail": {
       "pauseTransfer": "Pause Transfer",

@@ -7,14 +7,21 @@ use engine::{
     CreateLibraryInput, DbHandle, DeviceRegistry, DiscoveredDevice, DownloadHistoryItem,
     DownloadItem, DownloadManager, DownloadStatus, EngineSnapshot, EnqueueDownloadInput,
     EnqueueTorrentInput, GoogleDriveResolved, GrabPageResult, HandoverRecord, HistoryExportFormat,
-    GalleryProbeResult, GalleryToolsStatus, Library, MediaDownloadInput, MediaProbeResult,
-    MediaToolsStatus, PairedDevice, PairingChallenge, PowerCountdownState, ProbeMetadata,
+    GalleryProbeResult, GalleryToolsStatus, HuggingFaceModelPlan, HuggingFaceModelSummary, Library,
+    MediaConvertFormat, MediaDownloadInput, MediaProbeResult, MediaToolResult, MediaToolsStatus,
+    PairedDevice, PairingChallenge, PowerCountdownState, ProbeMetadata,
     ProbeTorrentInput, ProxyOverride, RemoteServerConfig, RemoteServerStatus, RequestHeaders,
     RoutingDecision, RoutingRule, RssFeedEntry, SegmentItem, TorrentFileEntry, TorrentRssFeed,
-    DownloadPreviewInfo, detect_gallery_dl as engine_detect_gallery_dl,
+    DownloadPreviewInfo, default_lm_studio_models_dir,
+    detect_gallery_dl as engine_detect_gallery_dl,
     detect_media_tools as engine_detect_media_tools,
+    discover_localsend_devices as engine_discover_localsend_devices,
+    list_huggingface_model_files as engine_list_huggingface_model_files,
     probe_image_gallery_url as engine_probe_image_gallery_url,
     probe_media_url as engine_probe_media_url,
+    run_ffmpeg_convert as engine_run_ffmpeg_convert,
+    run_ffmpeg_shrink as engine_run_ffmpeg_shrink,
+    search_huggingface_models as engine_search_huggingface_models,
     TorrentLiveStats, TorrentProbeMetadata, UpdateLibraryInput, category_subfolder_name,
     clear_temp_cache, export_history_items, export_rules_json, extract_downloadable_urls,
     get_cache_stats, import_rules_json, is_torrent_source, remember_extension_rule,
@@ -505,6 +512,9 @@ pub async fn accept_detected_download(
                 cookies_from_browser: None,
                 cookies_header: custom_headers.get("Cookie").cloned(),
                 start_paused: input.start_paused,
+                sponsorblock_remove: None,
+                sponsorblock_mark: None,
+                embed_chapters: None,
             })
             .await
             .map_err(|err| err.to_string())?
@@ -622,6 +632,7 @@ pub async fn update_settings(
         .clipboard_monitoring
         .store(saved.clipboard_monitoring, Ordering::Relaxed);
     crate::updater::sync_autostart_preference(&app, saved.start_at_login);
+    sync_software_rendering_flag(saved.software_rendering);
     state.manager.apply_live_settings(&saved).await;
     state.publish_snapshot();
     Ok(saved)
@@ -809,6 +820,9 @@ pub async fn start_download(
                 cookies_from_browser: None,
                 cookies_header: None,
                 start_paused: input.start_paused,
+                sponsorblock_remove: None,
+                sponsorblock_mark: None,
+                embed_chapters: None,
             })
             .await
             .map_err(|err| err.to_string())?
@@ -1605,6 +1619,119 @@ pub fn purge_temp_cache(state: tauri::State<'_, AppState>) -> Result<CacheStats,
         .map_err(|err| err.to_string())
 }
 
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct McpCliInfo {
+    pub cli_path: String,
+    pub cli_installed: bool,
+    pub db_path: String,
+    pub version: String,
+}
+
+#[tauri::command]
+pub fn get_mcp_cli_info(app: tauri::AppHandle) -> McpCliInfo {
+    let data_root = crate::app_data_root();
+    let db_path = data_root.join("dropdock.db");
+    let exe_name = if cfg!(windows) {
+        "dropdock-cli.exe"
+    } else {
+        "dropdock-cli"
+    };
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(cur_exe) = std::env::current_exe()
+        && let Some(dir) = cur_exe.parent()
+    {
+        candidates.push(dir.join(exe_name));
+    }
+    if let Ok(res_dir) = app.path().resource_dir() {
+        candidates.push(res_dir.join(exe_name));
+    }
+    candidates.push(data_root.join(exe_name));
+
+    let found = candidates.iter().find(|p| p.exists()).cloned();
+    let cli_installed = found.is_some();
+    let cli_path = found
+        .or_else(|| candidates.into_iter().next())
+        .unwrap_or_else(|| PathBuf::from(exe_name))
+        .to_string_lossy()
+        .into_owned();
+
+    McpCliInfo {
+        cli_path,
+        cli_installed,
+        db_path: db_path.to_string_lossy().into_owned(),
+        version: engine::engine_info().version.to_owned(),
+    }
+}
+
+fn sync_software_rendering_flag(enabled: bool) {
+    let flag_path = crate::app_data_root().join("software-rendering.flag");
+    if enabled {
+        if let Some(parent) = flag_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&flag_path, "1");
+    } else {
+        let _ = std::fs::remove_file(&flag_path);
+    }
+}
+
+#[tauri::command]
+pub fn list_queues(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<engine::DownloadQueue>, String> {
+    state.db.list_queues().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn upsert_queue(
+    state: tauri::State<'_, AppState>,
+    queue: engine::DownloadQueue,
+) -> Result<engine::DownloadQueue, String> {
+    let saved = state.db.upsert_queue(queue).map_err(|err| err.to_string())?;
+    state.publish_snapshot();
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn delete_queue(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_queue(&id).map_err(|err| err.to_string())?;
+    state.publish_snapshot();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn assign_download_queue(
+    state: tauri::State<'_, AppState>,
+    download_id: String,
+    queue_id: String,
+) -> Result<(), String> {
+    state
+        .db
+        .assign_download_queue(&download_id, &queue_id)
+        .map_err(|err| err.to_string())?;
+    state.publish_snapshot();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_download_queue_map(
+    state: tauri::State<'_, AppState>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    state
+        .db
+        .list_download_queue_map()
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn reload_webview(window: tauri::WebviewWindow) -> Result<(), String> {
+    window
+        .eval("window.location.reload()")
+        .map_err(|err| err.to_string())
+}
+
 #[tauri::command]
 pub fn get_native_messaging_status() -> crate::native_messaging::NativeMessagingStatus {
     crate::native_messaging::inspect_native_messaging_status(&crate::app_data_root())
@@ -1806,6 +1933,86 @@ pub async fn handover_file_to_device(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub async fn discover_localsend_devices() -> Result<Vec<DiscoveredDevice>, String> {
+    Ok(engine_discover_localsend_devices(800).await)
+}
+
+#[tauri::command]
+pub async fn search_huggingface_models(
+    state: tauri::State<'_, AppState>,
+    query: String,
+    limit: Option<u32>,
+    mirror_base: Option<String>,
+) -> Result<Vec<HuggingFaceModelSummary>, String> {
+    let settings = state.db.get_settings().map_err(|e| e.to_string())?;
+    let client = engine::probe::build_http_client(&settings).map_err(|e| e.to_string())?;
+    let effective_mirror = mirror_base
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or(Some(settings.huggingface_mirror.as_str()));
+    engine_search_huggingface_models(
+        &client,
+        &query,
+        limit.unwrap_or(15),
+        settings.huggingface_token.as_deref(),
+        effective_mirror,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn list_huggingface_model_files(
+    state: tauri::State<'_, AppState>,
+    repo_or_url: String,
+    revision: Option<String>,
+    quant_filter: Option<String>,
+    mirror_base: Option<String>,
+) -> Result<HuggingFaceModelPlan, String> {
+    let settings = state.db.get_settings().map_err(|e| e.to_string())?;
+    let client = engine::probe::build_http_client(&settings).map_err(|e| e.to_string())?;
+    let effective_mirror = mirror_base
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or(Some(settings.huggingface_mirror.as_str()));
+    engine_list_huggingface_model_files(
+        &client,
+        &repo_or_url,
+        revision.as_deref(),
+        quant_filter.as_deref(),
+        settings.huggingface_token.as_deref(),
+        effective_mirror,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_lm_studio_models_dir() -> Option<String> {
+    default_lm_studio_models_dir().map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn convert_or_shrink_media(
+    input_path: String,
+    output_path: Option<String>,
+    format: Option<MediaConvertFormat>,
+    target_mb: Option<f64>,
+) -> Result<MediaToolResult, String> {
+    let inp = Path::new(&input_path);
+    let out = output_path.as_deref().map(Path::new);
+    if let Some(mb) = target_mb {
+        engine_run_ffmpeg_shrink(inp, out, mb, None)
+            .await
+            .map_err(|e| e.to_string())
+    } else {
+        engine_run_ffmpeg_convert(inp, out, format.unwrap_or(MediaConvertFormat::Mp4))
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
+
 /// Builds the typed Tauri Specta IPC builder containing all registered backend commands.
 pub fn build_specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
@@ -1902,6 +2109,13 @@ pub fn build_specta_builder() -> Builder<tauri::Wry> {
             restore_builtin_rules,
             get_temp_cache_stats,
             purge_temp_cache,
+            list_queues,
+            upsert_queue,
+            delete_queue,
+            assign_download_queue,
+            list_download_queue_map,
+            reload_webview,
+            get_mcp_cli_info,
             get_native_messaging_status,
             repair_browser_integration,
             detect_installed_browsers,
@@ -1917,6 +2131,11 @@ pub fn build_specta_builder() -> Builder<tauri::Wry> {
             discover_lan_devices,
             send_url_to_device,
             handover_file_to_device,
+            discover_localsend_devices,
+            search_huggingface_models,
+            list_huggingface_model_files,
+            get_lm_studio_models_dir,
+            convert_or_shrink_media,
         ])
 }
 

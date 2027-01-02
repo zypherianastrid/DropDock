@@ -15,6 +15,7 @@ use crate::models::{
     Category, DownloadHistoryItem, DownloadItem, DownloadStatus, EngineSnapshot, IntegrityStatus,
     Library, RoutingRule, RuleConditionType, SegmentItem, SegmentStatus, TransferSourceKind,
 };
+use crate::queue::{DownloadQueue, builtin_queues};
 use crate::routing::default_builtin_routing_rules;
 use crate::settings::{
     AppSettings, DefaultDownloadBehavior, default_settings_with_cache, export_settings_json,
@@ -92,6 +93,16 @@ pub(super) enum WriteCommand {
     ),
     RestoreBuiltinRules(mpsc::SyncSender<Result<Vec<RoutingRule>, EngineError>>),
     DeleteRule(String, mpsc::SyncSender<Result<(), EngineError>>),
+    UpsertQueue(
+        DownloadQueue,
+        mpsc::SyncSender<Result<DownloadQueue, EngineError>>,
+    ),
+    DeleteQueue(String, mpsc::SyncSender<Result<(), EngineError>>),
+    AssignDownloadQueue(
+        String,
+        String,
+        mpsc::SyncSender<Result<(), EngineError>>,
+    ),
     RecordHistory(
         Box<DownloadHistoryItem>,
         mpsc::SyncSender<Result<DownloadHistoryItem, EngineError>>,
@@ -299,6 +310,30 @@ fn seed_defaults(
             params![BUILTIN_RULES_SEEDED_KEY, "1", now],
         )
         .map_err(map_sqlite)?;
+    }
+
+    let queue_count: i64 = tx
+        .query_row("SELECT COUNT(*) FROM queues", [], |row| row.get(0))
+        .map_err(map_sqlite)?;
+    if queue_count == 0 {
+        for q in builtin_queues(now) {
+            tx.execute(
+                "INSERT OR IGNORE INTO queues (
+                    id, name, max_concurrent, speed_limit_kbps, position, is_builtin, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    q.id,
+                    q.name,
+                    q.max_concurrent,
+                    q.speed_limit_kbps.map(|v| v as i64),
+                    q.position,
+                    if q.is_builtin { 1 } else { 0 },
+                    q.created_at,
+                    q.updated_at
+                ],
+            )
+            .map_err(map_sqlite)?;
+        }
     }
 
     tx.commit().map_err(map_sqlite)
@@ -631,6 +666,56 @@ impl DbHandle {
         self.send_sync(|tx| WriteCommand::DeleteRule(id.to_owned(), tx))
     }
 
+    pub fn list_queues(&self) -> Result<Vec<DownloadQueue>, EngineError> {
+        let conn = self
+            .inner
+            .read_conn
+            .lock()
+            .map_err(|_| EngineError::Database("read lock poisoned".to_owned()))?;
+        read_queues(&conn)
+    }
+
+    pub fn upsert_queue(&self, queue: DownloadQueue) -> Result<DownloadQueue, EngineError> {
+        queue.validate()?;
+        self.send_sync(|tx| WriteCommand::UpsertQueue(queue, tx))
+    }
+
+    pub fn delete_queue(&self, id: &str) -> Result<(), EngineError> {
+        self.send_sync(|tx| WriteCommand::DeleteQueue(id.to_owned(), tx))
+    }
+
+    pub fn assign_download_queue(
+        &self,
+        download_id: &str,
+        queue_id: &str,
+    ) -> Result<(), EngineError> {
+        self.send_sync(|tx| {
+            WriteCommand::AssignDownloadQueue(download_id.to_owned(), queue_id.to_owned(), tx)
+        })
+    }
+
+    pub fn list_download_queue_map(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, EngineError> {
+        let conn = self
+            .inner
+            .read_conn
+            .lock()
+            .map_err(|_| EngineError::Database("read lock poisoned".to_owned()))?;
+        let mut stmt = conn
+            .prepare("SELECT id, queue_id FROM downloads")
+            .map_err(map_sqlite)?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+            .map_err(map_sqlite)?;
+        let mut map = std::collections::HashMap::new();
+        for pair in rows {
+            let (id, qid) = pair.map_err(map_sqlite)?;
+            map.insert(id, qid);
+        }
+        Ok(map)
+    }
+
     pub fn record_history(
         &self,
         entry: DownloadHistoryItem,
@@ -791,6 +876,15 @@ fn writer_loop(mut conn: Connection, rx: mpsc::Receiver<WriteCommand>) {
             }
             WriteCommand::DeleteRule(id, ack) => {
                 let _ = ack.send(write_delete_rule(&mut conn, &id));
+            }
+            WriteCommand::UpsertQueue(queue, ack) => {
+                let _ = ack.send(write_upsert_queue(&mut conn, queue));
+            }
+            WriteCommand::DeleteQueue(id, ack) => {
+                let _ = ack.send(write_delete_queue(&mut conn, &id));
+            }
+            WriteCommand::AssignDownloadQueue(dl_id, q_id, ack) => {
+                let _ = ack.send(write_assign_download_queue(&mut conn, &dl_id, &q_id));
             }
             WriteCommand::RecordHistory(entry, ack) => {
                 let _ = ack.send(write_record_history(&mut conn, *entry));
@@ -1445,6 +1539,124 @@ fn write_delete_rule(conn: &mut Connection, id: &str) -> Result<(), EngineError>
     if deleted == 0 {
         return Err(EngineError::NotFound(format!("rule '{id}' does not exist")));
     }
+    Ok(())
+}
+
+fn read_queues(conn: &Connection) -> Result<Vec<DownloadQueue>, EngineError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, max_concurrent, speed_limit_kbps, position, is_builtin, created_at, updated_at
+             FROM queues
+             ORDER BY position ASC, created_at ASC",
+        )
+        .map_err(map_sqlite)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(DownloadQueue {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                max_concurrent: u8::try_from(row.get::<_, i64>(2)?).unwrap_or(3),
+                speed_limit_kbps: row
+                    .get::<_, Option<i64>>(3)?
+                    .map(|v| u64::try_from(v).unwrap_or(0))
+                    .filter(|&v| v > 0),
+                position: row.get(4)?,
+                is_builtin: row.get::<_, i64>(5)? != 0,
+                created_at: row.get(6)?,
+                updated_at: row.get(7)?,
+            })
+        })
+        .map_err(map_sqlite)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(map_sqlite)
+}
+
+fn write_upsert_queue(
+    conn: &mut Connection,
+    mut queue: DownloadQueue,
+) -> Result<DownloadQueue, EngineError> {
+    queue.validate()?;
+    let now = now_millis();
+    if queue.created_at == 0 {
+        queue.created_at = now;
+    }
+    queue.updated_at = now;
+    conn.execute(
+        "INSERT INTO queues (id, name, max_concurrent, speed_limit_kbps, position, is_builtin, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           max_concurrent = excluded.max_concurrent,
+           speed_limit_kbps = excluded.speed_limit_kbps,
+           position = excluded.position,
+           updated_at = excluded.updated_at",
+        params![
+            queue.id,
+            queue.name.trim(),
+            i64::from(queue.max_concurrent),
+            queue.speed_limit_kbps.map(|v| v as i64),
+            queue.position,
+            if queue.is_builtin { 1 } else { 0 },
+            queue.created_at,
+            queue.updated_at,
+        ],
+    )
+    .map_err(map_sqlite)?;
+    queue.name = queue.name.trim().to_owned();
+    Ok(queue)
+}
+
+fn write_delete_queue(conn: &mut Connection, id: &str) -> Result<(), EngineError> {
+    let is_builtin: Option<i64> = conn
+        .query_row(
+            "SELECT is_builtin FROM queues WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(map_sqlite)?;
+    match is_builtin {
+        None => return Err(EngineError::NotFound(format!("queue '{id}' does not exist"))),
+        Some(1) => {
+            return Err(EngineError::InvalidInput(
+                "built-in queues cannot be deleted".to_owned(),
+            ));
+        }
+        Some(_) => {}
+    }
+    let tx = conn.transaction().map_err(map_sqlite)?;
+    tx.execute(
+        "UPDATE downloads SET queue_id = 'main' WHERE queue_id = ?1",
+        params![id],
+    )
+    .map_err(map_sqlite)?;
+    tx.execute("DELETE FROM queues WHERE id = ?1", params![id])
+        .map_err(map_sqlite)?;
+    tx.commit().map_err(map_sqlite)
+}
+
+fn write_assign_download_queue(
+    conn: &mut Connection,
+    download_id: &str,
+    queue_id: &str,
+) -> Result<(), EngineError> {
+    let exists: Option<String> = conn
+        .query_row(
+            "SELECT id FROM queues WHERE id = ?1",
+            params![queue_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(map_sqlite)?;
+    if exists.is_none() {
+        return Err(EngineError::NotFound(format!(
+            "queue '{queue_id}' does not exist"
+        )));
+    }
+    conn.execute(
+        "UPDATE downloads SET queue_id = ?1, updated_at = ?2 WHERE id = ?3",
+        params![queue_id, now_millis(), download_id],
+    )
+    .map_err(map_sqlite)?;
     Ok(())
 }
 

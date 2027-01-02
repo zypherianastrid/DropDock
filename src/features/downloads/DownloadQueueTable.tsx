@@ -37,9 +37,11 @@ import {
   IconInfoOutline,
   IconLink,
   IconMoreHoriz,
+  IconMovieOutline,
   IconPauseCircleOutline,
   IconPlayArrow,
   IconRestartAlt,
+  IconSpeedOutline,
   IconVerifiedUserOutline,
   Menu,
   type MenuEntry,
@@ -50,6 +52,7 @@ import {
 import { CATEGORY_TONES, CategoryIcon } from "./CategoryIcon";
 import {
   DeleteDownloadsDialog,
+  MediaToolDialog,
   RefreshUrlDialog,
   VerifyChecksumDialog,
 } from "./DownloadDialogs";
@@ -62,6 +65,7 @@ import {
   formatEtaDuration,
   formatTransferDuration,
   isActiveTransferStatus,
+  isMediaFileItem,
   isZipArchiveItem,
   mapIntegrityDisplay,
 } from "./downloadFormatters";
@@ -116,6 +120,7 @@ export function DownloadQueueTable({
   const locale = i18n.language;
   const [, navigate] = useLocation();
   const {
+    settings,
     pauseDownload,
     resumeDownload,
     pauseDownloads,
@@ -142,6 +147,10 @@ export function DownloadQueueTable({
     useState<DownloadItem_Serialize | null>(null);
   const [refreshUrlTarget, setRefreshUrlTarget] =
     useState<DownloadItem_Serialize | null>(null);
+  const [mediaToolTarget, setMediaToolTarget] = useState<{
+    item: DownloadItem_Serialize;
+    mode: "convert" | "shrink";
+  } | null>(null);
 
   const selectedIds = useMemo(
     () => resolveSelectedIds(selectedKeys, rows),
@@ -248,6 +257,12 @@ export function DownloadQueueTable({
           case "verifyChecksum":
             setVerifyTarget(item);
             break;
+          case "convertMedia":
+            setMediaToolTarget({ item, mode: "convert" });
+            break;
+          case "shrinkMedia":
+            setMediaToolTarget({ item, mode: "shrink" });
+            break;
           case "verifyArchive": {
             const report = await verifyArchive(item.id);
             addToast({
@@ -304,6 +319,7 @@ export function DownloadQueueTable({
         item.status === "scheduled";
       const isCompleted = item.status === "completed";
       const isZip = isZipArchiveItem(item);
+      const isMedia = isMediaFileItem(item);
 
       return [
         ...(isCompleted
@@ -374,6 +390,20 @@ export function DownloadQueueTable({
                       id: "verifyArchive",
                       label: t("downloads.menu.verifyArchive"),
                       icon: <IconVerifiedUserOutline className="w-4 h-4" />,
+                    },
+                  ]
+                : []),
+              ...(isMedia
+                ? [
+                    {
+                      id: "convertMedia",
+                      label: t("downloads.menu.convertMedia"),
+                      icon: <IconMovieOutline className="w-4 h-4" />,
+                    },
+                    {
+                      id: "shrinkMedia",
+                      label: t("downloads.menu.shrinkMedia"),
+                      icon: <IconSpeedOutline className="w-4 h-4" />,
                     },
                   ]
                 : []),
@@ -1109,7 +1139,7 @@ export function DownloadQueueTable({
     }
   }, [currentPage, totalPages]);
 
-  const shouldVirtualize = false;
+  const shouldVirtualize = Boolean(settings.virtualizedDownloadsList);
   const pageStart = rows.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
   const pageEnd = Math.min(safePage * pageSize, rows.length);
 
@@ -1179,7 +1209,7 @@ export function DownloadQueueTable({
         key={variant}
         aria-label={t("downloads.tableLabel")}
         columns={columns}
-        rows={pagedRows}
+        rows={shouldVirtualize ? rows : pagedRows}
         selectionMode="multiple"
         selectionBehavior="replace"
         selectedKeys={selectedKeys}
@@ -1197,23 +1227,25 @@ export function DownloadQueueTable({
         }}
         virtualized={shouldVirtualize}
         rowHeight={60}
-        maxHeight="none"
+        maxHeight={shouldVirtualize ? "calc(100vh - 260px)" : "none"}
         emptyState={emptyState}
       />
 
-      <PaginationBar
-        currentPage={safePage}
-        totalItems={rows.length}
-        pageSize={pageSize}
-        onPageChange={setCurrentPage}
-        rangeLabel={t("pages.details.pageRange", {
-          start: formatNumber(pageStart, locale),
-          end: formatNumber(pageEnd, locale),
-          total: formatNumber(rows.length, locale),
-        })}
-        prevLabel={t("pages.details.prevPage")}
-        nextLabel={t("pages.details.nextPage")}
-      />
+      {!shouldVirtualize ? (
+        <PaginationBar
+          currentPage={safePage}
+          totalItems={rows.length}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          rangeLabel={t("pages.details.pageRange", {
+            start: formatNumber(pageStart, locale),
+            end: formatNumber(pageEnd, locale),
+            total: formatNumber(rows.length, locale),
+          })}
+          prevLabel={t("pages.details.prevPage")}
+          nextLabel={t("pages.details.nextPage")}
+        />
+      ) : null}
 
       <ControlledContextMenu
         isOpen={contextState.open}
@@ -1289,6 +1321,27 @@ export function DownloadQueueTable({
             await refreshDownloadUrl(refreshUrlTarget.id, newUrl, true);
             addToast({
               title: t("downloads.toasts.urlRefreshed"),
+              tone: "success",
+            });
+          }}
+        />
+      ) : null}
+
+      {mediaToolTarget ? (
+        <MediaToolDialog
+          isOpen
+          mode={mediaToolTarget.mode}
+          filename={mediaToolTarget.item.filename}
+          savePath={mediaToolTarget.item.savePath}
+          locale={locale}
+          onOpenChange={(open) => {
+            if (!open) setMediaToolTarget(null);
+          }}
+          onCompleted={(res) => {
+            addToast({
+              title: t("downloads.toasts.mediaToolDone", {
+                size: formatBytes(res.sizeBytes, locale),
+              }),
               tone: "success",
             });
           }}

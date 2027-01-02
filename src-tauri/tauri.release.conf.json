@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "../extension/dist/": "extensions/",
+      "../target/release/dropdock-cli.exe": "dropdock-cli.exe"
+    }
+  }
+}

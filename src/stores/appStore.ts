@@ -1,5 +1,9 @@
 import { create } from "zustand";
-import { type SupportedLocale, setAppLocale } from "../app/i18n";
+import {
+  normalizeLocale,
+  type SupportedLocale,
+  setAppLocale,
+} from "../app/i18n";
 import { applyThemePreference } from "../app/theme";
 import type {
   AppSettings_Serialize,
@@ -157,6 +161,16 @@ const INITIAL_SETTINGS: AppSettings_Serialize = {
   torrentPauseOnMetered: false,
   debridProvider: "none",
   debridApiKey: null,
+  mcpEnabled: false,
+  softwareRendering: false,
+  huggingfaceToken: null,
+  huggingfaceMirror: "https://huggingface.co",
+  mediaSponsorblockEnabled: false,
+  mediaEmbedChapters: true,
+  webhookEnabled: false,
+  webhookUrl: "",
+  webhookSecret: null,
+  virtualizedDownloadsList: false,
 };
 
 export interface AppStoreState {
@@ -351,8 +365,7 @@ let initInFlight: Promise<void> | null = null;
 
 function syncClientUiPreferences(settings: AppSettings_Serialize) {
   applyThemePreference(settings.theme);
-  const targetLocale: SupportedLocale =
-    settings.language === "id-ID" ? "id-ID" : "en-US";
+  const targetLocale: SupportedLocale = normalizeLocale(settings.language);
   void setAppLocale(targetLocale);
 }
 

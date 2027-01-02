@@ -227,24 +227,32 @@ fn parse_cli_args(args: &[String]) -> Result<CliCommand, String> {
     }
 }
 
-fn default_data_paths() -> (PathBuf, PathBuf) {
+fn default_data_paths() -> (PathBuf, PathBuf, PathBuf) {
     let base = dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("DropDock");
     let dl = dirs::download_dir().unwrap_or_else(|| base.join("Downloads"));
-    (base.join("dropdock.sqlite"), dl)
+    let desktop_db = base.join("dropdock.db");
+    let legacy_db = base.join("dropdock.sqlite");
+    let db_path = if desktop_db.exists() || !legacy_db.exists() {
+        desktop_db
+    } else {
+        legacy_db
+    };
+    (db_path, dl, base.join("cache"))
 }
 
 fn open_headless_engine() -> Result<(DbHandle, Arc<DownloadManager>, PathBuf), String> {
-    let (db_path, default_dl) = default_data_paths();
+    let (db_path, default_dl, cache_dir) = default_data_paths();
     if let Some(parent) = db_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     let _ = std::fs::create_dir_all(&default_dl);
+    let _ = std::fs::create_dir_all(&cache_dir);
     let (db, _) = DbHandle::open(DbConfig {
         db_path,
         default_downloads_dir: default_dl.clone(),
-        default_cache_dir: default_dl.join(".dropdock-cache"),
+        default_cache_dir: cache_dir,
     })
     .map_err(|e| format!("failed opening DropDock database: {e}"))?;
     let manager = Arc::new(DownloadManager::new(
@@ -360,6 +368,7 @@ async fn run_command(cmd: CliCommand) -> Result<(), String> {
                     mirror_urls: None,
                     proxy_override: None,
                     browser_mode: None,
+                    media_quality: None,
                 })
                 .await
                 .map_err(|e| e.to_string())?;

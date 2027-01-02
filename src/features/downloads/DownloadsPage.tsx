@@ -2,8 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 import type { SortDescriptor } from "react-aria-components";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
-import type { DownloadItem_Serialize } from "../../lib/bindings";
+import type {
+  DownloadItem_Serialize,
+  DownloadQueue,
+} from "../../lib/bindings";
 import { formatBytes, formatNumber, formatSpeed } from "../../lib/format";
+import {
+  ipcDeleteQueue,
+  ipcListDownloadQueueMap,
+  ipcListQueues,
+  ipcSaveExportTextFile,
+  ipcUpsertQueue,
+} from "../../lib/ipc";
 import type { AppMetadata } from "../../lib/tauri";
 import { useAppSearch, useDownloadsData } from "../../lib/useAppData";
 import { useAppStore } from "../../stores/appStore";
@@ -15,6 +25,7 @@ import {
   Badge,
   Button,
   Card,
+  Dialog,
   EmptyState,
   IconAdd,
   IconCheckCircleOutline,
@@ -38,6 +49,7 @@ import {
   type MenuEntry,
   SpeedChart,
   Switch,
+  TextField,
 } from "../../ui";
 import { DownloadQueueTable } from "./DownloadQueueTable";
 import {
@@ -127,6 +139,28 @@ export function DownloadsPage({ view, metadata }: DownloadsPageProps) {
   });
   const [confirmClearPaused, setConfirmClearPaused] = useState(false);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [queues, setQueues] = useState<DownloadQueue[]>([]);
+  const [queueMap, setQueueMap] = useState<Record<string, string>>({});
+  const [selectedQueueId, setSelectedQueueId] = useState<string>("all");
+  const [queueDialogOpen, setQueueDialogOpen] = useState(false);
+  const [newQueueName, setNewQueueName] = useState("");
+  const [newQueueConcurrent, setNewQueueConcurrent] = useState("2");
+  const [newQueueSpeedKbps, setNewQueueSpeedKbps] = useState("");
+  const [newQueueError, setNewQueueError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([ipcListQueues(), ipcListDownloadQueueMap()])
+      .then(([qList, qMap]) => {
+        if (!active) return;
+        setQueues(qList);
+        setQueueMap(qMap);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [downloads.length]);
 
   // Track view switch default sort
   useEffect(() => {
@@ -146,19 +180,134 @@ export function DownloadsPage({ view, metadata }: DownloadsPageProps) {
   }, [activeCount, aggregateSpeedBytesPerSec, peakSpeed]);
 
   const viewFiltered = useMemo(() => {
-    switch (view) {
-      case "active":
-        return downloads.filter((d) => isActiveTransferStatus(d.status));
-      case "paused":
-        return downloads.filter((d) => d.status === "paused");
-      case "completed":
-        return downloads.filter((d) => d.status === "completed");
-      case "scheduled":
-        return downloads.filter((d) => d.status === "scheduled");
-      default:
-        return downloads;
+    const base = (() => {
+      switch (view) {
+        case "active":
+          return downloads.filter((d) => isActiveTransferStatus(d.status));
+        case "paused":
+          return downloads.filter((d) => d.status === "paused");
+        case "completed":
+          return downloads.filter((d) => d.status === "completed");
+        case "scheduled":
+          return downloads.filter((d) => d.status === "scheduled");
+        default:
+          return downloads;
+      }
+    })();
+    if (
+      (view === "all" || view === "scheduled") &&
+      selectedQueueId !== "all"
+    ) {
+      return base.filter(
+        (item) => (queueMap[item.id] ?? "main") === selectedQueueId,
+      );
     }
-  }, [downloads, view]);
+    return base;
+  }, [downloads, queueMap, selectedQueueId, view]);
+
+  const handleExportUrlsTxt = () => {
+    const seen = new Set<string>();
+    const lines: string[] = [];
+    for (const item of displayedRows) {
+      const trimmed = item.url.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        lines.push(trimmed);
+      }
+    }
+    if (lines.length === 0) return;
+    const content = `${lines.join("\r\n")}\r\n`;
+    void ipcSaveExportTextFile(
+      `dropdock-${view}-urls.txt`,
+      content,
+      "txt",
+    )
+      .then((saved) => {
+        if (saved !== null) {
+          addToast({
+            title: t("toolbar.exportedTxtToast", { count: lines.length }),
+            tone: "success",
+          });
+        }
+      })
+      .catch((err) =>
+        addToast({
+          title: err instanceof Error ? err.message : String(err),
+          tone: "error",
+        }),
+      );
+  };
+
+  const handleCreateQueue = () => {
+    const trimmed = newQueueName.trim();
+    if (!trimmed) {
+      setNewQueueError(t("downloads.queues.nameRequired"));
+      return;
+    }
+    const maxConcurrent = Math.max(
+      1,
+      Math.min(32, Number.parseInt(newQueueConcurrent, 10) || 2),
+    );
+    const speedNum = newQueueSpeedKbps.trim()
+      ? Number.parseInt(newQueueSpeedKbps, 10)
+      : null;
+    if (speedNum !== null && (Number.isNaN(speedNum) || speedNum <= 0)) {
+      setNewQueueError(t("downloads.queues.speedInvalid"));
+      return;
+    }
+    const now = Date.now();
+    const id = `q-${trimmed
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")}-${now.toString(36).slice(-4)}`;
+    const nextQueue: DownloadQueue = {
+      id,
+      name: trimmed,
+      maxConcurrent,
+      speedLimitKbps: speedNum,
+      position: queues.length,
+      isBuiltin: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    void ipcUpsertQueue(nextQueue)
+      .then((saved) => {
+        setQueues((prev) => [...prev, saved]);
+        setQueueDialogOpen(false);
+        setNewQueueName("");
+        setNewQueueConcurrent("2");
+        setNewQueueSpeedKbps("");
+        setNewQueueError(null);
+        addToast({
+          title: t("downloads.queues.createdToast", { name: saved.name }),
+          tone: "success",
+        });
+      })
+      .catch((err) =>
+        setNewQueueError(err instanceof Error ? err.message : String(err)),
+      );
+  };
+
+  const handleDeleteCustomQueue = (queue: DownloadQueue) => {
+    if (queue.isBuiltin) return;
+    void ipcDeleteQueue(queue.id)
+      .then(() => {
+        setQueues((prev) => prev.filter((q) => q.id !== queue.id));
+        if (selectedQueueId === queue.id) {
+          setSelectedQueueId("all");
+        }
+        addToast({
+          title: t("downloads.queues.deletedToast", { name: queue.name }),
+          tone: "info",
+        });
+      })
+      .catch((err) =>
+        addToast({
+          title: err instanceof Error ? err.message : String(err),
+          tone: "error",
+        }),
+      );
+  };
 
   const failedItems = useMemo(() => {
     if (view !== "active") return [];
@@ -326,8 +475,13 @@ export function DownloadsPage({ view, metadata }: DownloadsPageProps) {
                 items={[
                   { id: "csv", label: t("toolbar.exportCsv") },
                   { id: "json", label: t("toolbar.exportJson") },
+                  { id: "txt", label: t("toolbar.exportTxt") },
                 ]}
                 onAction={(fmt) => {
+                  if (fmt === "txt") {
+                    handleExportUrlsTxt();
+                    return;
+                  }
                   const chosen = fmt === "json" ? "json" : "csv";
                   void exportHistoryReport(chosen)
                     .then((res) => {
@@ -404,6 +558,17 @@ export function DownloadsPage({ view, metadata }: DownloadsPageProps) {
                 <span>{t("toolbar.editWindow")}</span>
               </Button>
             </>
+          ) : null}
+
+          {view === "all" || view === "paused" ? (
+            <Button
+              variant="secondary"
+              isDisabled={displayedRows.length === 0}
+              onPress={handleExportUrlsTxt}
+            >
+              <IconUpload aria-hidden="true" className="w-4 h-4" />
+              <span>{t("toolbar.exportTxt")}</span>
+            </Button>
           ) : null}
 
           {view !== "paused" ? (
@@ -498,6 +663,56 @@ export function DownloadsPage({ view, metadata }: DownloadsPageProps) {
               peakLabel={t("pages.active.speedChartPeak")}
             />
           ) : null}
+        </div>
+      ) : null}
+
+      {/* Named Queues Strip (All Downloads & Scheduled) */}
+      {(view === "all" || view === "scheduled") && queues.length > 0 ? (
+        <div
+          role="group"
+          aria-label={t("downloads.queues.label")}
+          className="flex flex-wrap items-center gap-gutter-sm shrink-0"
+        >
+          <Button
+            variant={selectedQueueId === "all" ? "primary" : "secondary"}
+            size="sm"
+            onPress={() => setSelectedQueueId("all")}
+          >
+            <span>{t("downloads.queues.all")}</span>
+          </Button>
+          {queues.map((q) => (
+            <div key={q.id} className="inline-flex items-center gap-0.5">
+              <Button
+                variant={selectedQueueId === q.id ? "primary" : "secondary"}
+                size="sm"
+                onPress={() => setSelectedQueueId(q.id)}
+              >
+                <span>{q.name}</span>
+              </Button>
+              {!q.isBuiltin ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t("downloads.queues.deleteAria", { name: q.name })}
+                  onPress={() => handleDeleteCustomQueue(q)}
+                  className="px-1.5"
+                >
+                  <IconDeleteOutline aria-hidden="true" className="w-3.5 h-3.5" />
+                </Button>
+              ) : null}
+            </div>
+          ))}
+          <Button
+            variant="ghost"
+            size="sm"
+            onPress={() => {
+              setNewQueueError(null);
+              setQueueDialogOpen(true);
+            }}
+          >
+            <IconAdd aria-hidden="true" className="w-3.5 h-3.5" />
+            <span>{t("downloads.queues.newQueue")}</span>
+          </Button>
         </div>
       ) : null}
 
@@ -646,6 +861,52 @@ export function DownloadsPage({ view, metadata }: DownloadsPageProps) {
           });
         }}
       />
+
+      <Dialog
+        isOpen={queueDialogOpen}
+        onOpenChange={setQueueDialogOpen}
+        title={t("downloads.queues.dialogTitle")}
+        description={t("downloads.queues.dialogDesc")}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onPress={() => setQueueDialogOpen(false)}>
+              {t("downloads.dialogs.cancel")}
+            </Button>
+            <Button variant="primary" onPress={handleCreateQueue}>
+              {t("downloads.queues.saveQueue")}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-gutter-md">
+          <TextField
+            label={t("downloads.queues.nameLabel")}
+            value={newQueueName}
+            onChange={(val) => {
+              setNewQueueName(val);
+              setNewQueueError(null);
+            }}
+            placeholder={t("downloads.queues.namePlaceholder")}
+          />
+          <TextField
+            label={t("downloads.queues.concurrentLabel")}
+            value={newQueueConcurrent}
+            onChange={setNewQueueConcurrent}
+            mono
+          />
+          <TextField
+            label={t("downloads.queues.speedLimitLabel")}
+            value={newQueueSpeedKbps}
+            onChange={(val) => {
+              setNewQueueSpeedKbps(val);
+              setNewQueueError(null);
+            }}
+            errorMessage={newQueueError ?? undefined}
+            mono
+          />
+        </div>
+      </Dialog>
     </div>
   );
 }

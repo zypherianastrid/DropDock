@@ -1,0 +1,95 @@
+{
+  "app": { "name": "DropDock" },
+  "sidebar": {
+    "personalDownloads": "التنزيلات الشخصية",
+    "librarySection": "المكتبة",
+    "categoriesSection": "الفئات",
+    "allDownloads": "جميع التنزيلات",
+    "active": "النشطة",
+    "paused": "الموقوفة",
+    "completed": "المكتملة",
+    "scheduled": "المجدولة",
+    "detailFiles": "تفاصيل الملفات",
+    "linkGrabber": "ملتقط الروابط",
+    "documents": "المستندات",
+    "media": "الفيديو",
+    "applications": "التطبيقات",
+    "compressed": "الأرشيفات",
+    "others": "أخرى",
+    "speedAndStorage": "السرعة والتخزين",
+    "downloadSpeed": "السرعة: {{speed}}",
+    "storageAvailable": "التخزين: {{available}} متاح",
+    "settingsAndRules": "الإعدادات"
+  },
+  "search": {
+    "placeholderDownloads": "البحث في التنزيلات",
+    "placeholderSettings": "البحث في الإعدادات",
+    "ariaLabel": "بحث"
+  },
+  "nav": {
+    "allDownloads": "جميع التنزيلات",
+    "active": "النشطة",
+    "paused": "الموقوفة",
+    "completed": "المكتملة",
+    "scheduled": "المجدولة",
+    "detailFiles": "تفاصيل الملفات",
+    "linkGrabber": "ملتقط الروابط",
+    "documents": "المستندات",
+    "video": "الفيديو",
+    "applications": "التطبيقات",
+    "compressed": "الأرشيفات",
+    "others": "أخرى"
+  },
+  "topbar": {
+    "searchDownloads": "البحث في التنزيلات",
+    "searchSettings": "البحث في الإعدادات",
+    "newUrl": "رابط جديد"
+  },
+  "downloads": {
+    "status": {
+      "queued": "في الانتظار",
+      "probing": "جارٍ الفحص",
+      "downloading": "جارٍ التنزيل",
+      "paused": "موقوف",
+      "failed": "فشل",
+      "finalizing": "إنهاء",
+      "verifying": "تحقق",
+      "completed": "مكتمل",
+      "scheduled": "مجدول"
+    },
+    "menu": {
+      "open": "فتح",
+      "openFolder": "فتح المجلد",
+      "copyUrl": "نسخ الرابط",
+      "pause": "إيقاف مؤقت",
+      "resume": "استئناف",
+      "convertMedia": "تحويل الوسائط",
+      "shrinkMedia": "تقليص الحجم",
+      "properties": "الخصائص",
+      "delete": "حذف"
+    }
+  },
+  "settings": {
+    "title": "الإعدادات",
+    "tabs": {
+      "general": "عام",
+      "speed": "السرعة والاتصال",
+      "routing": "القواعد والمسارات",
+      "schedule": "الجدولة",
+      "advanced": "متقدم",
+      "extensions": "الإضافات",
+      "mcpCli": "MCP و CLI"
+    },
+    "appearance": {
+      "title": "المظهر والواجهة",
+      "theme": "السمة",
+      "themeLight": "فاتح",
+      "themeDark": "داكن",
+      "themeSystem": "النظام",
+      "accent": "لون التمييز",
+      "language": "اللغة",
+      "virtualizedList": "قائمة افتراضية",
+      "virtualizedListDesc": "عرض آلاف التنزيلات بسلاسة دون تقسيم الصفحات"
+    }
+  }
+}

@@ -41,13 +41,6 @@ import { i18n } from "./i18n";
 import { ShellLayout } from "./ShellLayout";
 import { useTheme } from "./theme";
 
-const DevGalleryPage = import.meta.env.DEV
-  ? lazy(async () => {
-      const mod = await import("../features/gallery/GalleryPage");
-      return { default: mod.GalleryPage };
-    })
-  : null;
-
 function NotFoundView() {
   const { t } = useTranslation();
   const [, navigate] = useLocation();
@@ -134,10 +127,7 @@ function AppRoutes({ metadata }: { metadata: AppMetadata }) {
         <MiniWindowPage />
       </Route>
       <Route>
-        <ShellLayout
-          metadata={metadata}
-          showDevGallery={Boolean(DevGalleryPage)}
-        >
+        <ShellLayout metadata={metadata}>
           <Suspense
             fallback={
               <div className="flex-1 flex items-center justify-center p-6">
@@ -193,19 +183,6 @@ function AppRoutes({ metadata }: { metadata: AppMetadata }) {
             <Route path="/settings">
               <SettingsPage />
             </Route>
-            {DevGalleryPage ? (
-              <Route path="/gallery">
-                <Suspense
-                  fallback={
-                    <p className="font-body text-body-sm text-dd-text-muted">
-                      Loading Gallery…
-                    </p>
-                  }
-                >
-                  <DevGalleryPage onBack={() => navigate("/active")} />
-                </Suspense>
-              </Route>
-            ) : null}
             <Route>
               <NotFoundView />
             </Route>

@@ -12,7 +12,14 @@ if not defined TAURI_SIGNING_PRIVATE_KEY (
   )
 )
 
-call pnpm tauri build
+echo [DropDock] Building dropdock-cli companion binary...
+call cargo build --release -p dropdock-cli
+if errorlevel 1 (
+  echo ERROR: dropdock-cli release build failed.
+  exit /b 1
+)
+
+call pnpm tauri build --config src-tauri/tauri.release.conf.json
 if errorlevel 1 (
   echo ERROR: Final release build failed.
   exit /b 1

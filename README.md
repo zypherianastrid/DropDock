@@ -14,7 +14,7 @@
 
 ### Built With Core Stack
 
-[![Release](https://img.shields.io/badge/Release-v1.5.6-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.6.0-171717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/zypherianastrid/DropDock/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Engine-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Tauri 2](https://img.shields.io/badge/Tauri_2-Desktop_Shell-24C8D8?style=for-the-badge&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Tokio](https://img.shields.io/badge/Tokio-Async_Runtime-171717?style=for-the-badge&logo=rust&logoColor=white)](https://tokio.rs/)
@@ -415,6 +415,17 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 
 ---
 
+### 26. P0–P3 Engine, Streaming, AI Models, LocalSend v2, 10 Languages & Headless Docker (`v1.6.0`)
+
+- **Resilient HTTP Engine (`P0`):** Added per-host `HostLimits` concurrency learning (`crates/engine/src/host_limits.rs`) and `detect_early_body_poison()` rejecting mislabeled `200`/`206` limit/HTML/error bodies before writing bytes.
+- **Bundled CLI & 12-Tool MCP Server (`P0`):** Bundled `dropdock-cli.exe` into release installers, fixed DB path alignment (`dropdock.db`), expanded `crates/engine/src/mcp.rs` from 7 to **12 tools**, and added the dedicated **Settings -> MCP & CLI** tab.
+- **Native Rust HLS/DASH, Named Queues, HTML Drop & Software Rendering (`P1`):** Added native `.m3u8` (AES-128-CBC + PKCS7) and `.mpd` downloader (`crates/engine/src/streaming.rs`), `--software-rendering` WebView2 fallback, modularized `manager.rs` (`retry`, `checkpoint`, `worker`, `queue`), SQLite v4 named queues, multi-link HTML drag-and-drop, `.txt` URL export, `bench_server`, and Windows portable `.zip` packaging.
+- **Hugging Face, SponsorBlock, Convert/Make Smaller, Digest/NTLM, BEP 19 & LocalSend v2 (`P2`):** Added Hugging Face GGUF search/inspection/queueing (`crates/engine/src/huggingface.rs`, LM Studio auto-detect, mirror & gated token), SponsorBlock + chapter embedding + FFmpeg **Convert** & **Make Smaller** target-MB tools & dialogs, HTTP **Digest** & **NTLM** challenge-response auth (`crates/engine/src/http_auth.rs`), BitTorrent **BEP 19 Web Seeds**, and **LocalSend v2** discovery/upload/receive routes (`/api/localsend/v2/*`).
+- **Cross-Platform OS Layer, Webhooks, OpenAPI 3.1, Docker, 10 Locales (incl. RTL) & Virtualized List (`P3`):** Added Linux/macOS power & POSIX cache key support, HMAC-SHA256 webhooks (`crates/engine/src/webhooks.rs`), `GET /api/v1/openapi.json` (`crates/engine/src/openapi.rs`), headless `Dockerfile` + `docker-compose.yml`, **10 UI languages** (EN, ID, ES, DE, FR, PT-BR, RU, JA, ZH-CN, and Arabic **RTL**), and a **Virtualized downloads list** toggle in Settings.
+- **UI Refinements:** Replaced the 9-dot Applications icon with `install-desktop-outline`, removed the developer UI Gallery route/tab, and fixed single-line layout for the Remote & JSON-RPC Server row.
+
+---
+
 ## Architecture & Technology Stack
 
 | Layer | Technologies & Responsibility |
@@ -429,7 +440,7 @@ Whether grabbing a single installer, splitting large multi-gigabyte archives acr
 ## Installation & Quick Start
 
 ### End Users (Windows 10/11 x64)
-1. Download **`DropDock_1.5.6_x64-setup.exe`** from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
+1. Download **`DropDock_1.6.0_x64-setup.exe`** (or **`DropDock_1.6.0_windows-x64-portable.zip`**) from **[GitHub Releases](https://github.com/zypherianastrid/DropDock/releases)**.
 2. Run the NSIS installer (automatically registers the local Native Messaging manifest entries).
 3. Launch **DropDock**, open **Settings -> Extensions** to connect Chrome, Edge, or Firefox in seconds.
 

@@ -3,7 +3,11 @@ import { useTranslation } from "react-i18next";
 import type {
   ChecksumAlgorithm,
   ChecksumReport_Serialize,
+  MediaConvertFormat,
+  MediaToolResult,
 } from "../../lib/bindings";
+import { formatBytes } from "../../lib/format";
+import { ipcConvertOrShrinkMedia } from "../../lib/ipc";
 import {
   Badge,
   Button,
@@ -311,6 +315,159 @@ export function RefreshUrlDialog({
           }}
           errorMessage={errorMsg ?? undefined}
         />
+      </div>
+    </Dialog>
+  );
+}
+
+const CONVERT_FORMAT_OPTIONS: SelectOption<MediaConvertFormat>[] = [
+  { id: "mp4", label: "MP4 (H.264 / AAC)" },
+  { id: "mkv", label: "MKV (Stream copy)" },
+  { id: "webm", label: "WebM (VP9 / Opus)" },
+  { id: "mp3", label: "MP3 (Audio)" },
+  { id: "opus", label: "Opus (Audio)" },
+  { id: "flac", label: "FLAC (Lossless audio)" },
+];
+
+export interface MediaToolDialogProps {
+  isOpen: boolean;
+  mode: "convert" | "shrink";
+  filename: string;
+  savePath: string;
+  locale: string;
+  onOpenChange: (isOpen: boolean) => void;
+  onCompleted?: (result: MediaToolResult) => void;
+}
+
+export function MediaToolDialog({
+  isOpen,
+  mode,
+  filename,
+  savePath,
+  locale,
+  onOpenChange,
+  onCompleted,
+}: MediaToolDialogProps) {
+  const { t } = useTranslation();
+  const [format, setFormat] = useState<MediaConvertFormat>("mp4");
+  const [targetMbDraft, setTargetMbDraft] = useState("25");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<MediaToolResult | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleRun = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    setResult(null);
+    try {
+      if (mode === "shrink") {
+        const mb = Number.parseFloat(targetMbDraft.trim());
+        if (!Number.isFinite(mb) || mb < 0.5) {
+          setErrorMsg(t("downloads.dialogs.targetMbError"));
+          return;
+        }
+        const res = await ipcConvertOrShrinkMedia(savePath, null, null, mb);
+        setResult(res);
+        onCompleted?.(res);
+      } else {
+        const res = await ipcConvertOrShrinkMedia(savePath, null, format, null);
+        setResult(res);
+        onCompleted?.(res);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      isOpen={isOpen}
+      onOpenChange={(open) => {
+        if (!open) {
+          setErrorMsg(null);
+        }
+        onOpenChange(open);
+      }}
+      size="md"
+      title={
+        mode === "shrink"
+          ? t("downloads.dialogs.shrinkTitle")
+          : t("downloads.dialogs.convertTitle")
+      }
+      description={`${filename} — ${
+        mode === "shrink"
+          ? t("downloads.dialogs.shrinkDesc")
+          : t("downloads.dialogs.convertDesc")
+      }`}
+      footer={
+        <>
+          <Button
+            variant="secondary"
+            isDisabled={busy}
+            onPress={() => onOpenChange(false)}
+          >
+            {t("downloads.dialogs.cancel")}
+          </Button>
+          <Button
+            variant="primary"
+            isDisabled={busy}
+            onPress={() => void handleRun()}
+          >
+            {busy
+              ? t("downloads.dialogs.processingNow")
+              : mode === "shrink"
+                ? t("downloads.dialogs.runShrink")
+                : t("downloads.dialogs.runConvert")}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-gutter-md">
+        {mode === "convert" ? (
+          <Select<MediaConvertFormat>
+            label={t("downloads.dialogs.convertFormatLabel")}
+            selectedKey={format}
+            onSelectionChange={(key) => setFormat(key)}
+            options={CONVERT_FORMAT_OPTIONS}
+          />
+        ) : (
+          <TextField
+            label={t("downloads.dialogs.targetMbLabel")}
+            value={targetMbDraft}
+            onChange={(val) => {
+              setTargetMbDraft(val);
+              setErrorMsg(null);
+            }}
+            mono
+            inputMode="decimal"
+            trailingElement={
+              <span className="font-mono text-mono-xs text-dd-text-muted">
+                MB
+              </span>
+            }
+          />
+        )}
+        {errorMsg ? (
+          <p className="font-body text-body-sm text-dd-error">{errorMsg}</p>
+        ) : null}
+        {result ? (
+          <div className="rounded-lg border border-dd-border bg-dd-surface-low p-gutter-md flex flex-col gap-gutter-xs">
+            <div className="flex items-center justify-between gap-gutter-sm">
+              <Badge variant="success">{t("downloads.dialogs.toolDoneBadge")}</Badge>
+              <span className="font-mono text-mono-xs text-dd-text tabular-nums">
+                {formatBytes(result.sizeBytes, locale)}
+                {result.videoBitrateKbps
+                  ? ` · ${result.videoBitrateKbps} kbps`
+                  : ""}
+              </span>
+            </div>
+            <span className="font-mono text-mono-xs text-dd-text-secondary break-all">
+              {result.outputPath}
+            </span>
+          </div>
+        ) : null}
       </div>
     </Dialog>
   );

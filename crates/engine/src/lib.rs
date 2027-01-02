@@ -2,6 +2,7 @@
 //!
 //! Kept strictly free of Tauri dependencies so it compiles and tests fast.
 
+pub mod checkpoint;
 pub mod clipboard;
 pub mod db;
 pub mod debrid;
@@ -12,6 +13,9 @@ pub mod ftp;
 pub mod grabber;
 pub mod helpers;
 pub mod history_export;
+pub mod host_limits;
+pub mod http_auth;
+pub mod huggingface;
 pub mod image_gallery;
 pub mod integrity;
 pub mod limiter;
@@ -20,11 +24,14 @@ pub mod mcp;
 pub mod media;
 pub mod models;
 pub mod motw;
+pub mod openapi;
 pub mod post_actions;
 pub mod power;
 pub mod probe;
+pub mod queue;
 pub mod release;
 pub mod remote_server;
+pub mod retry;
 pub mod routing;
 pub mod rpc;
 pub mod rss;
@@ -33,7 +40,10 @@ pub mod segment;
 pub mod settings;
 pub mod sources;
 pub mod storage;
+pub mod streaming;
 pub mod torrent;
+pub mod webhooks;
+pub mod worker;
 pub mod writer;
 
 pub use clipboard::{
@@ -46,9 +56,12 @@ pub use db::{
 };
 pub use debrid::{DebridProvider, DebridResolvedLink, resolve_magnet_via_debrid};
 pub use devices::{
-    DeviceRegistry, DiscoveredDevice, HandoverRecord, PairedDevice, PairingChallenge,
-    discover_lan_devices, handover_file_to_device, handover_file_to_device_auto,
-    save_received_handover, send_url_to_device, send_url_to_device_auto,
+    DeviceRegistry, DiscoveredDevice, HandoverRecord, LOCALSEND_PORT, LOCALSEND_PROTOCOL_VERSION,
+    LocalSendFileMeta, LocalSendInfo, LocalSendPrepareUploadRequest,
+    LocalSendPrepareUploadResponse, PairedDevice, PairingChallenge, build_localsend_info,
+    discover_lan_devices, discover_localsend_devices, handover_file_to_device,
+    handover_file_to_device_auto, parse_localsend_announcement, save_received_handover,
+    send_file_via_localsend, send_url_to_device, send_url_to_device_auto,
 };
 pub use error::EngineError;
 pub use filename::{deduplicate_path, sanitize_windows_filename};
@@ -56,7 +69,25 @@ pub use grabber::{GrabPageResult, GrabbedLinkItem, GrabbedLinkSource, extract_li
 pub use helpers::{
     HelperToolsReport, ensure_all_helpers_ready, ensure_ffmpeg_ready, ensure_ytdlp_ready,
 };
-pub use history_export::{HistoryExportFormat, export_history_items};
+pub use history_export::{HistoryExportFormat, export_history_items, export_urls_txt};
+pub use host_limits::{DEFAULT_HOST_LIMIT_TTL, HostLimits};
+pub use http_auth::{
+    AuthChallengeKind, build_digest_authorization, build_ntlm_type1_header,
+    build_ntlm_type3_header, parse_www_authenticate, request_uri_for_url, split_domain_username,
+};
+pub use huggingface::{
+    DEFAULT_HF_BASE_URL, HF_MIRROR_BASE_URL, HuggingFaceFileEntry, HuggingFaceModelPlan,
+    HuggingFaceModelSummary, default_lm_studio_models_dir, detect_gguf_quantization,
+    list_huggingface_model_files, normalize_hf_mirror, parse_hf_repo_id, parse_hf_search_json,
+    parse_hf_tree_json, search_huggingface_models,
+};
+pub use queue::{DEFAULT_MAIN_QUEUE_ID, DEFAULT_NIGHT_QUEUE_ID, DownloadQueue, builtin_queues};
+pub use streaming::{
+    NativeStreamKind, StreamDownloadReport, StreamPlan, StreamSegment,
+    detect_native_stream_kind, detect_stream_kind_from_content_type, download_native_stream,
+    is_native_stream_url, parse_dash_manifest, parse_hls_media_playlist,
+    select_hls_master_variant,
+};
 pub use image_gallery::{
     GalleryImageItem, GalleryProbeResult, GalleryToolsStatus, detect_gallery_dl,
     probe_image_gallery_url,
@@ -68,9 +99,11 @@ pub use integrity::{
 pub use limiter::SpeedLimitCoordinator;
 pub use manager::{DownloadManager, DownloadPreviewInfo, EnqueueDownloadInput};
 pub use media::{
-    MediaAudioFormat, MediaDownloadInput, MediaFormatOption, MediaPlaylistEntry, MediaProbeResult,
-    MediaToolsStatus, detect_media_tools, is_video_page_url, normalize_video_filename_hint,
-    probe_media_url,
+    MediaAudioFormat, MediaConvertFormat, MediaDownloadInput, MediaFormatOption,
+    MediaPlaylistEntry, MediaProbeResult, MediaToolResult, MediaToolsStatus,
+    build_ffmpeg_convert_args, build_ffmpeg_shrink_args, compute_target_video_bitrate_kbps,
+    detect_media_tools, is_video_page_url, normalize_video_filename_hint,
+    parse_ffmpeg_duration_secs, probe_media_url, run_ffmpeg_convert, run_ffmpeg_shrink,
 };
 pub use models::{
     Category, DownloadHistoryItem, DownloadItem, DownloadStatus, EngineSnapshot, IntegrityStatus,
@@ -78,6 +111,7 @@ pub use models::{
     TorrentLiveStats, TransferSourceKind,
 };
 pub use motw::write_zone_identifier;
+pub use openapi::build_openapi_spec;
 pub use post_actions::{
     DefenderScanOutcome, PostDownloadActionSummary, execute_post_download_actions,
     extract_archive_safely, extract_zip_safely, parse_defender_exit_code,
@@ -109,8 +143,10 @@ pub use storage::{
 };
 pub use torrent::{
     EnqueueTorrentInput, ProbeTorrentInput, TorrentProbeMetadata, TorrentSessionConfig,
-    is_magnet_uri, is_torrent_source, parse_torrent_bytes_metadata,
+    extract_bep19_url_list_from_torrent, extract_web_seeds_from_magnet, is_magnet_uri,
+    is_torrent_source, merge_web_seeds_into_magnet, parse_torrent_bytes_metadata,
 };
+pub use webhooks::{WebhookEvent, WebhookPayload, dispatch_webhook, sign_webhook_payload};
 
 /// Static metadata describing the running engine instance.
 #[derive(Debug, Clone, PartialEq, Eq)]

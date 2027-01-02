@@ -125,5 +125,23 @@ pub fn migrations() -> Migrations<'static> {
         )
         .foreign_key_check()
         .comment("v3 schema: mirror_urls_json, proxy_override_json, and browser_mode on downloads"),
+        M::up(
+            r#"
+            CREATE TABLE IF NOT EXISTS queues (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                max_concurrent INTEGER NOT NULL DEFAULT 3,
+                speed_limit_kbps INTEGER,
+                position INTEGER NOT NULL DEFAULT 0,
+                is_builtin INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            ALTER TABLE downloads ADD COLUMN queue_id TEXT NOT NULL DEFAULT 'main';
+            CREATE INDEX IF NOT EXISTS idx_downloads_queue_id ON downloads(queue_id);
+            "#,
+        )
+        .foreign_key_check()
+        .comment("v4 schema: named queues table and queue_id column on downloads"),
     ])
 }

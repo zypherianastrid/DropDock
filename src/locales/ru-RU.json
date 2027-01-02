@@ -1,0 +1,95 @@
+{
+  "app": { "name": "DropDock" },
+  "sidebar": {
+    "personalDownloads": "Личные загрузки",
+    "librarySection": "Библиотека",
+    "categoriesSection": "Категории",
+    "allDownloads": "Все загрузки",
+    "active": "Активные",
+    "paused": "Пауза",
+    "completed": "Завершённые",
+    "scheduled": "Запланированные",
+    "detailFiles": "Детали файлов",
+    "linkGrabber": "Сбор ссылок",
+    "documents": "Документы",
+    "media": "Видео",
+    "applications": "Приложения",
+    "compressed": "Архивы",
+    "others": "Другое",
+    "speedAndStorage": "Скорость и место",
+    "downloadSpeed": "Скорость: {{speed}}",
+    "storageAvailable": "Свободно: {{available}}",
+    "settingsAndRules": "Настройки"
+  },
+  "search": {
+    "placeholderDownloads": "Поиск загрузок",
+    "placeholderSettings": "Поиск настроек",
+    "ariaLabel": "Поиск"
+  },
+  "nav": {
+    "allDownloads": "Все загрузки",
+    "active": "Активные",
+    "paused": "Пауза",
+    "completed": "Завершённые",
+    "scheduled": "Запланированные",
+    "detailFiles": "Детали файлов",
+    "linkGrabber": "Сбор ссылок",
+    "documents": "Документы",
+    "video": "Видео",
+    "applications": "Приложения",
+    "compressed": "Архивы",
+    "others": "Другое"
+  },
+  "topbar": {
+    "searchDownloads": "Поиск загрузок",
+    "searchSettings": "Поиск настроек",
+    "newUrl": "Новый URL"
+  },
+  "downloads": {
+    "status": {
+      "queued": "В очереди",
+      "probing": "Проверка",
+      "downloading": "Загрузка",
+      "paused": "Пауза",
+      "failed": "Ошибка",
+      "finalizing": "Завершение",
+      "verifying": "Проверка хэша",
+      "completed": "Готово",
+      "scheduled": "Запланировано"
+    },
+    "menu": {
+      "open": "Открыть",
+      "openFolder": "Открыть папку",
+      "copyUrl": "Копировать URL",
+      "pause": "Пауза",
+      "resume": "Продолжить",
+      "convertMedia": "Конвертировать",
+      "shrinkMedia": "Уменьшить размер",
+      "properties": "Свойства",
+      "delete": "Удалить"
+    }
+  },
+  "settings": {
+    "title": "Настройки",
+    "tabs": {
+      "general": "Общие",
+      "speed": "Скорость и сеть",
+      "routing": "Правила маршрутов",
+      "schedule": "Расписание",
+      "advanced": "Расширенные",
+      "extensions": "Расширения",
+      "mcpCli": "MCP и CLI"
+    },
+    "appearance": {
+      "title": "Внешний вид",
+      "theme": "Тема",
+      "themeLight": "Светлая",
+      "themeDark": "Тёмная",
+      "themeSystem": "Системная",
+      "accent": "Акцентный цвет",
+      "language": "Язык",
+      "virtualizedList": "Виртуализация списка",
+      "virtualizedListDesc": "Плавное отображение тысяч файлов без пагинации"
+    }
+  }
+}
